@@ -115,9 +115,57 @@ has the subject prefix `[omcp-probe]`.
     prefix with `StartsWith`, and in the server never build filters by
     pasting user text into patterns. DASL `LIKE '[x]%'` is literal.
 
+## Meeting changes and settings (2026-12-17, part 2)
+
+`scripts/probes/win_write2.ps1` and `scripts/probes/mac_write2.applescript`.
+
+### Windows
+
+| Check | Result |
+|---|---|
+| Change one occurrence (`GetOccurrence`, move 1 h, `Send`) | works; `Exceptions.Count` reads 0 straight after, 1 a few minutes later; the range read shows the moved time |
+| Cancel a meeting (`MeetingStatus = olMeetingCanceled`, `Send`, `Delete`) | works; the attendee got "Canceled: ..." |
+| Answer someone else's invite (`Respond(olMeetingTentative, True)` + `Send`) | not tested: the Mac could not send an invite (below) |
+| Propose a new time | no object-model API |
+| Out-of-office via `PR_OOF_STATE` on the store | the write is accepted and reads back; **not verified** that Exchange honours it |
+| Rule create, then remove (`Rules.Create`, `Rules.Save`) | works; **6-7 s per save** (all rules are uploaded) |
+| Category add, then remove | 47 ms / 15 ms |
+| Shared mailbox with Full Access: calendar, inbox (`GetSharedDefaultFolder`) | works, 1 s for the first open |
+| Appointment created in the shared mailbox's calendar | works, 2.8 s |
+| Responses seen by the organizer | accept, decline (`MeetingResponseStatus` 3, 4), room accept |
+
+### macOS
+
+| Check | Result |
+|---|---|
+| First scripted send | Outlook asks "A script is attempting to send a message... Do you want to send the message?" with "Don't show this again". The user must answer it once; the server cannot. |
+| `decline meeting … with sending response` | works; the organizer got the decline and the event left the calendar |
+| Cancellation from the organizer | arrives as "Canceled: ..." in the inbox and the calendar |
+| Out-of-office write (`set autoreply data acct new data <record>`) | works with the **whole** record from `query autoreply data`, edited; a partial record fails ("AppleEvent handler failed") |
+| Category make, then delete | works |
+| `delegated accounts` | error: cannot be listed |
+| `verify mailbox … calendar folder` for the shared mailbox | returns 0 (success) |
+| **Organise a meeting** (`make new calendar event` + `make new required attendee` + `send meeting`) | **does not work**: with an attendee added before the first sync the event vanished at sync; added after, the event stays but no invitation is ever sent, and nothing is in Sent Items or the Outbox |
+
+### What this adds for the server
+
+11. **Mac: no organising meetings in v1.** Answer invites (accept, tentative,
+    decline), reply and send mail, but creating meetings with attendees is
+    Windows-only until another way is found. Plain appointments work.
+12. **Mac: the first scripted send needs a one-time "allow"** from the user in
+    Outlook; the README must say so, and a send that times out must say why.
+13. **Mac out-of-office:** read the record, change fields, write it all back.
+    In AppleScript `set b to a` shares a record; use `copy` to keep the old one.
+14. **Windows out-of-office** has no supported API; `PR_OOF_STATE` needs
+    checking against a real server before the server offers it.
+15. **Rules are slow to save** (6-7 s): batch rule changes into one save.
+
 ## Still open
 
-Declining and proposing a new time; cancelling a meeting; recurrence
-exceptions; delegate and shared-calendar access with permission; the online
-archive (not in this tenant); out-of-office writing; rules writing;
-categories writing.
+Proposing a new time; delegate access to another person's calendar (needs a
+permission granted by an admin or the owner); the online archive (not in this
+tenant; the work check covers it); whether `PR_OOF_STATE` writes reach the
+server; another way to send meetings from the Mac.
+
+Test leftovers: probe items in the test mailboxes (sent mail, meetings, Deleted
+Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
