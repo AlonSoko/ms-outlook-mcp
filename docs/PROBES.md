@@ -44,8 +44,8 @@ Attaches to the running Outlook with `GetActiveObject`; it never starts one.
 | `calendars whose account is …` | **error -1700**: compare each calendar's `account` instead |
 | Address books, categories, signatures | readable, but shared by every account in the app |
 | Free/busy of a colleague (`query freebusy`) | works, 146 entries for a day at 30 min |
-| Out-of-office (`query autoreply data`) | **error -998** on this account (it worked on an Outlook.com account) |
-| Directory lookup (`resolve names`) | **generic error** on this account |
+| Out-of-office (`query autoreply data`) | error -998 right after the account was added; **works** once it had synced |
+| Directory lookup (`resolve names`) | generic error right after the account was added; **works** once it had synced |
 | Selection | readable |
 | Whole probe | 10.6 s |
 
@@ -59,18 +59,65 @@ Attaches to the running Outlook with `GetActiveObject`; it never starts one.
    that and say "no access to <person>'s calendar".
 3. **Rules and address lists are slow even when small** (about 1 s and 2-3 s).
    Read them only when asked.
-4. **On the Mac, filter by account by hand,** and expect some Exchange calls
-   to fail per account: out-of-office and name lookup failed on the test
-   account. These need clear errors and another probe once the account has
-   finished its first sync.
+4. **On the Mac, filter by account by hand.** Out-of-office and name lookup
+   fail on a freshly added account until its first sync ends: say so in the
+   error ("the account is still syncing, try again shortly").
 5. **On-premises differences** to confirm in the read-only work check: the
    online archive (not in this tenant), Exchange version 15.1/15.2 instead of
    15.21, free/busy and out-of-office through EWS, and legacy Mac Outlook
    needing EWS at all.
 
-## Not probed yet
+## Probes that change data (2026-12-17)
 
-Probes that change data: creating, moving and deleting items in the PST;
-drafts; sending between the test users; meeting requests and their replies;
-room booking; recurring events; tasks and contacts. They need seeded data and
-come next.
+The user allowed mail and invites between the test accounts only. Every item
+has the subject prefix `[omcp-probe]`.
+
+### Windows: `scripts/probes/win_write.ps1`
+
+| Check | Result |
+|---|---|
+| Create a PST folder | 42 ms |
+| `Folder.Items.Add(olMailItem)` + `Save` on a PST folder, x300 | 2.8 s, **but every item was saved in the mailbox's Drafts**, not the PST folder |
+| Moving those 300 into the PST folder | 2.2 s |
+| Read 300 items, `foreach` over `Items` (2 properties) | 0.69 s |
+| Read 300 items, `GetTable` | 0.28 s (2.5x faster) |
+| `Restrict` on a category / DASL `LIKE` on the subject | 5 ms / 3 ms |
+| Contact, task, note, appointment added to a mail folder | saved to the **default** Contacts/Notes/Calendar; moving them into a mail folder of another store left copies in Drafts and Deleted Items; the task was never found again |
+| Draft in the mailbox: create, read back, delete | 22 ms each |
+| Send mail with an attachment to two users | 0.11 s |
+| Send to a distribution group | 0.14 s, arrives to members (the sender too) |
+| Meeting with a person and a room (`Recipient.Type = olResource`) | sent; the room auto-accepted within seconds |
+| Weekly meeting, 3 occurrences | sent, `IsRecurring` true |
+| Calendar range read with `IncludeRecurrences` + `Restrict` | 43 ms |
+| Attendee responses on the organizer's copy (`MeetingResponseStatus`) | updated for both the person and the room |
+
+### macOS: `scripts/probes/mac_write.applescript`
+
+| Check | Result |
+|---|---|
+| Find probe messages (`whose subject contains`) | works, attachment counted |
+| `reply to … without opening window`, set content, `send` | works, no window |
+| `accept meeting … comment … with sending response` on the calendar event | works; the organizer got the acceptance |
+| Draft (`make new outgoing message`), then `delete` | works |
+| Whole probe | 1.3 s |
+
+### What this adds for the server
+
+6. **Create items through `Application.CreateItem` and then `Move`** to the
+   target folder. `Folder.Items.Add` ignores the folder for mail items.
+7. **Refuse items of the wrong kind for a folder** (check `DefaultItemType`)
+   and never move items across kinds: Outlook silently scatters copies.
+8. **Read lists with `GetTable`**, and fetch whole items only when asked.
+9. **Booking a room:** add it as a resource recipient and don't also set the
+   location; Outlook adds the room's name itself ("Room Aurora; Room Aurora"
+   otherwise).
+10. **PowerShell's `-like` treats `[...]` as a pattern:** match the probe
+    prefix with `StartsWith`, and in the server never build filters by
+    pasting user text into patterns. DASL `LIKE '[x]%'` is literal.
+
+## Still open
+
+Declining and proposing a new time; cancelling a meeting; recurrence
+exceptions; delegate and shared-calendar access with permission; the online
+archive (not in this tenant); out-of-office writing; rules writing;
+categories writing.
