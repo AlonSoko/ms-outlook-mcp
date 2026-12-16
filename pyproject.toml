@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ms-outlook-mcp"
+version = "0.0.1"
+description = "Drive the Outlook program on your computer (classic Outlook on Windows, legacy Outlook on macOS) from an MCP client"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "mcp[cli]>=1.23.0,<3.0.0",
+    "pydantic>=2.0.0",
+    "anyio>=4.0.0",
+    # Windows drives Outlook through COM, macOS through Apple Events.
+    "pywin32>=306; sys_platform == 'win32'",
+    "appscript>=1.4.0; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+ms-outlook-mcp = "ms_outlook_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ms_outlook_mcp"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

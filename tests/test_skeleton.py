@@ -1,0 +1,165 @@
+"""The parts that need no Outlook: the worker, the tools layer, the server."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+import pytest
+
+from ms_outlook_mcp import backend as be
+from ms_outlook_mcp.backend.worker import Worker
+from ms_outlook_mcp.errors import OutlookError
+from ms_outlook_mcp.server import build, describe
+from ms_outlook_mcp.tools import TOOLS, call
+
+
+class FakeBackend:
+    platform = "fake"
+
+    def __init__(self):
+        self.calls = []
+        self.threads = set()
+
+    def setup_thread(self):
+        pass
+
+    def teardown_thread(self):
+        pass
+
+    def status(self):
+        self.threads.add(threading.get_ident())
+        return {"platform": "fake", "stores": [{"name": "Mine", "kind": "mailbox"}]}
+
+    def list_folders(self, store, with_counts, depth):
+        self.calls.append(("folders", store, with_counts, depth))
+        return [{"path": "Mine/Inbox", "type": "mail"}]
+
+    def list_messages(self, folder, limit, offset, unread_only):
+        self.calls.append(("messages", folder, limit, offset, unread_only))
+        if folder == "Mine/Nope":
+            raise OutlookError("No folder 'Nope' there. Folders: 'Inbox'.")
+        return {"folder": folder, "total": 0, "offset": offset, "messages": []}
+
+
+@pytest.fixture
+def fake():
+    f = FakeBackend()
+    be.use(f, Worker(budget=2, queue_wait=2))
+    yield f
+    be.worker().stop()
+
+
+# -- worker -------------------------------------------------------------------
+def test_calls_run_on_one_thread_in_order():
+    w = Worker()
+    seen = []
+    for i in range(5):
+        w.call(lambda i=i: seen.append((i, threading.get_ident())))
+    assert [i for i, _ in seen] == list(range(5))
+    assert len({t for _, t in seen}) == 1
+    assert seen[0][1] != threading.get_ident()
+    w.stop()
+
+
+def test_errors_reach_the_caller():
+    w = Worker()
+    with pytest.raises(ZeroDivisionError):
+        w.call(lambda: 1 / 0)
+    assert w.call(lambda: 7) == 7  # the thread survived
+    w.stop()
+
+
+def test_a_stuck_call_is_abandoned_and_the_queue_moves_on():
+    w = Worker(budget=0.3)
+    release = threading.Event()
+    with pytest.raises(OutlookError, match="did not answer within"):
+        w.call(release.wait)
+    first = w.generation
+    assert w.call(lambda: "after") == "after"
+    assert w.generation == first  # replaced once, at the timeout
+    release.set()
+    w.stop()
+
+
+def test_a_call_that_never_started_is_not_run_later():
+    w = Worker(budget=5, queue_wait=0.2)
+    release = threading.Event()
+    ran = []
+    t = threading.Thread(target=lambda: w.call(release.wait), daemon=True)
+    t.start()
+    time.sleep(0.05)
+    with pytest.raises(OutlookError, match="did not get to this call"):
+        w.call(lambda: ran.append(1))
+    release.set()
+    t.join(2)
+    w.call(lambda: None)  # drain
+    assert ran == []
+    w.stop()
+
+
+# -- tools --------------------------------------------------------------------
+def test_tools_validate_and_pass_their_arguments(fake):
+    assert call("outlook_list_messages", {"folder": "Mine/Inbox", "limit": 5})["folder"] == "Mine/Inbox"
+    assert fake.calls[-1] == ("messages", "Mine/Inbox", 5, 0, False)
+    call("outlook_list_folders", {})
+    assert fake.calls[-1] == ("folders", None, False, 10)
+
+
+def test_unknown_arguments_and_tools_are_refused(fake):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        call("outlook_list_messages", {"folder": "Inbox", "colour": "red"})
+    with pytest.raises(OutlookError, match="No tool named 'outlook_nope'"):
+        call("outlook_nope", {})
+
+
+def test_split_path():
+    assert be.split_path("Mine\\Inbox//Projects/") == ["Mine", "Inbox", "Projects"]
+    with pytest.raises(OutlookError, match="folder path is needed"):
+        be.split_path(" / ")
+
+
+# -- server -------------------------------------------------------------------
+def run(server, name, args):
+    return asyncio.run(server.call_tool(name, args))
+
+
+def text(result):
+    blocks = result[0] if isinstance(result, tuple) else getattr(result, "content", result)
+    return "".join(getattr(b, "text", "") for b in blocks)
+
+
+def test_catalog_mode_offers_three_tools_and_reaches_all():
+    names = {t.name for t in asyncio.run(build("catalog").list_tools())}
+    assert names == {"outlook_describe", "outlook_run", "outlook_run_steps"}
+    assert {d["name"] for d in describe()} == set(TOOLS)
+    detail = describe(["outlook_list_messages"])[0]
+    assert set(detail["arguments"]) == {"folder", "limit", "offset", "unread_only"}
+
+
+def test_all_mode_registers_every_tool():
+    names = {t.name for t in asyncio.run(build("all").list_tools())}
+    assert names == set(TOOLS)
+
+
+def test_run_returns_results_and_readable_errors(fake):
+    server = build("catalog")
+    ok = text(run(server, "outlook_run", {"tool": "outlook_get_status"}))
+    assert '"platform"' in ok and "fake" in ok
+    with pytest.raises(Exception, match="No folder 'Nope'"):
+        run(server, "outlook_run", {"tool": "outlook_list_messages", "params": {"folder": "Mine/Nope"}})
+    with pytest.raises(Exception, match="Invalid arguments: limit"):
+        run(server, "outlook_run", {"tool": "outlook_list_messages", "params": {"limit": 0}})
+
+
+def test_run_steps_stops_at_the_first_error(fake):
+    server = build("catalog")
+    out = text(run(server, "outlook_run_steps", {"steps": [
+        {"tool": "outlook_list_folders"},
+        {"tool": "outlook_list_messages", "params": {"folder": "Mine/Nope"}},
+        {"tool": "outlook_get_status"},
+    ]}))
+    assert "No folder 'Nope'" in out
+    assert "outlook_get_status" not in out
