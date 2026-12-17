@@ -319,3 +319,22 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   Windows: only the edited characters changed; the reply's quoted original
   untouched (on the Mac, read back as text). A failed edit in a batch of two
   left the draft as it was; a received message was refused.
+
+## Found while adding outlook_get_conversation (0.2.0, 2026-12-18)
+
+- **Windows:** `MailItem.GetConversation().GetTable()` gives the thread across
+  the store's folders in one call (0.2 s for 4 messages). It leaves Deleted
+  Items out, even for the message it was asked from: the tool adds that one
+  back. Where a store keeps no conversations, the tool falls back to the
+  topic (`PR_CONVERSATION_TOPIC`) in the store's mail folders.
+- **Mac:** legacy Outlook's scripting has no conversations. `headers` holds the
+  raw headers, lines separated by a bare CR. Mail sent from the Mac has
+  `Thread-Topic`, `Message-ID` and `In-Reply-To` but no `Thread-Index`; mail
+  delivered by Exchange has all of them. The tool takes the account's
+  messages whose subject holds the topic (one filtered request a folder,
+  about 1 s for 8 folders) and keeps those linked to the message through
+  those headers; unsent drafts (no headers yet) go by topic, as Outlook does.
+- **Both:** a meeting's "Declined:" answer is in the invitation's thread.
+  Quoted text is cut at Outlook's separators (underline line, "-----Original
+  Message-----", "On ... wrote:") or a block of three "Name: value" header
+  lines in any language holding an address or a date.

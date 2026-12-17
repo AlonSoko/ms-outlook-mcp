@@ -325,6 +325,47 @@ class MacBackend:
             yield f
             yield from self._all_folders(f.mail_folders.get())
 
+    def conversation(self, id: str, limit: int) -> dict[str, Any]:
+        """Legacy Outlook's scripting has no conversations: messages of the
+        account with the same topic, linked by Message-ID, In-Reply-To,
+        References or Thread-Index (thread_of)."""
+        import appscript
+        from . import parse_headers, thread_of, topic
+        its = appscript.its
+        m = self._message(id)
+        acct = m.account.get()
+        head = parse_headers(m.headers.get())
+        t = topic(m.subject.get()) or ""
+        try:
+            deleted = acct.deleted_items.get().id.get()
+        except Exception:  # noqa: BLE001
+            deleted = None
+        found: dict[str, dict] = {}
+        if t:
+            for f in self._all_folders(acct.mail_folders.get()):
+                ref = f.messages[its.subject.contains(t)]
+                ids = ref.id.get()
+                if not ids:
+                    continue
+                fid = f.id.get()
+                for mid, subj, hdr in zip(ids, ref.subject.get(), ref.headers.get()):
+                    h = parse_headers(hdr if isinstance(hdr, str) else "")
+                    if topic(subj if isinstance(subj, str) else "") != t and h["topic"] != (head["topic"] or t):
+                        continue
+                    found[str(mid)] = {**h, "deleted": fid == deleted}
+        me = str(m.id.get())
+        found.setdefault(me, {**head, "deleted": False})
+        keys = thread_of(me, found)
+        items = []
+        for key in keys[-limit:]:
+            draft = False
+            try:
+                draft = not self.app().messages.ID(int(key)).was_sent.get()
+            except Exception:  # noqa: BLE001 - an incoming message has no `was sent`
+                pass
+            items.append({"id": key, "deleted": found[key]["deleted"], "draft": draft, "start": key == me})
+        return {"topic": t, "items": items, "how": "headers"}
+
     def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
         import appscript
         its, k = appscript.its, appscript.k

@@ -30,6 +30,7 @@ class Backend(Protocol):
     def create_draft(self, p: Any) -> dict[str, Any]: ...
     def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
     def update_draft(self, p: Any) -> dict[str, Any]: ...
+    def conversation(self, id: str, limit: int) -> dict[str, Any]: ...
     def send_draft(self, id: str) -> dict[str, Any]: ...
     def discard_draft(self, id: str) -> dict[str, Any]: ...
     def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]: ...
@@ -212,6 +213,99 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
             document = document[:h.start()] + new + document[h.end():]
         counts.append(len(hits))
     return document, counts
+
+
+# -- conversations -------------------------------------------------------------
+
+_PREFIX = r"(?:re|fw|fwd|aw|wg|sv|vs|tr|rv|r|enc|res|antw|odp|vb|ynt|תשובה|השב|העבר|הועבר)"
+
+
+def topic(subject: str | None) -> str:
+    """A subject without its reply and forward prefixes ("RE: FW: Re[2]: x" -> "x")."""
+    import re
+    s = (subject or "").strip()
+    while True:
+        t = re.sub(r"^\s*" + _PREFIX + r"\s*(?:\[\d+\]|\(\d+\))?\s*[:：]\s*",
+                   "", s, flags=re.IGNORECASE)
+        if t == s:
+            return s
+        s = t
+
+
+_HEADER_LINE = r"^\s*[*]?[^\W\d][\w .'-]{0,25}[*]?\s*:"
+
+
+def new_text(body: str | None) -> tuple[str, bool]:
+    """The part of a plain-text body above the quoted earlier message, and
+    whether a quoted part was cut off. The quote starts at Outlook's
+    "-----Original Message-----" or underline separator, an "On ... wrote:"
+    line, or a block of three or more "Name: value" header lines (any
+    language) one of which holds an address or a date."""
+    import re
+    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        st = line.strip()
+        if re.fullmatch(r"-{2,}\s*[^-]{3,40}\s*-{2,}", st) or re.fullmatch(r"_{10,}", st) \
+                or re.match(r"^On .{4,200} wrote:$", st):
+            return "\n".join(lines[:i]).rstrip(), True
+        if re.match(_HEADER_LINE, line):
+            block = [x for x in lines[i:i + 6] if x.strip()]
+            heads = [x for x in block[:4] if re.match(_HEADER_LINE, x)]
+            if len(heads) >= 3 and any(re.search(r"@|\d{1,2}:\d{2}|\b\d{4}\b", x) for x in heads):
+                return "\n".join(lines[:i]).rstrip(), True
+    return text.rstrip(), False
+
+
+def thread_of(start: str, messages: dict[str, dict]) -> list[str]:
+    """The keys of the messages in `start`'s thread.
+
+    `messages` maps a key to {"mid", "irt", "refs", "index"}: its Message-ID,
+    In-Reply-To, References and the first 22 bytes of its Thread-Index (any
+    may be empty). All have the same topic already. Messages linked to the
+    start through these, directly or through others, are in its thread; so
+    are messages with none of them (unsent drafts), since Outlook groups
+    those by topic. A message whose links reach no one in the thread is in
+    another thread of the same subject."""
+    def links(m):
+        out = {("id", x) for x in [m.get("mid"), m.get("irt"), *m.get("refs", [])] if x}
+        if m.get("index"):
+            out.add(("index", m["index"]))
+        return out
+    keyed = {k: links(m) for k, m in messages.items()}
+    if not keyed.get(start):
+        return list(messages)
+    seen, have = {start}, set(keyed[start])
+    grew = True
+    while grew:
+        grew = False
+        for k, ls in keyed.items():
+            if k not in seen and ls and ls & have:
+                seen.add(k)
+                have |= ls
+                grew = True
+    return [k for k in messages if k in seen or not keyed[k]]
+
+
+def parse_headers(text: str | None) -> dict[str, Any]:
+    """Message-ID, In-Reply-To, References, Thread-Topic and the Thread-Index
+    root from a raw header block (the Mac separates lines with bare CR)."""
+    import base64
+    import email
+    import re
+    msg = email.message_from_string(re.sub(r"\r\n?|\n", "\n", text or "") + "\n\n")
+    def one(name):
+        v = msg.get(name)
+        return re.sub(r"\s+", " ", str(v)).strip() if v else None
+    index = None
+    if one("Thread-Index"):
+        try:
+            index = base64.b64decode(one("Thread-Index") + "==")[:22].hex()
+        except Exception:  # noqa: BLE001 - a malformed header
+            index = None
+    return {"mid": one("Message-ID"), "irt": (one("In-Reply-To") or "").split(" ")[0] or None,
+            "refs": re.findall(r"<[^<>]+>", one("References") or ""),
+            "topic": one("Thread-Topic"), "index": index}
 
 
 def parse_recipient(text: str) -> tuple[str | None, str]:

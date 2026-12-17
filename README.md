@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 53 tools. Probe results are in docs/PROBES.md.
+Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 54 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -87,6 +87,8 @@ Tools so far:
 - `outlook_list_messages`: a folder's messages, newest first, paged
 - `outlook_get_message`: one message in full (addresses, body, attachments,
   meeting details); reading does not mark it read
+- `outlook_get_conversation`: a message's whole thread from every folder,
+  oldest first, each message with only the text it added (quotes cut off)
 - `outlook_search_messages`: by text, subject, sender, dates, unread,
   attachments, category; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer

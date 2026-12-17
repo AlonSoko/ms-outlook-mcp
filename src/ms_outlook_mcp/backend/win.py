@@ -382,6 +382,47 @@ class WinBackend:
             out.update(cut(text, max_chars))
         return out
 
+    # -- conversations ----------------------------------------------------
+    def conversation(self, id: str, limit: int) -> dict[str, Any]:
+        """Outlook's own conversation (Conversation.GetTable: every folder of
+        the store); by topic in the store's mail folders where the store keeps
+        no conversations (PSTs on old Outlook, some IMAP)."""
+        from . import topic
+        m = self._item(id)
+        store = m.Parent.Store
+        deleted = store.GetDefaultFolder(3).EntryID  # olFolderDeletedItems
+        conv = None
+        try:
+            conv = m.GetConversation()
+        except Exception:  # noqa: BLE001 - not a message, or the store has no conversations
+            pass
+        ids: list[str] = []
+        if conv is not None:
+            table = conv.GetTable()
+            while not table.EndOfTable and len(ids) < limit:
+                ids.append(table.GetNextRow()("EntryID"))
+        else:
+            t = topic(getattr(m, "ConversationTopic", None) or m.Subject)
+            flt = "@SQL=" + '"http://schemas.microsoft.com/mapi/proptag/0x0070001F" = ' + "'" + t.replace("'", "''") + "'"
+            for f in self._mail_folders(store.GetRootFolder(), False):
+                table = f.GetTable(flt)
+                while not table.EndOfTable and len(ids) < limit:
+                    ids.append(table.GetNextRow()("EntryID"))
+        if m.EntryID not in ids:  # Outlook leaves Deleted Items out; the message asked about stays in
+            ids.append(m.EntryID)
+        items = []
+        for eid in ids:
+            try:
+                it = self.session().GetItemFromID(eid, store.StoreID)
+            except Exception:  # noqa: BLE001 - gone since the table was read
+                continue
+            if not str(getattr(it, "MessageClass", "")).startswith(("IPM.Note", "IPM.Schedule")):
+                continue
+            items.append({"id": eid, "deleted": it.Parent.EntryID == deleted,
+                          "draft": not bool(getattr(it, "Sent", True)), "start": eid == m.EntryID})
+        return {"topic": topic(getattr(m, "ConversationTopic", None) or m.Subject), "items": items,
+                "how": "outlook" if conv is not None else "topic"}
+
     # -- search -----------------------------------------------------------
     def _mail_folders(self, root, include_root: bool):
         if include_root:

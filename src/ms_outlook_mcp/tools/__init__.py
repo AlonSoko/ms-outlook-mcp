@@ -127,6 +127,48 @@ def search_messages(p: SearchMessages) -> dict[str, Any]:
     return be.backend().search_messages(c, p.folder, p.scope, p.limit)
 
 
+class GetConversation(Params):
+    id: str = Field(description="Any message of the conversation, from outlook_list_messages or outlook_search_messages.")
+    body: Literal["new", "full", "none"] = Field("new", description="Each message's text: \"new\" without the earlier messages it quotes, \"full\", or none.")
+    max_body_chars: int = Field(4000, ge=0, le=100000, description="Cut each message's text after this many characters.")
+    include_deleted: bool = Field(False, description="Also messages in Deleted Items (on the Mac; classic Outlook leaves Deleted Items out of its conversations). The message given is always included.")
+    limit: int = Field(50, ge=1, le=200, description="At most this many messages, the newest.")
+
+
+@tool("outlook_get_conversation", GetConversation)
+def get_conversation(p: GetConversation) -> dict[str, Any]:
+    """The whole thread a message belongs to, oldest first, from every folder
+    of its mailbox (Inbox, Sent Items, Drafts, other folders): who wrote what
+    and when. By default each message's text is only what it added, without
+    the earlier messages it quotes. Nothing is marked read."""
+    from ..backend import cut, new_text
+    b = be.backend()
+    conv = b.conversation(p.id, 200)
+    items = [i for i in conv["items"] if p.include_deleted or not i.get("deleted") or i.get("start")]
+    messages = []
+    for it in items:
+        m = b.get_message(it["id"], "none" if p.body == "none" else "text", 10_000_000)
+        out = {k: m.get(k) for k in ("id", "folder", "subject", "from", "to", "cc", "sent",
+                                     "received", "unread") if k in m}
+        out["draft"] = bool(it.get("draft"))
+        out["attachments"] = [a.get("name") for a in m.get("attachments", []) if not a.get("inline")]
+        if p.body != "none":
+            text, quoted = new_text(m.get("body")) if p.body == "new" else (m.get("body") or "", False)
+            out.update(cut(text, p.max_body_chars))
+            if quoted:
+                out["quoted_removed"] = True
+        messages.append(out)
+    messages.sort(key=lambda m: m.get("sent") or m.get("received") or "9999")
+    dropped = max(0, len(messages) - p.limit)
+    result = {"topic": conv["topic"], "count": len(messages), "messages": messages[dropped:]}
+    if dropped:
+        result["older_left_out"] = dropped
+    hidden = len(conv["items"]) - len(items)
+    if hidden:
+        result["in_deleted_items"] = hidden
+    return result
+
+
 # -- attachments ------------------------------------------------------------------
 class SaveAttachment(Params):
     id: str = Field(description="The message id.")
