@@ -325,7 +325,9 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - **Windows:** `MailItem.GetConversation().GetTable()` gives the thread across
   the store's folders in one call (0.2 s for 4 messages). It leaves Deleted
   Items out, even for the message it was asked from: the tool adds that one
-  back. Where a store keeps no conversations, the tool falls back to the
+  back. The table's ids are the short form (48 hex digits) and an item's own
+  `EntryID` the long one (140): compare with `Session.CompareEntryIDs`, or the
+  message asked about is listed twice. Where a store keeps no conversations, the tool falls back to the
   topic (`PR_CONVERSATION_TOPIC`) in the store's mail folders.
 - **Mac:** legacy Outlook's scripting has no conversations. `headers` holds the
   raw headers, lines separated by a bare CR. Mail sent from the Mac has

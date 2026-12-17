@@ -409,7 +409,14 @@ class WinBackend:
                 table = f.GetTable(flt)
                 while not table.EndOfTable and len(ids) < limit:
                     ids.append(table.GetNextRow()("EntryID"))
-        if m.EntryID not in ids:  # Outlook leaves Deleted Items out; the message asked about stays in
+        ns = self.session()
+
+        def same(a: str, b: str) -> bool:  # a short and a long form of one id compare equal
+            try:
+                return bool(ns.CompareEntryIDs(a, b))
+            except Exception:  # noqa: BLE001
+                return a == b
+        if not any(same(m.EntryID, x) for x in ids):  # Outlook leaves Deleted Items out; the message asked about stays in
             ids.append(m.EntryID)
         items = []
         for eid in ids:
@@ -420,7 +427,7 @@ class WinBackend:
             if not str(getattr(it, "MessageClass", "")).startswith(("IPM.Note", "IPM.Schedule")):
                 continue
             items.append({"id": eid, "deleted": it.Parent.EntryID == deleted,
-                          "draft": not bool(getattr(it, "Sent", True)), "start": eid == m.EntryID})
+                          "draft": not bool(getattr(it, "Sent", True)), "start": same(eid, m.EntryID)})
         return {"topic": topic(getattr(m, "ConversationTopic", None) or m.Subject), "items": items,
                 "how": "outlook" if conv is not None else "topic"}
 

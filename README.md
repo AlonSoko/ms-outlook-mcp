@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 54 tools. Probe results are in docs/PROBES.md.
+Status: 0.2.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 54 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
