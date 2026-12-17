@@ -31,6 +31,16 @@ class Backend(Protocol):
     def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
     def send_draft(self, id: str) -> dict[str, Any]: ...
     def discard_draft(self, id: str) -> dict[str, Any]: ...
+    def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]: ...
+    def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
+    def create_event(self, p: Any) -> dict[str, Any]: ...
+    def update_event(self, p: Any) -> dict[str, Any]: ...
+    def send_meeting(self, id: str) -> dict[str, Any]: ...
+    def cancel_meeting(self, id: str, message: str) -> dict[str, Any]: ...
+    def delete_event(self, id: str) -> dict[str, Any]: ...
+    def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]: ...
+    def get_free_busy(self, people, start, end, interval) -> dict[str, Any]: ...
+    def list_rooms(self) -> dict[str, Any]: ...
 
 
 _backend: Backend | None = None
@@ -121,3 +131,45 @@ def parse_recipient(text: str) -> tuple[str | None, str]:
     if m:
         return (m.group(1).strip() or None), m.group(2).strip()
     return None, text
+
+
+FREE_BUSY_CODES = {"0": "free", "1": "tentative", "2": "busy", "3": "out_of_office", "4": "working_elsewhere"}
+
+
+def busy_blocks(codes: str, start, interval_minutes: int) -> list[dict]:
+    """A string of free/busy digits, one per interval from `start`, as blocks of
+    the same non-free status: [{"start", "end", "status"}]."""
+    import datetime as dt
+    step = dt.timedelta(minutes=interval_minutes)
+    blocks: list[dict] = []
+    for i, c in enumerate(codes):
+        status = FREE_BUSY_CODES.get(c, "unknown")
+        if status == "free":
+            continue
+        s, e = start + i * step, start + (i + 1) * step
+        if blocks and blocks[-1]["status"] == status and blocks[-1]["_end"] == s:
+            blocks[-1]["_end"] = e
+        else:
+            blocks.append({"status": status, "_start": s, "_end": e})
+    return [{"start": b["_start"].isoformat(timespec="minutes"), "end": b["_end"].isoformat(timespec="minutes"),
+             "status": b["status"]} for b in blocks]
+
+
+def common_free(all_codes: list[str], start, interval_minutes: int, min_slots: int = 1) -> list[dict]:
+    """The times every code string is "0" (free), as blocks."""
+    import datetime as dt
+    if not all_codes:
+        return []
+    n = min(len(c) for c in all_codes)
+    step = dt.timedelta(minutes=interval_minutes)
+    out, run = [], None
+    for i in range(n + 1):
+        free = i < n and all(c[i] == "0" for c in all_codes)
+        if free and run is None:
+            run = i
+        elif not free and run is not None:
+            if i - run >= min_slots:
+                out.append({"start": (start + run * step).isoformat(timespec="minutes"),
+                            "end": (start + i * step).isoformat(timespec="minutes")})
+            run = None
+    return out

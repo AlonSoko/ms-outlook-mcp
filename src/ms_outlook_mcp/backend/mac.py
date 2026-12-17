@@ -500,3 +500,258 @@ class MacBackend:
         subject = m.subject.get()
         m.delete()
         return {"discarded": True, "subject": subject, "where": "Deleted Items"}
+
+    # -- calendar ---------------------------------------------------------
+    WINDOWS_ONLY = ("{what} isn't possible on the Mac: legacy Outlook's scripting cannot send "
+                    "meeting invitations (Phase 0). Do it in Outlook itself, or from Windows.")
+
+    def _calendar(self, calendar: str | None, owner: str | None):
+        if owner:
+            raise OutlookError("Reading someone else's calendar isn't available on the Mac; "
+                               "use outlook_get_free_busy.")
+        if calendar:
+            parts = split_path(calendar)
+            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
+            name = parts[-1]
+        else:
+            acct, name = self._account(None), "Calendar"
+        for c in self.app().calendars.get():
+            try:
+                if c.account.get() == acct and c.name.get() == name:
+                    return acct, c
+            except Exception:  # noqa: BLE001 - local calendars have no account
+                continue
+        raise OutlookError(f"No calendar {name!r} in {acct.name.get()!r}.")
+
+    @staticmethod
+    def _show_as(value) -> str:
+        import appscript
+        k = appscript.k
+        return {k.free: "free", k.tentative: "tentative", k.busy: "busy",
+                k.out_of_office: "out_of_office"}.get(value, "busy")
+
+    def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]:
+        import appscript
+        its, k = appscript.its, appscript.k
+        acct, cal = self._calendar(calendar, owner)
+        ref = cal.calendar_events[(its.start_time < end.replace(tzinfo=None)).AND(its.end_time > start.replace(tzinfo=None))]
+        ids = ref.id.get()
+        cols = [ref.subject.get(), ref.start_time.get(), ref.end_time.get(), ref.all_day_flag.get(),
+                ref.location.get(), ref.organizer.get(), ref.free_busy_status.get(), ref.is_recurring.get()]
+        me = acct.email_address.get().casefold()
+        events = []
+        for i, eid in enumerate(ids):
+            subject, s, e, allday, loc, org, fbs, rec = (c[i] for c in cols)
+            if subject == k.missing_value:
+                continue  # Outlook's leftovers without a subject (seen after failed sends)
+            organizer = org if isinstance(org, str) and org else None
+            events.append({"id": str(eid), "subject": subject, "start": iso(s), "end": iso(e),
+                           "all_day": bool(allday), "location": loc if isinstance(loc, str) and loc else None,
+                           "meeting": organizer is not None,
+                           "organizer": organizer,
+                           "i_organize": organizer is not None and me in organizer.casefold(),
+                           "show_as": self._show_as(fbs), "recurring": bool(rec)})
+        events.sort(key=lambda x: x["start"] or "")
+        return {"calendar": f"{acct.name.get()}/{cal.name.get()}", "count": min(len(events), limit),
+                "more": len(events) > limit, "events": events[:limit],
+                "note": "On the Mac a recurring event is listed once, at its first time; ask "
+                        "outlook_get_event for its pattern."}
+
+    def _event(self, id: str):
+        try:
+            n = int(id)
+        except ValueError:
+            raise OutlookError(f"{id!r} is not an event id on the Mac (they are numbers).") from None
+        ev = self.app().calendar_events.ID(n)
+        try:
+            ev.subject.get()
+            return ev
+        except Exception:  # noqa: BLE001 - maybe a meeting message
+            pass
+        m = self.app().messages.ID(n)
+        try:
+            if m.is_meeting.get():
+                return m.meeting.get()
+        except Exception:  # noqa: BLE001
+            pass
+        raise OutlookError(f"No event with id {id}. Ids come from outlook_list_events.")
+
+    def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
+        import appscript
+        from . import cut
+        k = appscript.k
+        ev = self._event(id)
+        p = ev.properties.get()
+        attendees = []
+        for a in ev.attendees.get():
+            entry = self._address(a.email_address.get())
+            try:
+                entry["type"] = {k.required: "required", k.optional: "optional", k.resource: "room"}.get(a.type.get(), "required")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                status = a.status.get()
+                entry["response"] = {k.accepted: "accepted", k.declined: "declined", k.tentative: "tentative",
+                                     k.not_responded: "not_responded", k.no_response: "none"}.get(status, str(status))
+            except Exception:  # noqa: BLE001 - not readable for every attendee
+                entry["response"] = "unknown"
+            attendees.append(entry)
+        org = p.get(k.organizer)
+        out: dict[str, Any] = {
+            "id": id, "subject": p.get(k.subject), "start": iso(p.get(k.start_time)), "end": iso(p.get(k.end_time)),
+            "all_day": bool(p.get(k.all_day_flag)), "location": p.get(k.location) or None,
+            "organizer": org if isinstance(org, str) and org else None,
+            "show_as": self._show_as(p.get(k.free_busy_status)),
+            "recurring": bool(p.get(k.is_recurring)),
+            "reminder_minutes": p.get(k.reminder_time) if p.get(k.has_reminder) else -1,
+            "private": bool(p.get(k.is_private)),
+            "categories": [c.name.get() for c in (p.get(k.category) or [])],
+            "attendees": attendees,
+        }
+        if out["recurring"]:
+            r = p.get(k.recurrence)
+            if isinstance(r, dict):
+                out["recurrence"] = {str(key).split(".")[-1]: (iso(v) if hasattr(v, "year") else str(v)) for key, v in r.items()}
+        if body != "none":
+            text = p.get(k.content) if body == "html" else p.get(k.plain_text_content)
+            out.update(cut(text if isinstance(text, str) else "", max_chars))
+        return out
+
+    def _set_fields(self, ev, p) -> None:
+        import appscript
+        k = appscript.k
+        if p.subject is not None:
+            ev.subject.set(p.subject)
+        if p.all_day is not None:
+            ev.all_day_flag.set(p.all_day)
+        if p.start is not None:
+            ev.start_time.set(p.start.replace(tzinfo=None))
+        if p.end is not None:
+            ev.end_time.set(p.end.replace(tzinfo=None))
+        if p.location is not None:
+            ev.location.set(p.location)
+        if p.body is not None:
+            ev.plain_text_content.set(p.body)
+        if p.show_as is not None:
+            if p.show_as == "working_elsewhere":
+                raise OutlookError("\"working_elsewhere\" isn't available on the Mac.")
+            ev.free_busy_status.set({"free": k.free, "tentative": k.tentative, "busy": k.busy,
+                                     "out_of_office": k.out_of_office}[p.show_as])
+        if p.reminder_minutes is not None:
+            if p.reminder_minutes < 0:
+                ev.has_reminder.set(False)
+            else:
+                ev.has_reminder.set(True)
+                ev.reminder_time.set(p.reminder_minutes)
+        if p.private is not None:
+            ev.is_private.set(p.private)
+        if p.categories is not None:
+            cats = {c.name.get(): c for c in self.app().categories.get()}
+            missing = [c for c in p.categories if c not in cats]
+            if missing:
+                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
+            ev.category.set([cats[c] for c in p.categories])
+
+    def create_event(self, p) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        if p.attendees or p.optional_attendees or p.rooms:
+            raise OutlookError(self.WINDOWS_ONLY.format(what="Inviting people or rooms"))
+        if p.recurrence:
+            raise OutlookError("Recurring events can't be made on the Mac yet; make it in Outlook.")
+        acct, cal = self._calendar(p.calendar, None)
+        if p.categories:  # checked before anything is made
+            have = set(self.app().categories.name.get())
+            missing = [c for c in p.categories if c not in have]
+            if missing:
+                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
+        ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
+            k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
+        self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}))
+        return self.get_event(str(ev.id.get()), "none", 0)
+
+    def _own(self, id: str):
+        ev = self._event(id)
+        org = ev.organizer.get()
+        if ev.attendees.get():
+            if isinstance(org, str) and org and ev.account.get().email_address.get().casefold() not in org.casefold():
+                raise OutlookError("You did not organize this meeting: answer it with outlook_respond_to_meeting.")
+            raise OutlookError(self.WINDOWS_ONLY.format(what="Changing a meeting with attendees"))
+        return ev
+
+    def update_event(self, p) -> dict[str, Any]:
+        if p.add_attendees or p.remove_attendees:
+            raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
+        ev = self._own(p.id)
+        self._set_fields(ev, p)
+        return self.get_event(p.id, "none", 0)
+
+    def send_meeting(self, id: str) -> dict[str, Any]:
+        raise OutlookError(self.WINDOWS_ONLY.format(what="Sending invitations"))
+
+    def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
+        raise OutlookError(self.WINDOWS_ONLY.format(what="Cancelling a meeting"))
+
+    def delete_event(self, id: str) -> dict[str, Any]:
+        ev = self._event(id)
+        org = ev.organizer.get()
+        if isinstance(org, str) and org and ev.attendees.get():
+            mine = ev.account.get().email_address.get().casefold() in org.casefold()
+            raise OutlookError("This is a meeting: " + ("cancel it from Windows or in Outlook so the attendees are told."
+                                                        if mine else "decline it with outlook_respond_to_meeting instead."))
+        subject = ev.subject.get()
+        ev.delete()
+        return {"deleted": True, "subject": subject, "where": "Deleted Items"}
+
+    def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
+        ev = self._event(id)
+        subject, start = ev.subject.get(), iso(ev.start_time.get())
+        command = {"accept": ev.accept_meeting, "tentative": ev.accept_tentatively_meeting,
+                   "decline": ev.decline_meeting}[response]
+        kwargs = {"sending_response": send}
+        if comment and send:
+            kwargs["comment"] = comment
+        command(**kwargs)
+        return {"response": response, "subject": subject, "start": start, "organizer_told": send}
+
+    def get_free_busy(self, people, start, end, interval) -> dict[str, Any]:
+        from . import busy_blocks, common_free
+        accounts = [a for kind, a in self._accounts() if kind == "exchange"]
+        if not accounts:
+            raise OutlookError("Free/busy needs an Exchange or Microsoft 365 account in Outlook.")
+
+        def account_for(address: str):
+            # Ask through the account in the person's own organization.
+            domain = address.rpartition("@")[2].casefold()
+            for a in accounts:
+                if a.email_address.get().rpartition("@")[2].casefold() == domain:
+                    return a
+            return self._account(None)
+        codes_by = {"free": "0", "tentative": "1", "busy": "2", "out of office": "3", "working elsewhere": "4"}
+        out, codes = [], []
+        for who in people:
+            name, address = who, None
+            for a in accounts:  # a name is looked up in each organization's directory
+                name, address = self._resolve(a, who)
+                if address is not None:
+                    break
+            if address is None:
+                out.append({"who": who, "error": "not found in the address book"})
+                continue
+            # One person per query: several at once come back "no info".
+            raw = account_for(address).query_freebusy(for_attendees=address, range_start_time=start.replace(tzinfo=None),
+                                      range_end_time=end.replace(tzinfo=None), interval=interval)
+            statuses = raw[4::3] if isinstance(raw, list) else []
+            if not statuses or all(s == "no info" for s in statuses):
+                out.append({"who": name or address, "error": "no free/busy information"})
+                continue
+            s = "".join(codes_by.get(x, "?") for x in statuses)
+            codes.append(s)
+            out.append({"who": name or address, "busy": busy_blocks(s, start, interval)})
+        return {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
+                "interval_minutes": interval, "people": out,
+                "all_free": common_free(codes, start, interval) if codes else []}
+
+    def list_rooms(self) -> dict[str, Any]:
+        raise OutlookError("Listing rooms isn't available on the Mac. A room's address still "
+                           "works in outlook_get_free_busy.")

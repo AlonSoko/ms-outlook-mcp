@@ -14,6 +14,12 @@ from ..errors import OutlookError
 from . import split_path
 
 OL_FOLDER_INBOX = 6
+OL_FOLDER_CALENDAR = 9
+RESPONSES = {0: "none", 1: "organizer", 2: "tentative", 3: "accepted", 4: "declined", 5: "not_responded"}
+SHOW_AS = {0: "free", 1: "tentative", 2: "busy", 3: "out_of_office", 4: "working_elsewhere"}
+DAY_MASK = {"sun": 1, "mon": 2, "tue": 4, "wed": 8, "thu": 16, "fri": 32, "sat": 64}
+# PidLidFInvited: set once a meeting's invitations have gone out.
+PROP_FINVITED = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-000000000046}/8229000B"
 ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal", 5: "notes", 6: "mail"}
 STORE_KINDS = {0: "mailbox", 1: "shared mailbox", 2: "public folders", 3: "local file", 4: "additional mailbox"}
 CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offline"}
@@ -36,6 +42,19 @@ def iso(value: Any) -> str | None:
             return None
         return value.replace(tzinfo=None).isoformat(timespec="seconds")
     return str(value)
+
+
+def com_time(value):
+    """A local wall-clock time as pywin32 must be given it.
+
+    pywin32 hands Outlook's local times back labelled UTC, and converts a time
+    without a zone from local to UTC on the way in (a 2-hour shift at UTC+2).
+    Labelling the local wall-clock time UTC goes through unchanged."""
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+        value = dt.datetime.combine(value, dt.time())
+    if value.tzinfo is not None:
+        value = value.astimezone().replace(tzinfo=None)  # to local wall time
+    return value.replace(tzinfo=dt.timezone.utc)
 
 
 def path_of(folder) -> str:
@@ -479,3 +498,310 @@ class WinBackend:
         subject = m.Subject
         m.Delete()
         return {"discarded": True, "subject": subject, "where": "Deleted Items"}
+
+    # -- calendar ---------------------------------------------------------
+    def _calendar(self, calendar: str | None, owner: str | None):
+        ns = self.session()
+        if owner:
+            r = ns.CreateRecipient(owner)
+            if not r.Resolve():
+                raise OutlookError(f"Outlook cannot find {owner!r} in the address book.")
+            try:
+                f = ns.GetSharedDefaultFolder(r, OL_FOLDER_CALENDAR)
+                path = f.FolderPath
+            except Exception:  # noqa: BLE001
+                path = ""
+            if not path:
+                # Without permission Outlook hands back an empty folder, not an error (Phase 0).
+                raise OutlookError(f"No access to {r.Name}'s calendar. They can share it with "
+                                   "you in Outlook (Calendar permissions), or use outlook_get_free_busy.")
+            return f
+        if calendar:
+            f = self._folder(calendar)
+            if f.DefaultItemType != 1:
+                raise OutlookError(f"{path_of(f)!r} is not a calendar.")
+            return f
+        return ns.GetDefaultFolder(OL_FOLDER_CALENDAR)
+
+    @staticmethod
+    def _event_row(a) -> dict[str, Any]:
+        status = a.MeetingStatus
+        return {
+            "id": a.EntryID,
+            "subject": a.Subject,
+            "start": iso(a.Start), "end": iso(a.End),
+            "all_day": bool(a.AllDayEvent),
+            "location": a.Location or None,
+            "meeting": status != 0,
+            "organizer": a.Organizer if status != 0 else None,
+            "my_response": RESPONSES.get(a.ResponseStatus, str(a.ResponseStatus)) if status != 0 else None,
+            "show_as": SHOW_AS.get(a.BusyStatus, str(a.BusyStatus)),
+            "recurring": bool(a.IsRecurring),
+            "cancelled": status in (5, 7),
+            "categories": [c.strip() for c in (a.Categories or "").split(",") if c.strip()],
+        }
+
+    def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]:
+        from ..search import utc
+        f = self._calendar(calendar, owner)
+        items = f.Items
+        items.IncludeRecurrences = True
+        items.Sort("[Start]")
+        flt = (f'@SQL="urn:schemas:calendar:dtstart" < \'{utc(end)}\' '
+               f'AND "urn:schemas:calendar:dtend" > \'{utc(start)}\'')
+        found = items.Restrict(flt)
+        events = []
+        a = found.GetFirst()
+        while a is not None and len(events) < limit:
+            events.append(self._event_row(a))
+            a = found.GetNext()
+        return {"calendar": path_of(f), "count": len(events), "more": a is not None, "events": events}
+
+    def _appointment(self, id: str):
+        item = self._item(id)
+        cls = str(item.MessageClass)
+        if cls.startswith("IPM.Schedule.Meeting"):
+            appt = item.GetAssociatedAppointment(True)
+            if appt is None:
+                raise OutlookError("That meeting message has no event in the calendar (it may be "
+                                   "a cancellation or an answer).")
+            return appt
+        if not cls.startswith("IPM.Appointment"):
+            raise OutlookError(f"That item is not an event ({cls}).")
+        return item
+
+    def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
+        from . import cut
+        a = self._appointment(id)
+        out = self._event_row(a)
+        out["id"] = id
+        out["calendar"] = path_of(a.Parent)
+        attendees = []
+        for r in a.Recipients:
+            person = self._person(r)
+            person["type"] = {1: "required", 2: "optional", 3: "room"}.get(r.Type, str(r.Type))
+            person["response"] = RESPONSES.get(r.MeetingResponseStatus, str(r.MeetingResponseStatus))
+            attendees.append(person)
+        out["attendees"] = attendees
+        out["i_organize"] = a.MeetingStatus == 1 or (a.MeetingStatus != 0 and a.ResponseStatus == 1)
+        out["invitations_sent"] = a.MeetingStatus == 1 and self._was_sent(a)
+        out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
+        out["private"] = a.Sensitivity == 2
+        if a.IsRecurring:
+            rp = a.GetRecurrencePattern()
+            out["recurrence"] = {
+                "every": {0: "day", 1: "week", 2: "month", 3: "month", 5: "year", 6: "year"}.get(rp.RecurrenceType, str(rp.RecurrenceType)),
+                "interval": rp.Interval,
+                "from": iso(rp.PatternStartDate)[:10],
+                "until": None if rp.NoEndDate else iso(rp.PatternEndDate)[:10],
+                "count": None if rp.NoEndDate else rp.Occurrences,
+                "changed_occurrences": rp.Exceptions.Count,
+            }
+        if body != "none":
+            out.update(cut(a.Body, max_chars))
+        return out
+
+    @staticmethod
+    def _was_sent(a) -> bool:
+        try:
+            return bool(a.PropertyAccessor.GetProperty(PROP_FINVITED))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _apply_fields(self, a, p) -> None:
+        if p.subject is not None:
+            a.Subject = p.subject
+        if p.all_day is not None:
+            a.AllDayEvent = p.all_day
+        if p.start is not None:
+            a.Start = com_time(p.start)
+        if p.end is not None:
+            a.End = com_time(p.end)
+        if p.location is not None:
+            a.Location = p.location
+        if p.body is not None:
+            a.Body = p.body
+        if p.show_as is not None:
+            a.BusyStatus = {v: k for k, v in SHOW_AS.items()}[p.show_as]
+        if p.reminder_minutes is not None:
+            if p.reminder_minutes < 0:
+                a.ReminderSet = False
+            else:
+                a.ReminderSet = True
+                a.ReminderMinutesBeforeStart = p.reminder_minutes
+        if p.categories is not None:
+            a.Categories = ", ".join(p.categories)
+        if p.private is not None:
+            a.Sensitivity = 2 if p.private else 0
+
+    def _add_attendees(self, a, people, kind) -> None:
+        from . import parse_recipient
+        for text in people:
+            r = a.Recipients.Add(parse_recipient(text)[1])
+            r.Type = kind
+
+    def _event_result(self, a, note: str | None = None) -> dict[str, Any]:
+        unresolved = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
+        out = self._event_row(a)
+        out["calendar"] = path_of(a.Parent)
+        out["attendees"] = [r.Name for r in a.Recipients]
+        if unresolved:
+            out["unresolved"] = unresolved
+        if note:
+            out["note"] = note
+        return out
+
+    def create_event(self, p) -> dict[str, Any]:
+        if p.calendar:
+            a = self._calendar(p.calendar, None).Items.Add(1)
+        else:
+            a = self.app().CreateItem(1)
+        self._apply_fields(a, p)
+        meeting = bool(p.attendees or p.optional_attendees or p.rooms)
+        if meeting:
+            a.MeetingStatus = 1
+            self._add_attendees(a, p.attendees, 1)
+            self._add_attendees(a, p.optional_attendees, 2)
+            self._add_attendees(a, p.rooms, 3)
+        if p.recurrence:
+            self._recur(a, p.recurrence, p.start)
+        a.Save()
+        return self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
+                                  if meeting else None)
+
+    @staticmethod
+    def _recur(a, r, start) -> None:
+        rp = a.GetRecurrencePattern()
+        rp.RecurrenceType = {"day": 0, "week": 1, "month": 2, "year": 5}[r.every]
+        if r.every == "week":
+            days = r.days or [("mon", "tue", "wed", "thu", "fri", "sat", "sun")[start.weekday()]]
+            rp.DayOfWeekMask = sum(DAY_MASK[d] for d in days)
+        if r.every == "month":
+            rp.DayOfMonth = start.day
+        if r.every == "year":
+            rp.DayOfMonth, rp.MonthOfYear = start.day, start.month
+        if r.every != "year":
+            rp.Interval = r.interval
+        if r.count:
+            rp.Occurrences = r.count
+        elif r.until:
+            rp.PatternEndDate = com_time(r.until)
+        else:
+            rp.NoEndDate = True
+
+    def _own(self, id: str):
+        a = self._appointment(id)
+        if a.MeetingStatus not in (0, 1):
+            raise OutlookError("You did not organize this meeting, so it can't be changed here; "
+                               "answer it with outlook_respond_to_meeting.")
+        return a
+
+    def update_event(self, p) -> dict[str, Any]:
+        a = self._own(p.id)
+        self._apply_fields(a, p)
+        if p.add_attendees:
+            a.MeetingStatus = 1
+            self._add_attendees(a, p.add_attendees, 1)
+        for who in p.remove_attendees:
+            idx = [i for i in range(1, a.Recipients.Count + 1)
+                   if who.casefold() in (a.Recipients.Item(i).Name.casefold(), str(self._person(a.Recipients.Item(i))["email"]).casefold())]
+            if not idx:
+                raise OutlookError(f"{who!r} is not an attendee.")
+            a.Recipients.Remove(idx[0])
+        a.Save()
+        note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
+                if a.MeetingStatus == 1 and a.Recipients.Count else None)
+        return self._event_result(a, note)
+
+    def send_meeting(self, id: str) -> dict[str, Any]:
+        a = self._own(id)
+        if a.MeetingStatus != 1 or a.Recipients.Count == 0:
+            raise OutlookError("That event has no attendees, so there is nothing to send.")
+        bad = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
+        if bad:
+            raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad) + "; nothing was sent.")
+        out = {"sent": True, "subject": a.Subject, "start": iso(a.Start), "to": [r.Name for r in a.Recipients]}
+        a.Send()
+        return out
+
+    def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
+        a = self._own(id)
+        if a.MeetingStatus != 1 or a.Recipients.Count == 0:
+            raise OutlookError("That event has no attendees: delete it with outlook_delete_event.")
+        out = {"cancelled": True, "subject": a.Subject, "start": iso(a.Start), "told": [r.Name for r in a.Recipients]}
+        a.MeetingStatus = 5  # olMeetingCanceled
+        if message:
+            a.Body = message
+        a.Send()
+        a.Delete()
+        return out
+
+    def delete_event(self, id: str) -> dict[str, Any]:
+        a = self._appointment(id)
+        if a.MeetingStatus == 1 and a.Recipients.Count and self._was_sent(a):
+            raise OutlookError("This meeting's invitations were sent: cancel it with "
+                               "outlook_cancel_meeting so the attendees are told.")
+        if a.MeetingStatus == 3 and a.ResponseStatus != 4:
+            raise OutlookError("You were invited to this meeting: decline it with "
+                               "outlook_respond_to_meeting instead.")
+        subject = a.Subject
+        a.Delete()
+        return {"deleted": True, "subject": subject, "where": "Deleted Items"}
+
+    def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
+        a = self._appointment(id)
+        if a.MeetingStatus != 3:
+            raise OutlookError("This is not a meeting you were invited to.")
+        code = {"accept": 3, "tentative": 2, "decline": 4}[response]
+        subject, start = a.Subject, iso(a.Start)
+        reply = a.Respond(code, True)
+        if send:
+            if comment:
+                reply.Body = comment
+            reply.Send()
+        else:
+            try:
+                reply.Close(1)  # olDiscard: the calendar keeps the answer
+            except Exception:  # noqa: BLE001
+                pass
+            if response != "decline":
+                a.Save()
+        return {"response": response, "subject": subject, "start": start, "organizer_told": send}
+
+    def get_free_busy(self, people, start, end, interval) -> dict[str, Any]:
+        from . import busy_blocks, common_free
+        ns = self.session()
+        day0 = dt.datetime.combine(start.date(), dt.time())
+        first = int((start - day0).total_seconds() // 60 // interval)
+        slots = int(-(-(end - start).total_seconds() // 60 // interval))
+        out, codes = [], []
+        for who in people:
+            r = ns.CreateRecipient(who)
+            if not r.Resolve():
+                out.append({"who": who, "error": "not found in the address book"})
+                continue
+            try:
+                s = r.FreeBusy(com_time(day0), interval, True)[first:first + slots]
+            except Exception as exc:  # noqa: BLE001
+                out.append({"who": r.Name, "error": f"no free/busy information ({exc})"})
+                continue
+            codes.append(s)
+            out.append({"who": r.Name, "busy": busy_blocks(s, start, interval)})
+        return {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
+                "interval_minutes": interval, "people": out,
+                "all_free": common_free(codes, start, interval) if codes else []}
+
+    def list_rooms(self) -> dict[str, Any]:
+        ns = self.session()
+        rooms = None
+        for al in ns.AddressLists:
+            if str(al.Name).casefold() == "all rooms":
+                rooms = al
+                break
+        if rooms is None:
+            raise OutlookError("The address book has no \"All Rooms\" list, so rooms can't be "
+                               "listed; a room's name or address still works in outlook_create_event.")
+        out = []
+        for e in rooms.AddressEntries:
+            out.append({"name": e.Name, "email": self._smtp(e, e.Address)})
+        return {"rooms": out}

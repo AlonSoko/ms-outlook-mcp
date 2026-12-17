@@ -240,6 +240,181 @@ def discard_draft(p: DraftId) -> dict[str, Any]:
     return be.backend().discard_draft(p.id)
 
 
+# -- calendar -----------------------------------------------------------------------
+# Events are saved without sending. Anything that sends mail (an invitation, an
+# update, a cancellation, an answer to an invitation) needs OUTLOOK_MCP_ALLOW_SEND
+# like outlook_send_draft.
+
+def _need_send(what: str) -> None:
+    from ..errors import OutlookError
+    if not sending_allowed():
+        raise OutlookError(f"Sending is turned off for this server, so {what} was not sent. "
+                           f"Do it in Outlook, or start the server with {SEND_ENV}=1.")
+
+
+class ListEvents(Params):
+    start: dt.datetime = Field(description="From this local time (ISO 8601, e.g. 2026-12-18 or 2026-12-18T09:00).")
+    end: dt.datetime = Field(description="Until this local time.")
+    calendar: str | None = Field(None, description="A calendar folder path (\"<store>/Calendar\"); the default calendar if left out.")
+    owner: str | None = Field(None, description="Someone else's address or name: read their default calendar instead (needs their permission). Windows only.")
+    limit: int = Field(200, ge=1, le=1000)
+
+
+@tool("outlook_list_events", ListEvents)
+def list_events(p: ListEvents) -> dict[str, Any]:
+    """Events between two times, each occurrence of a recurring event on its own,
+    in order: subject, times, place, whether it is a meeting, your answer."""
+    from ..errors import OutlookError
+    if p.start >= p.end:
+        raise OutlookError("`start` must be before `end`.")
+    if (p.end - p.start).days > 366:
+        raise OutlookError("Ask for at most a year at a time.")
+    return be.backend().list_events(p.start, p.end, p.calendar, p.owner, p.limit)
+
+
+class EventId(Params):
+    id: str = Field(description="An event id from outlook_list_events (or a meeting message id from the inbox, for outlook_respond_to_meeting).")
+
+
+class GetEvent(EventId):
+    body: Literal["text", "html", "none"] = "text"
+    max_body_chars: int = Field(20000, ge=0, le=500000)
+
+
+@tool("outlook_get_event", GetEvent)
+def get_event(p: GetEvent) -> dict[str, Any]:
+    """One event in full: attendees with their answers, organizer, recurrence,
+    reminder, free/busy status, categories and the description."""
+    return be.backend().get_event(p.id, p.body, p.max_body_chars)
+
+
+class Recurrence(Params):
+    every: Literal["day", "week", "month", "year"]
+    interval: int = Field(1, ge=1, le=99, description="Every N days/weeks/months/years.")
+    days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list, description="For weekly: which days (default: the start's day).")
+    count: int | None = Field(None, ge=1, le=999, description="How many times; or give `until`; neither = no end.")
+    until: dt.date | None = None
+
+
+class EventFields(Params):
+    subject: str | None = None
+    start: dt.datetime | None = Field(None, description="Local time (ISO 8601).")
+    end: dt.datetime | None = None
+    all_day: bool | None = Field(None, description="An all-day event: give start and end as dates; end is the day after the last.")
+    location: str | None = None
+    body: str | None = Field(None, description="The description (plain text).")
+    show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = None
+    reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder.")
+    categories: list[str] | None = None
+    private: bool | None = None
+
+
+class CreateEvent(EventFields):
+    subject: str
+    start: dt.datetime
+    end: dt.datetime
+    calendar: str | None = Field(None, description="A calendar folder path; the default calendar if left out.")
+    attendees: list[str] = Field(default_factory=list, description="Required attendees: addresses or names. Makes it a meeting. Windows only.")
+    optional_attendees: list[str] = Field(default_factory=list, description="Windows only.")
+    rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
+    recurrence: Recurrence | None = None
+
+
+@tool("outlook_create_event", CreateEvent, read_only=False)
+def create_event(p: CreateEvent) -> dict[str, Any]:
+    """Add an event to a calendar. With attendees or rooms it is a meeting,
+    saved but NOT sent: outlook_send_meeting sends the invitations."""
+    from ..errors import OutlookError
+    if p.start >= p.end:
+        raise OutlookError("`start` must be before `end`.")
+    return be.backend().create_event(p)
+
+
+class UpdateEvent(EventFields):
+    id: str
+    add_attendees: list[str] = Field(default_factory=list, description="Windows only.")
+    remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off. Windows only.")
+
+
+@tool("outlook_update_event", UpdateEvent, read_only=False)
+def update_event(p: UpdateEvent) -> dict[str, Any]:
+    """Change an event you own (the fields given; the rest stay). For a meeting
+    already sent, the change is saved but attendees hear of it only after
+    outlook_send_meeting."""
+    from ..errors import OutlookError
+    if p.start and p.end and p.start >= p.end:
+        raise OutlookError("`start` must be before `end`.")
+    return be.backend().update_event(p)
+
+
+@tool("outlook_send_meeting", EventId, read_only=False)
+def send_meeting(p: EventId) -> dict[str, Any]:
+    """Send a meeting's invitations, or its update after outlook_update_event.
+    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1)."""
+    _need_send("the invitation")
+    return be.backend().send_meeting(p.id)
+
+
+class CancelMeeting(EventId):
+    message: str = Field("", description="A note to the attendees.")
+
+
+@tool("outlook_cancel_meeting", CancelMeeting, read_only=False)
+def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
+    """Cancel a meeting you organized: attendees get a cancellation and it
+    leaves your calendar. Needs sending to be allowed."""
+    _need_send("the cancellation")
+    return be.backend().cancel_meeting(p.id, p.message)
+
+
+@tool("outlook_delete_event", EventId, read_only=False)
+def delete_event(p: EventId) -> dict[str, Any]:
+    """Delete an appointment, or a meeting whose invitations were never sent
+    (it goes to Deleted Items). A sent meeting is refused: cancel it with
+    outlook_cancel_meeting, or decline one you were invited to."""
+    return be.backend().delete_event(p.id)
+
+
+class RespondToMeeting(EventId):
+    response: Literal["accept", "tentative", "decline"]
+    comment: str = Field("", description="A note to the organizer.")
+    send_response: bool = Field(True, description="Tell the organizer. False only changes your calendar; true needs sending to be allowed.")
+
+
+@tool("outlook_respond_to_meeting", RespondToMeeting, read_only=False)
+def respond_to_meeting(p: RespondToMeeting) -> dict[str, Any]:
+    """Accept, tentatively accept or decline a meeting you were invited to (by its
+    event id, or the invitation's message id)."""
+    if p.send_response:
+        _need_send("the answer")
+    return be.backend().respond_to_meeting(p.id, p.response, p.comment, p.send_response)
+
+
+class FreeBusy(Params):
+    people: list[str] = Field(min_length=1, max_length=20, description="Addresses or names (rooms too).")
+    start: dt.datetime
+    end: dt.datetime
+    interval_minutes: int = Field(30, ge=5, le=1440)
+
+
+@tool("outlook_get_free_busy", FreeBusy)
+def get_free_busy(p: FreeBusy) -> dict[str, Any]:
+    """When each person (or room) is busy between two times, as Outlook sees it,
+    with the times everyone is free."""
+    from ..errors import OutlookError
+    if p.start >= p.end:
+        raise OutlookError("`start` must be before `end`.")
+    if (p.end - p.start).days > 42:
+        raise OutlookError("Ask for at most six weeks at a time.")
+    return be.backend().get_free_busy(p.people, p.start, p.end, p.interval_minutes)
+
+
+@tool("outlook_list_rooms", NoParams)
+def list_rooms(p: NoParams) -> dict[str, Any]:
+    """The meeting rooms in the address book (Exchange's room list). Windows only."""
+    return be.backend().list_rooms()
+
+
 def _check_files(paths: list[str]) -> None:
     import os
     from ..errors import OutlookError

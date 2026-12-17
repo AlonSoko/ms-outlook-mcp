@@ -183,3 +183,34 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   into her address.
 - **Windows replies** come back in Drafts with "RE:" and the quoted original;
   text put on top through `HTMLBody` keeps the quote.
+
+## Found while building phase 4 (2026-12-17)
+
+- **pywin32 shifts times that have no zone.** Outlook's local times come back
+  labelled UTC; a naive `datetime` written to `Start` is taken as local and
+  converted to UTC (07:00 became 05:00 at UTC+2). Writing the local wall-clock
+  time labelled UTC goes through unchanged (`com_time`). This also applies to
+  `PatternEndDate` and `Recipient.FreeBusy`'s start.
+- **A meeting's invitations were sent** when `PidLidFInvited` (0x8229, the
+  appointment property set) is true; `delete_event` uses it to send the user to
+  `cancel_meeting` instead, so attendees are told.
+- **Sending an update resets the attendees' answers** to "none" in the
+  organizer's tracking until they answer again.
+- **`GetSharedDefaultFolder` without permission** returns a folder with an
+  empty `FolderPath`, not an error; the server reports "no access".
+- **Answering in a shared mailbox's calendar** (Full Access, no Send As) sends
+  the answer as yourself: Ana's tentative for Team Support came from "Ana Ruiz".
+- **Rooms**: the "All Rooms" address list holds them; a room added as a
+  resource recipient fills `Location` itself, and Room Borealis accepted.
+- **Mac `query freebusy`** returns "no info" for every slot when given several
+  addresses at once; one address per call works. The result is a flat list:
+  address, start, then subject, location, status for each slot (the subject is
+  filled only for the account's own calendar).
+- **Mac attendee `status` can't be read** (-1728) for meetings others organize;
+  the server reports "unknown".
+- **Mac recurring events** are listed once, at the first time (no occurrence
+  expansion in the dictionary); `get_event` gives the pattern.
+- **Mac `accept meeting`** with `sending response` sent "Accepted:" from Ben
+  (in his Sent Items) to Ana.
+- **Mac empty events**: a few calendar events with no subject (left by the
+  failed Phase 0 meeting sends) are skipped in lists.

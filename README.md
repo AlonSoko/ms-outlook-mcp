@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 3, reading, searching and writing mail. Probe results are in docs/PROBES.md.
+Status: phase 4, mail (reading, searching, writing) and the calendar. Probe results are in docs/PROBES.md.
 
 ## Running it (development)
 
@@ -42,3 +42,20 @@ Tools so far:
 - `outlook_send_draft`: sends a draft, and only when the server runs with
   `OUTLOOK_MCP_ALLOW_SEND=1`; otherwise the user sends it from Outlook
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
+- `outlook_list_events`, `outlook_get_event`: a calendar's events in a time
+  range (each occurrence on its own on Windows) and one event in full, with the
+  attendees' answers; a shared mailbox's calendar, or (Windows) a colleague's
+  if they shared it
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`:
+  appointments, and on Windows meetings with attendees, rooms and recurrence;
+  a meeting is saved, not sent
+- `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the
+  invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
+- `outlook_respond_to_meeting`: accept, tentative or decline, by the event or
+  the invitation; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
+- `outlook_get_free_busy`: when people and rooms are busy, and when all are free
+- `outlook_list_rooms` (Windows): the address book's room list
+
+On the Mac, legacy Outlook's scripting cannot send invitations, so making,
+changing or cancelling meetings with attendees is Windows only; the Mac answers
+invitations, keeps its own appointments and reads free/busy.
