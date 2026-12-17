@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Drive the Outlook program on your computer (classic Outlook on Windows, legacy Outlook on macOS) from an MCP client"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT"
 dependencies = [
     "mcp[cli]>=1.23.0,<3.0.0",
     "pydantic>=2.0.0",
