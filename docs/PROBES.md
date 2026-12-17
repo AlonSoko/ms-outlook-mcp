@@ -286,3 +286,20 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   (.htm/.txt/.rtf); the server writes .txt (UTF-16) and .htm. **Mac signatures**
   are shared by every account; test ones must be removed afterwards.
 - **Mac has no rules** in its scripting dictionary.
+
+## Found while packaging (2026-12-17)
+
+- **Folder listing of a shared mailbox read live** costs about 0.3 s a folder
+  (each `Folders` and `PropertyAccessor` is a trip to the server). Reading
+  "hidden" and "has subfolders" (`PR_SUBFOLDERS`) in one `GetProperties` call
+  and not opening leaf folders halved the own mailbox (0.47 -> 0.20 s); the
+  shared one stays about 7 s.
+- **Outlook losing its Exchange connection** made two calls run into the 60 s
+  budget and one raise "Network problems are preventing connection to
+  Microsoft Exchange." Errors no tool foresaw now reach the client as
+  "Outlook reported: <Outlook's own words>" instead of a bare "Error executing
+  tool" (COM excepinfo on Windows, the Apple event's message and code on the
+  Mac).
+- **Offline bundle** (Windows x64): the Word bundle's portable Python 3.12 +
+  `uv pip install --target` for Windows; check and a 13-call MCP session
+  through `run-outlook-mcp.cmd` passed in the VM.

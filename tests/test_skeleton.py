@@ -163,3 +163,13 @@ def test_run_steps_stops_at_the_first_error(fake):
     ]}))
     assert "No folder 'Nope'" in out
     assert "outlook_get_status" not in out
+
+
+def test_unexpected_errors_keep_outlooks_words():
+    from ms_outlook_mcp.server import unexpected
+
+    class ComError(Exception):
+        excepinfo = (4096, "Microsoft Outlook", "Network problems are preventing connection to Microsoft Exchange.", None, 0, -1)
+    assert unexpected(ComError()) == ("Outlook reported: Network problems are preventing "
+                                      "connection to Microsoft Exchange.")
+    assert unexpected(KeyError("x")) == "Outlook reported: KeyError: 'x'"

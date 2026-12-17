@@ -53,7 +53,7 @@ def get_status(p: NoParams) -> dict[str, Any]:
 
 # -- folders ------------------------------------------------------------------
 class ListFolders(Params):
-    store: str | None = Field(None, description="A store or account name from outlook_get_status; all stores if left out.")
+    store: str | None = Field(None, description="A store or account name from outlook_get_status; all stores if left out. A shared mailbox that Outlook reads live from the server takes a few seconds (about 0.3 s a folder).")
     with_counts: bool = Field(False, description="Also count items and unread items. Slow on shared mailboxes, which are read live from the server.")
     depth: int = Field(10, ge=1, le=50, description="How many folder levels to go down.")
 

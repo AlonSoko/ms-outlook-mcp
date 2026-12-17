@@ -56,6 +56,21 @@ def readable(exc: ValidationError) -> str:
     return "Invalid arguments: " + "; ".join(parts)
 
 
+def unexpected(exc: Exception) -> str:
+    """An error the tool did not foresee, in words: Outlook's own message for a
+    COM error (its excepinfo), else the exception's text."""
+    info = getattr(exc, "excepinfo", None)
+    if isinstance(info, tuple) and len(info) > 2 and info[2]:
+        return f"Outlook reported: {str(info[2]).strip()}"
+    if type(exc).__name__ == "CommandError":  # appscript: an Apple event failed
+        lines = [x.strip() for x in str(exc).splitlines()]
+        msg = next((x[len("MESSAGE:"):].strip() for x in lines if x.startswith("MESSAGE:")), None)
+        code = next((x[len("OSERROR:"):].strip() for x in lines if x.startswith("OSERROR:")), None)
+        if msg or code:
+            return f"Outlook reported: {msg or 'an error'}" + (f" ({code})" if code else "")
+    return f"Outlook reported: {type(exc).__name__}: {exc}"
+
+
 async def run_tool(name: str, arguments: dict[str, Any] | None) -> Any:
     try:
         return await anyio.to_thread.run_sync(call, name, arguments, abandon_on_cancel=True)
@@ -63,6 +78,8 @@ async def run_tool(name: str, arguments: dict[str, Any] | None) -> Any:
         raise ToolError(str(exc)) from None
     except ValidationError as exc:
         raise ToolError(readable(exc)) from None
+    except Exception as exc:  # noqa: BLE001 - never a bare "Error executing tool"
+        raise ToolError(unexpected(exc)) from None
 
 
 def describe(names: list[str] | None = None) -> list[dict[str, Any]]:

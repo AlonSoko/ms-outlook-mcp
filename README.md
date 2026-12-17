@@ -8,7 +8,29 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 7, mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings. Probe results are in docs/PROBES.md.
+Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 52 tools. Probe results are in docs/PROBES.md.
+
+## Installing
+
+Python 3.10 or later and [uv](https://docs.astral.sh/uv/):
+
+```
+uv tool install /path/to/ms-outlook-mcp      # or the wheel from `uv build`
+claude mcp add outlook -- ms-outlook-mcp      # Claude Code; other clients: command "ms-outlook-mcp"
+```
+
+For Windows machines without internet access there is an offline bundle
+(portable Python with everything installed): extract it, run `check.cmd`, and
+point the client at `run-outlook-mcp.cmd`. Its README.txt has the steps.
+
+## Settings
+
+Environment variables for the server:
+
+- `OUTLOOK_MCP_ALLOW_SEND=1`: let the server send mail, meeting invitations,
+  updates, cancellations and answers. Off by default: the server then only
+  makes drafts and saves meetings, and the user sends them from Outlook.
+- `OUTLOOK_MCP_TOOLS=all`: list every tool instead of the three catalog tools.
 
 ## Running it (development)
 

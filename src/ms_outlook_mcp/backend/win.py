@@ -42,6 +42,7 @@ PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
 ATTACH_KINDS = {1: "file", 4: "link", 5: "outlook item", 6: "ole object", 7: "cloud file"}
 PR_ATTR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x10F4000B"
+PR_SUBFOLDERS = "http://schemas.microsoft.com/mapi/proptag/0x360A000B"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
 NOT_RUNNING = ("Classic Outlook is not running. Open \"Outlook (classic)\" and try again. "
                "This server never starts Outlook itself: a hidden Outlook can wait on a "
@@ -172,6 +173,17 @@ class WinBackend:
         return folder
 
     @staticmethod
+    def _flags(folder) -> tuple[bool, bool]:
+        """(hidden, has subfolders) in one call: each call is a trip to the
+        server for a mailbox that is read live, such as a shared one."""
+        try:
+            hidden, subs = folder.PropertyAccessor.GetProperties([PR_ATTR_HIDDEN, PR_SUBFOLDERS])
+        except Exception:  # noqa: BLE001
+            return False, True
+        # A missing property comes back as an error code (an int), not a bool.
+        return (hidden is True), (subs if isinstance(subs, bool) else True)
+
+    @staticmethod
     def _hidden(folder) -> bool:
         try:
             return bool(folder.PropertyAccessor.GetProperty(PR_ATTR_HIDDEN))
@@ -209,7 +221,8 @@ class WinBackend:
 
         def walk(folder, path: str, level: int) -> None:
             for f in folder.Folders:
-                if self._hidden(f):
+                hidden, has_subfolders = self._flags(f)
+                if hidden:
                     continue
                 p = f"{path}/{f.Name}"
                 entry: dict[str, Any] = {"path": p, "type": ITEM_TYPES.get(f.DefaultItemType, "other")}
@@ -217,7 +230,7 @@ class WinBackend:
                     entry["items"] = f.Items.Count
                     entry["unread"] = f.UnReadItemCount
                 out.append(entry)
-                if level + 1 < depth:
+                if has_subfolders and level + 1 < depth:
                     walk(f, p, level + 1)
 
         for s in stores:
