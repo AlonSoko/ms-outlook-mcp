@@ -216,6 +216,46 @@ def forward(p: Forward) -> dict[str, Any]:
     return be.backend().respond(p, "forward", p.to)
 
 
+class TextEdit(Params):
+    find: str = Field(description="Text as it reads in the draft (spaces and line breaks in it match any spacing). It must not run across formatting changes, such as from plain into bold text.")
+    replace: str = Field(description="What it becomes; plain text.")
+    every: bool = Field(False, description="Change every place it appears. Without it, the text must appear exactly once.")
+
+
+class UpdateDraft(Params):
+    id: str = Field(description="The draft's id, from outlook_create_draft, outlook_reply, outlook_forward or outlook_list_messages on Drafts.")
+    subject: str | None = None
+    to: list[str] | None = Field(None, description="The new list of To recipients, replacing the old one. Left out: unchanged.")
+    cc: list[str] | None = Field(None, description="The new Cc list, replacing the old one.")
+    bcc: list[str] | None = Field(None, description="The new Bcc list, replacing the old one.")
+    importance: Literal["low", "normal", "high"] | None = None
+    body: str | None = Field(None, description="A new body, replacing the whole old one, quoted original included. To change a few words, use `edits` instead.")
+    body_format: BodyFormat = "text"
+    edits: list[TextEdit] = Field(default_factory=list, description="Text changes in the body, which keep everything else (the quoted original, the signature, formatting) as it is. All or none are made.")
+    attach: list[str] = Field(default_factory=list, description="Absolute paths of files to add.")
+    remove_attachments: list[str] = Field(default_factory=list, description="File names of attachments to take off.")
+
+
+@tool("outlook_update_draft", UpdateDraft, read_only=False)
+def update_draft(p: UpdateDraft) -> dict[str, Any]:
+    """Change an unsent draft (a new message, a reply or a forward): subject,
+    recipients, importance, attachments, and the body, either a few words with
+    `edits` or the whole of it with `body`. What is left out stays as it is.
+    Nothing is sent. Refused for anything that is not an unsent draft."""
+    from ..errors import OutlookError
+    if p.body is not None and p.edits:
+        raise OutlookError("Give either `body` (the whole new body) or `edits` (changes in it), not both.")
+    for e in p.edits:
+        if not e.find.strip():
+            raise OutlookError("An edit's `find` is empty.")
+    if not any([p.subject is not None, p.to is not None, p.cc is not None, p.bcc is not None,
+                p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments]):
+        raise OutlookError("Nothing to change: give at least one of subject, to, cc, bcc, "
+                           "importance, body, edits, attach or remove_attachments.")
+    _check_files(p.attach)
+    return be.backend().update_draft(p)
+
+
 class DraftId(Params):
     id: str = Field(description="The draft's id, from outlook_create_draft, outlook_reply or outlook_forward.")
 

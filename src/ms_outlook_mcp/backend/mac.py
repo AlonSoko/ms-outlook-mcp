@@ -517,6 +517,60 @@ class MacBackend:
             raise OutlookError("That item is not an unsent draft, so it was left alone.")
         return m
 
+    def update_draft(self, p) -> dict[str, Any]:
+        import appscript
+        from . import edit_html_text, text_to_html
+        k = appscript.k
+        m = self._draft(p.id)
+        changed: list[str] = []
+        atts = m.attachments.get()
+        names = [str(a.name.get()) for a in atts]
+        missing = [n for n in p.remove_attachments if n.casefold() not in {x.casefold() for x in names}]
+        if missing:
+            raise OutlookError("The draft has no attachment named " + ", ".join(repr(n) for n in missing)
+                               + "; nothing was changed. Its attachments: "
+                               + (", ".join(repr(n) for n in names) or "none") + ".")
+        if p.edits:  # first, so a failed edit leaves the draft untouched
+            html, counts = edit_html_text(m.content.get() or "", p.edits)
+        acct = m.account.get()
+        unresolved: list[str] = []
+        if p.subject is not None:
+            m.subject.set(p.subject)
+            changed.append("subject")
+        for field, ref, kind in (("to", m.to_recipients, k.to_recipient),
+                                 ("cc", m.cc_recipients, k.cc_recipient),
+                                 ("bcc", m.bcc_recipients, k.bcc_recipient)):
+            people = getattr(p, field)
+            if people is None:
+                continue
+            for r in reversed(ref.get()):
+                r.delete()
+            unresolved += self._add_recipients(m, acct, people, kind)
+            changed.append(field)
+        if p.importance:
+            m.priority.set({"low": k.priority_low, "normal": k.priority_normal,
+                            "high": k.priority_high}[p.importance])
+            changed.append("importance")
+        if p.body is not None:
+            m.content.set(p.body if p.body_format == "html" else text_to_html(p.body))
+            changed.append("body")
+        if p.edits:
+            m.content.set(html)
+            changed.append("body")
+        for name in p.remove_attachments:
+            for a in m.attachments.get():
+                if str(a.name.get()).casefold() == name.casefold():
+                    a.delete()
+                    break
+        self._attach(m, p.attach)
+        if p.remove_attachments or p.attach:
+            changed.append("attachments")
+        out = self._summary(m, unresolved)
+        out["changed"] = changed
+        if p.edits:
+            out["edits"] = counts
+        return out
+
     def send_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
         summary = self._summary(m, [])

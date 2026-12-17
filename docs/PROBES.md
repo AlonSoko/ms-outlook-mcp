@@ -303,3 +303,19 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - **Offline bundle** (Windows x64): the Word bundle's portable Python 3.12 +
   `uv pip install --target` for Windows; check and a 13-call MCP session
   through `run-outlook-mcp.cmd` passed in the VM.
+
+## Found while adding outlook_update_draft (0.2.0, 2026-12-18)
+
+- **Editing text in a draft's HTML.** Windows keeps a draft as Word HTML: long
+  lines wrapped with CRLF inside the text, `&nbsp;` for some spaces, a
+  `<style>` block in `<head>`. `edits` therefore match text between tags only
+  (never in a tag, the head or a style), with any spacing in `find` matching
+  any spacing, and characters matching their entities (`&eacute;`, `&#8211;`,
+  `&#x5D0;`). Text that runs across a formatting change (`<b>From:</b> Ana`)
+  is not found: the tool says so and changes nothing.
+- **Live, both platforms:** subject, Cc/Bcc/To replaced (To emptied),
+  importance, an attachment swapped (names match without case), a text edit in
+  a new draft and in a reply. Byte diff of `HTMLBody` before and after on
+  Windows: only the edited characters changed; the reply's quoted original
+  untouched (on the Mac, read back as text). A failed edit in a batch of two
+  left the draft as it was; a received message was refused.

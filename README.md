@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 52 tools. Probe results are in docs/PROBES.md.
+Status: 0.1.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 53 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -91,6 +91,9 @@ Tools so far:
   attachments, category; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer
 - `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
+- `outlook_update_draft`: changes an unsent draft: subject, recipients,
+  importance, attachments, and the body, a few words at a time (`edits`, which
+  keep the quoted original, the signature and the formatting) or whole
 - `outlook_send_draft`: sends a draft, and only when the server runs with
   `OUTLOOK_MCP_ALLOW_SEND=1`; otherwise the user sends it from Outlook
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)

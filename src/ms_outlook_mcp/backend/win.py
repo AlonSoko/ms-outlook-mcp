@@ -515,6 +515,52 @@ class WinBackend:
             raise OutlookError("That item is not an unsent draft, so it was left alone.")
         return m
 
+    def update_draft(self, p) -> dict[str, Any]:
+        from . import edit_html_text, text_to_html
+        m = self._draft(p.id)
+        changed: list[str] = []
+        names = {str(a.FileName).casefold(): a for a in m.Attachments}
+        missing = [n for n in p.remove_attachments if n.casefold() not in names]
+        if missing:
+            raise OutlookError("The draft has no attachment named " + ", ".join(repr(n) for n in missing)
+                               + "; nothing was changed. Its attachments: "
+                               + (", ".join(repr(str(a.FileName)) for a in m.Attachments) or "none") + ".")
+        if p.edits:  # first, so a failed edit leaves the draft untouched
+            html, counts = edit_html_text(m.HTMLBody, p.edits)
+        if p.subject is not None:
+            m.Subject = p.subject
+            changed.append("subject")
+        for field, kind in (("to", 1), ("cc", 2), ("bcc", 3)):
+            people = getattr(p, field)
+            if people is None:
+                continue
+            for i in range(m.Recipients.Count, 0, -1):
+                if m.Recipients.Item(i).Type == kind:
+                    m.Recipients.Remove(i)
+            self._add_recipients(m, people, kind)
+            changed.append(field)
+        if p.importance:
+            m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
+            changed.append("importance")
+        if p.body is not None:
+            m.HTMLBody = p.body if p.body_format == "html" else text_to_html(p.body)
+            changed.append("body")
+        if p.edits:
+            m.HTMLBody = html
+            changed.append("body")
+        for name in p.remove_attachments:
+            for i in range(m.Attachments.Count, 0, -1):
+                if str(m.Attachments.Item(i).FileName).casefold() == name.casefold():
+                    m.Attachments.Remove(i)
+                    break
+        if p.remove_attachments or p.attach:
+            changed.append("attachments")
+        out = self._finish(m, p.attach)
+        out["changed"] = changed
+        if p.edits:
+            out["edits"] = counts
+        return out
+
     def send_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
         people = list(m.Recipients)

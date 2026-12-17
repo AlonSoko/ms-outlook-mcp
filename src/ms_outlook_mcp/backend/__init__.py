@@ -29,6 +29,7 @@ class Backend(Protocol):
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]: ...
     def create_draft(self, p: Any) -> dict[str, Any]: ...
     def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
+    def update_draft(self, p: Any) -> dict[str, Any]: ...
     def send_draft(self, id: str) -> dict[str, Any]: ...
     def discard_draft(self, id: str) -> dict[str, Any]: ...
     def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]: ...
@@ -152,6 +153,65 @@ def insert_html_on_top(document: str, fragment: str) -> str:
     if m is None:
         return fragment + document
     return document[:m.end()] + fragment + document[m.end():]
+
+
+def _char_pattern(c: str) -> str:
+    """A regex for one character as HTML may spell it: itself, its named
+    entity, or a decimal or hex character reference."""
+    import html.entities
+    import re
+    forms = [re.escape(html.escape(c, quote=False))]
+    if c in "\"'":
+        forms.append(re.escape(c))
+    name = html.entities.codepoint2name.get(ord(c))
+    if name:
+        forms.append(f"&{name};")
+    if c == "'":
+        forms.append("&apos;")
+    forms.append(f"&#0*{ord(c)};")
+    forms.append(f"&#[xX]0*{ord(c):x};".replace(f"{ord(c):x}", "".join(
+        f"[{h.lower()}{h.upper()}]" if h.isalpha() else h for h in f"{ord(c):x}")))
+    return "(?:" + "|".join(dict.fromkeys(forms)) + ")"
+
+
+def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
+    """Make text changes in an HTML document's body, all or none.
+
+    Each edit has `find`, `replace` and `every`. `find` matches text between
+    tags only (never inside a tag, the <head> or a <style>), with any run of
+    spacing in it matching any spacing in the document, which Outlook wraps
+    and fills with &nbsp;. Returns the new document and how many places each
+    edit changed; raises OutlookError, changing nothing, when an edit finds
+    nothing or, without `every`, more than one place."""
+    import html
+    import re
+    from ..errors import OutlookError
+    m = re.search(r"<body[^>]*>", document, flags=re.IGNORECASE)
+    start = m.end() if m else 0
+    counts: list[int] = []
+    for e in edits:
+        words = ["".join(_char_pattern(c) for c in w) for w in e.find.split()]
+        space = r"(?:\s|&nbsp;|&#0*160;|&#[xX]0*[aA]0;)+"
+        pattern = re.compile(space.join(words))
+        tags = [(t.start(), t.end()) for t in re.finditer(r"<[^>]*>", document)]
+
+        def in_text(a: int, b: int) -> bool:
+            # no tag overlaps [a, b): the match lies in one run of text
+            return all(b <= ts or a >= te for ts, te in tags)
+
+        hits = [h for h in pattern.finditer(document, start) if in_text(h.start(), h.end())]
+        if not hits:
+            raise OutlookError(f"{e.find!r} is not in the draft's text as one piece; nothing was "
+                               "changed. It may run across a formatting change: use a shorter "
+                               "piece, or give the whole new body as `body`.")
+        if len(hits) > 1 and not e.every:
+            raise OutlookError(f"{e.find!r} appears {len(hits)} times in the draft; nothing was "
+                               "changed. Give a longer piece, or set `every`.")
+        new = html.escape(e.replace, quote=False)
+        for h in reversed(hits):
+            document = document[:h.start()] + new + document[h.end():]
+        counts.append(len(hits))
+    return document, counts
 
 
 def parse_recipient(text: str) -> tuple[str | None, str]:

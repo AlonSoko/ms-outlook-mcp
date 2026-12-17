@@ -64,7 +64,7 @@ def test_sending_is_off_unless_the_server_allows_it(rec, monkeypatch):
 
 def test_only_send_draft_can_send():
     # Every other writing tool only makes drafts: none takes a "send" argument.
-    for name in ("outlook_create_draft", "outlook_reply", "outlook_forward"):
+    for name in ("outlook_create_draft", "outlook_reply", "outlook_forward", "outlook_update_draft"):
         assert "send" not in TOOLS[name].params.model_fields
 
 
@@ -103,3 +103,68 @@ def test_insert_html_on_top():
     assert insert_html_on_top("<html><BODY lang=en><p>old</p></body>", "<p>new</p>") == \
         "<html><BODY lang=en><p>new</p><p>old</p></body>"
     assert insert_html_on_top("<p>old</p>", "<p>new</p>") == "<p>new</p><p>old</p>"
+
+
+# -- outlook_update_draft --------------------------------------------------------
+
+from ms_outlook_mcp.backend import edit_html_text  # noqa: E402
+from ms_outlook_mcp.tools import TextEdit  # noqa: E402
+
+
+def E(find, replace, every=False):
+    return TextEdit(find=find, replace=replace, every=every)
+
+
+DOC = ("<html><head><style>p.Mso {font: Calibri} Thanks</style></head>"
+       "<body lang=EN><p class=MsoNormal>Hi Ana,<o:p></o:p></p>"
+       "<p class=MsoNormal>Thanks for the report.\r\nWe meet on&nbsp;Monday at 10.</p>"
+       "<p>Caf&eacute; &amp; cake &#8211; Ben&#39;s treat</p>"
+       "<div style='border-top:solid'><b>From:</b> Ana<br><b>Subject:</b> Thanks</div></body></html>")
+
+
+def test_edits_change_text_and_keep_the_rest():
+    out, counts = edit_html_text(DOC, [E("on Monday at 10", "on Tuesday at 11")])
+    assert counts == [1]
+    assert "on Tuesday at 11" in out and "Monday" not in out
+    assert out.replace("on Tuesday at 11", "") == DOC.replace("on&nbsp;Monday at 10", "")
+
+
+def test_spacing_in_find_matches_wrapped_lines():
+    out, _ = edit_html_text(DOC, [E("report. We meet", "report. Let's meet")])
+    assert "report. Let&#x27;s meet" in out or "report. Let's meet" in out
+
+
+def test_entities_in_the_document_match_plain_characters():
+    out, _ = edit_html_text(DOC, [E("Café & cake – Ben's treat", "Tea <3")])
+    assert "<p>Tea &lt;3</p>" in out
+
+
+def test_text_inside_tags_or_the_head_is_never_changed():
+    with pytest.raises(OutlookError, match="appears 2 times"):
+        edit_html_text(DOC, [E("Thanks", "Thank you")])   # body twice; <style> and tags not counted
+    out, counts = edit_html_text(DOC, [E("Thanks", "Thank you", every=True)])
+    assert counts == [2] and "Calibri} Thanks</style>" in out
+    with pytest.raises(OutlookError, match="not in the draft"):
+        edit_html_text(DOC, [E("solid", "dashed")])          # only in an attribute
+    with pytest.raises(OutlookError, match="not in the draft"):
+        edit_html_text(DOC, [E("From: Ana", "From: Ben")])   # runs across </b>
+
+
+def test_edits_are_all_or_none(rec):
+    with pytest.raises(OutlookError, match="not in the draft"):
+        edit_html_text(DOC, [E("Hi Ana", "Hello Ana"), E("nowhere", "x")])
+
+
+def test_update_draft_checks_its_arguments(rec, tmp_path):
+    rec.update_draft = lambda p: rec.calls.append(("update", p)) or {"id": p.id}
+    with pytest.raises(OutlookError, match="Nothing to change"):
+        call("outlook_update_draft", {"id": "d1"})
+    with pytest.raises(OutlookError, match="not both"):
+        call("outlook_update_draft", {"id": "d1", "body": "x", "edits": [{"find": "a", "replace": "b"}]})
+    with pytest.raises(OutlookError, match="empty"):
+        call("outlook_update_draft", {"id": "d1", "edits": [{"find": "  ", "replace": "b"}]})
+    with pytest.raises(OutlookError, match="not a file"):
+        call("outlook_update_draft", {"id": "d1", "attach": ["rel.txt"]})
+    assert rec.calls == []
+    call("outlook_update_draft", {"id": "d1", "to": []})       # clearing To is a change
+    assert rec.calls[-1][1].to == [] and rec.calls[-1][1].cc is None
