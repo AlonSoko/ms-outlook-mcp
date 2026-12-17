@@ -341,12 +341,20 @@ class WinBackend:
         except Exception:  # noqa: BLE001
             pass
         attachments = []
+        html = None
         try:
             for i in range(1, m.Attachments.Count + 1):
                 a = m.Attachments.Item(i)
+                # A picture in the body has a Content-ID the body points to
+                # ("cid:..."). Outlook for Mac gives every attachment one, so
+                # the ID alone does not make it inline.
                 inline = False
                 try:
-                    inline = bool(a.PropertyAccessor.GetProperty(PR_ATTACH_CONTENT_ID))
+                    cid = a.PropertyAccessor.GetProperty(PR_ATTACH_CONTENT_ID)
+                    if cid:
+                        if html is None:
+                            html = (m.HTMLBody or "").casefold()
+                        inline = f"cid:{cid}".casefold() in html
                 except Exception:  # noqa: BLE001
                     pass
                 attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
@@ -491,6 +499,32 @@ class WinBackend:
         a.SaveAsFile(path)
         import os
         return {"path": path, "size": os.path.getsize(path)}
+
+    def message_file_text(self, path: str) -> str:
+        """The text of a saved .msg: Outlook opens it without showing it."""
+        m = self.session().OpenSharedItem(path)
+        try:
+            head = []
+            sender = getattr(m, "SenderName", "") or ""
+            address = self._smtp(getattr(m, "Sender", None), getattr(m, "SenderEmailAddress", ""))
+            if address:
+                sender += f" <{address}>"
+            for label, value in (("From", sender), ("To", getattr(m, "To", "")),
+                                 ("Cc", getattr(m, "CC", "")), ("Date", iso(getattr(m, "SentOn", None))),
+                                 ("Subject", m.Subject)):
+                if value:
+                    head.append(f"{label}: {value}")
+            names = [m.Attachments.Item(i).FileName or m.Attachments.Item(i).DisplayName
+                     for i in range(1, m.Attachments.Count + 1)]
+            if names:
+                head.append("Attachments: " + ", ".join(names))
+            return "\n".join(head) + "\n\n" + (m.Body or "").strip()
+        finally:
+            try:
+                m.Close(1)  # olDiscard
+            except Exception:  # noqa: BLE001
+                pass
+            del m
 
     # -- writing mail -----------------------------------------------------
     def _account(self, name: str):

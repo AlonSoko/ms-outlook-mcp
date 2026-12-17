@@ -442,6 +442,10 @@ class MacBackend:
                                "folder, allow it and try again.")
         return {"path": path, "size": os.path.getsize(path)}
 
+    def message_file_text(self, path: str) -> str:
+        raise OutlookError("Outlook for Mac cannot open .msg files (a Windows Outlook format). "
+                           "Save it with outlook_save_attachment instead.")
+
     # -- writing mail -----------------------------------------------------
     def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:
         """(name, address) for a recipient; address None if Outlook cannot find one."""

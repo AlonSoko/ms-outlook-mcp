@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 54 tools. Probe results are in docs/PROBES.md.
+Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 55 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -92,6 +92,11 @@ Tools so far:
 - `outlook_search_messages`: by text, subject, sender, dates, unread,
   attachments, category; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer
+- `outlook_read_attachment`: one attachment read in place, nothing saved: the
+  text of a PDF, Word, Excel, PowerPoint, mail (.eml; .msg and attached
+  Outlook items on Windows), HTML, RTF or text file, in parts when it is long;
+  a picture (PNG, JPEG, GIF, WebP up to 3.7 MB) comes back as a picture.
+  Scanned PDFs have no text to read, and old .doc/.xls/.ppt files are refused
 - `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
   (Windows also: delayed delivery `send_at`, read and delivery receipts,
   sensitivity, on new drafts and with `outlook_update_draft`)

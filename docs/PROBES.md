@@ -384,3 +384,21 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   says which is an account's default: "default" is refused; names work.
 - **Signature files with pictures** (a `name_files` folder beside the .htm):
   the pictures are left out of a named signature, with a note.
+
+## Found while adding outlook_read_attachment (2026-12-18)
+
+- The tool saves the attachment with the same call as outlook_save_attachment
+  into a temporary folder, reads it there and removes the folder. Outlook for
+  Mac writes into the temporary folder without asking for access.
+- Office files are read from their XML (no Office, no extra packages); PDF
+  with pypdf. A PDF made in visual order (some printers' PDFs) gives Hebrew
+  words in reverse order: the PDF holds them that way.
+- Windows: an attached Outlook item (olEmbeddeditem) saves as .msg;
+  `Session.OpenSharedItem` opens a .msg without showing it, `Close(olDiscard)`
+  after. Its sender is an X500 path for Exchange users: the address comes
+  from `Sender.GetExchangeUser()`.
+- Outlook for Mac gives every attachment a Content-ID. Windows read that as
+  "inline" and so the conversation tool left those files out. Inline now
+  also needs the HTML body to point at it (`cid:<id>`).
+- Pictures go back as MCP image content from outlook_run; outlook_run_steps
+  answers in one JSON document, so there it gives a note instead.

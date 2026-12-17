@@ -24,14 +24,17 @@ import anyio
 try:
     from mcp.server.mcpserver import MCPServer as Server  # mcp >= 2.0
     from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver.utilities.types import Image
 except ModuleNotFoundError:
     from mcp.server.fastmcp import FastMCP as Server  # mcp 1.x
     from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.fastmcp.utilities.types import Image
 from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from . import __version__
 from .errors import OutlookError
+from .extract import Picture
 from .tools import TOOLS, Params, call
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr,
@@ -110,15 +113,21 @@ def unexpected(exc: Exception) -> str:
     return f"Outlook reported: {type(exc).__name__}: {exc}"
 
 
-async def run_tool(name: str, arguments: dict[str, Any] | None) -> Any:
+async def run_tool(name: str, arguments: dict[str, Any] | None, pictures: bool = True) -> Any:
     try:
-        return await anyio.to_thread.run_sync(call, name, arguments, abandon_on_cancel=True)
+        result = await anyio.to_thread.run_sync(call, name, arguments, abandon_on_cancel=True)
     except OutlookError as exc:
         raise ToolError(str(exc)) from None
     except ValidationError as exc:
         raise ToolError(readable(exc)) from None
     except Exception as exc:  # noqa: BLE001 - never a bare "Error executing tool"
         raise ToolError(unexpected(exc)) from None
+    if isinstance(result, Picture):
+        if not pictures:  # inside outlook_run_steps, whose answer is one JSON document
+            return {**result.info, "note": "Pictures are shown only when the tool runs on "
+                    "its own: call it with outlook_run."}
+        return [result.info, Image(data=result.data, format=result.format)]
+    return result
 
 
 def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
@@ -179,7 +188,8 @@ def build(mode: str | None = None) -> Server:
                     break
                 continue
             try:
-                results.append({"step": i, "tool": name, "result": await run_tool(name, step.get("params"))})
+                results.append({"step": i, "tool": name,
+                                "result": await run_tool(name, step.get("params"), pictures=False)})
             except ToolError as exc:
                 results.append({"step": i, "tool": name, "error": str(exc)})
                 if stop_on_error:

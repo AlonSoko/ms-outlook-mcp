@@ -12,6 +12,8 @@ dependencies = [
     "mcp[cli]>=1.23.0,<3.0.0",
     "pydantic>=2.0.0",
     "anyio>=4.0.0",
+    # outlook_read_attachment reads PDFs (pure Python).
+    "pypdf>=5.0.0",
     # Windows drives Outlook through COM, macOS through Apple Events.
     "pywin32>=306; sys_platform == 'win32'",
     "appscript>=1.4.0; sys_platform == 'darwin'",
