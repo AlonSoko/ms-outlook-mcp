@@ -496,7 +496,18 @@ class MacBackend:
             out["unresolved"] = unresolved
         return out
 
+    @staticmethod
+    def _no_options(p) -> None:
+        asked = [n for n in ("send_at", "read_receipt", "delivery_receipt", "sensitivity")
+                 if getattr(p, n, None) is not None] + (["cancel_delay"] if getattr(p, "cancel_delay", False) else [])
+        if asked:
+            raise OutlookError(", ".join(asked) + (" isn't" if len(asked) == 1 else " aren't")
+                               + " possible on the Mac: legacy Outlook's scripting has no delayed "
+                               "delivery, receipts or sensitivity. Nothing was changed; set them in "
+                               "Outlook's message window, or use Windows.")
+
     def create_draft(self, p) -> dict[str, Any]:
+        self._no_options(p)
         import appscript
         from . import text_to_html
         k = appscript.k
@@ -562,6 +573,7 @@ class MacBackend:
         import appscript
         from . import edit_html_text, text_to_html
         k = appscript.k
+        self._no_options(p)
         m = self._draft(p.id)
         changed: list[str] = []
         atts = m.attachments.get()

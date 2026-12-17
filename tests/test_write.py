@@ -168,3 +168,39 @@ def test_update_draft_checks_its_arguments(rec, tmp_path):
     assert rec.calls == []
     call("outlook_update_draft", {"id": "d1", "to": []})       # clearing To is a change
     assert rec.calls[-1][1].to == [] and rec.calls[-1][1].cc is None
+
+
+# -- delayed delivery, receipts, sensitivity ---------------------------------------
+
+def test_send_options_are_checked(rec):
+    import datetime as dt
+    rec.update_draft = lambda p: rec.calls.append(("update", p)) or {"id": p.id}
+    past = (dt.datetime.now() - dt.timedelta(minutes=5)).isoformat(timespec="minutes")
+    soon = (dt.datetime.now() + dt.timedelta(hours=2)).isoformat(timespec="minutes")
+    with pytest.raises(OutlookError, match="not in the future"):
+        call("outlook_create_draft", {"to": ["a@b.c"], "send_at": past})
+    with pytest.raises(OutlookError, match="not in the future"):
+        call("outlook_update_draft", {"id": "d1", "send_at": "2020-01-01T09:00:00+00:00"})
+    with pytest.raises(OutlookError, match="not both"):
+        call("outlook_update_draft", {"id": "d1", "send_at": soon, "cancel_delay": True})
+    with pytest.raises(Exception, match="sensitivity"):
+        call("outlook_create_draft", {"to": ["a@b.c"], "sensitivity": "secret"})
+    assert rec.calls == []
+    call("outlook_create_draft", {"to": ["a@b.c"], "send_at": soon, "read_receipt": True,
+                                  "delivery_receipt": False, "sensitivity": "confidential"})
+    p = rec.calls[-1][1]
+    assert p.read_receipt is True and p.delivery_receipt is False and p.sensitivity == "confidential"
+    for change in ({"cancel_delay": True}, {"read_receipt": False}, {"sensitivity": "normal"}):
+        call("outlook_update_draft", {"id": "d1", **change})   # each is a change on its own
+    assert len(rec.calls) == 4
+
+
+def test_the_mac_refuses_send_options_before_changing_anything():
+    from types import SimpleNamespace as NS
+    from ms_outlook_mcp.backend.mac import MacBackend
+    with pytest.raises(OutlookError, match="send_at, sensitivity aren't possible on the Mac"):
+        MacBackend._no_options(NS(send_at=1, read_receipt=None, delivery_receipt=None, sensitivity="private"))
+    with pytest.raises(OutlookError, match="cancel_delay isn't possible"):
+        MacBackend._no_options(NS(send_at=None, read_receipt=None, delivery_receipt=None,
+                                  sensitivity=None, cancel_delay=True))
+    MacBackend._no_options(NS(send_at=None, read_receipt=None, delivery_receipt=None, sensitivity=None))

@@ -202,7 +202,25 @@ def sending_allowed() -> bool:
     return os.environ.get(SEND_ENV, "").strip().lower() in ("1", "true", "yes")
 
 
-class CreateDraft(Params):
+Sensitivity = Literal["normal", "personal", "private", "confidential"]
+
+
+class SendOptions(Params):
+    send_at: dt.datetime | None = Field(None, description="Delay delivery: once sent, the message waits until this local time (ISO 8601) before it goes out. Windows only.")
+    read_receipt: bool | None = Field(None, description="Ask for a read receipt. Windows only.")
+    delivery_receipt: bool | None = Field(None, description="Ask for a delivery receipt. Windows only.")
+    sensitivity: Sensitivity | None = Field(None, description="Outlook's sensitivity label (not encryption). Windows only.")
+
+
+def _check_options(p: SendOptions) -> None:
+    from ..errors import OutlookError
+    if p.send_at is not None:
+        when = p.send_at if p.send_at.tzinfo is None else p.send_at.astimezone().replace(tzinfo=None)
+        if when <= dt.datetime.now():
+            raise OutlookError(f"send_at {p.send_at.isoformat()} is not in the future.")
+
+
+class CreateDraft(SendOptions):
     to: list[str] = Field(default_factory=list, description="Recipients: addresses, \"Name <address>\", or names Outlook can find in the address book.")
     cc: list[str] = Field(default_factory=list)
     bcc: list[str] = Field(default_factory=list)
@@ -220,6 +238,7 @@ def create_draft(p: CreateDraft) -> dict[str, Any]:
     open it in Outlook, or outlook_send_draft sends it if sending is allowed.
     Recipients Outlook cannot resolve are listed in `unresolved`."""
     _check_files(p.attachments)
+    _check_options(p)
     return be.backend().create_draft(p)
 
 
@@ -264,7 +283,7 @@ class TextEdit(Params):
     every: bool = Field(False, description="Change every place it appears. Without it, the text must appear exactly once.")
 
 
-class UpdateDraft(Params):
+class UpdateDraft(SendOptions):
     id: str = Field(description="The draft's id, from outlook_create_draft, outlook_reply, outlook_forward or outlook_list_messages on Drafts.")
     subject: str | None = None
     to: list[str] | None = Field(None, description="The new list of To recipients, replacing the old one. Left out: unchanged.")
@@ -276,6 +295,7 @@ class UpdateDraft(Params):
     edits: list[TextEdit] = Field(default_factory=list, description="Text changes in the body, which keep everything else (the quoted original, the signature, formatting) as it is. All or none are made.")
     attach: list[str] = Field(default_factory=list, description="Absolute paths of files to add.")
     remove_attachments: list[str] = Field(default_factory=list, description="File names of attachments to take off.")
+    cancel_delay: bool = Field(False, description="Take off a delayed delivery (send_at) set earlier. Windows only.")
 
 
 @tool("outlook_update_draft", UpdateDraft, read_only=False)
@@ -291,10 +311,16 @@ def update_draft(p: UpdateDraft) -> dict[str, Any]:
         if not e.find.strip():
             raise OutlookError("An edit's `find` is empty.")
     if not any([p.subject is not None, p.to is not None, p.cc is not None, p.bcc is not None,
-                p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments]):
+                p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments,
+                p.send_at, p.read_receipt is not None, p.delivery_receipt is not None,
+                p.sensitivity, p.cancel_delay]):
         raise OutlookError("Nothing to change: give at least one of subject, to, cc, bcc, "
-                           "importance, body, edits, attach or remove_attachments.")
+                           "importance, body, edits, attach, remove_attachments, send_at, "
+                           "cancel_delay, read_receipt, delivery_receipt or sensitivity.")
+    if p.send_at and p.cancel_delay:
+        raise OutlookError("Give either `send_at` or `cancel_delay`, not both.")
     _check_files(p.attach)
+    _check_options(p)
     return be.backend().update_draft(p)
 
 

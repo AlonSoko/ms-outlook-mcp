@@ -367,6 +367,7 @@ class WinBackend:
             "categories": [c.strip() for c in (m.Categories or "").split(",") if c.strip()],
             "conversation": getattr(m, "ConversationTopic", None),
             "attachments": attachments,
+            **self._send_options(m),
         }
         if cls.startswith("IPM.Schedule.Meeting"):
             try:
@@ -512,9 +513,47 @@ class WinBackend:
                "to": [r.Name for r in m.Recipients if r.Type == 1],
                "cc": [r.Name for r in m.Recipients if r.Type == 2],
                "bcc": [r.Name for r in m.Recipients if r.Type == 3],
-               "attachments": m.Attachments.Count, "sent": False}
+               "attachments": m.Attachments.Count, "sent": False, **self._send_options(m)}
         if unresolved:
             out["unresolved"] = unresolved
+        return out
+
+    NO_DATE = dt.datetime(4501, 1, 1)  # Outlook's "none" for a date
+    SENSITIVITY = ("normal", "personal", "private", "confidential")
+
+    def _options(self, m, p) -> list[str]:
+        changed = []
+        if p.send_at is not None:
+            m.DeferredDeliveryTime = com_time(p.send_at)
+            changed.append("send_at")
+        if getattr(p, "cancel_delay", False):
+            m.DeferredDeliveryTime = com_time(self.NO_DATE)
+            changed.append("send_at")
+        if p.read_receipt is not None:
+            m.ReadReceiptRequested = p.read_receipt
+            changed.append("read_receipt")
+        if p.delivery_receipt is not None:
+            m.OriginatorDeliveryReportRequested = p.delivery_receipt
+            changed.append("delivery_receipt")
+        if p.sensitivity:
+            m.Sensitivity = self.SENSITIVITY.index(p.sensitivity)
+            changed.append("sensitivity")
+        return changed
+
+    def _send_options(self, m) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        try:
+            when = m.DeferredDeliveryTime
+            if when is not None and when.year < 4500:
+                out["send_at"] = iso(when)
+            if m.ReadReceiptRequested:
+                out["read_receipt"] = True
+            if m.OriginatorDeliveryReportRequested:
+                out["delivery_receipt"] = True
+            if m.Sensitivity:
+                out["sensitivity"] = self.SENSITIVITY[m.Sensitivity]
+        except Exception:  # noqa: BLE001 - not a mail item
+            pass
         return out
 
     def create_draft(self, p) -> dict[str, Any]:
@@ -532,6 +571,7 @@ class WinBackend:
         self._add_recipients(m, p.to, 1)
         self._add_recipients(m, p.cc, 2)
         self._add_recipients(m, p.bcc, 3)
+        self._options(m, p)
         return self._finish(m, p.attachments)
 
     def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
@@ -589,6 +629,7 @@ class WinBackend:
         if p.edits:
             m.HTMLBody = html
             changed.append("body")
+        changed += self._options(m, p)
         for name in p.remove_attachments:
             for i in range(m.Attachments.Count, 0, -1):
                 if str(m.Attachments.Item(i).FileName).casefold() == name.casefold():
@@ -613,8 +654,11 @@ class WinBackend:
                                + "; nothing was sent. Fix the addresses in the draft first.")
         out = {"sent": True, "subject": m.Subject, "to": [r.Name for r in people if r.Type == 1],
                "cc": [r.Name for r in people if r.Type == 2], "bcc": [r.Name for r in people if r.Type == 3]}
+        out.update(self._send_options(m))
         m.Send()
         out["note"] = "Handed to Outlook; it leaves the Outbox at the next send/receive."
+        if "send_at" in out:
+            out["note"] = f"Handed to Outlook; delivery is delayed until {out['send_at']} (local time)."
         return out
 
     def discard_draft(self, id: str) -> dict[str, Any]:

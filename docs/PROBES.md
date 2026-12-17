@@ -338,3 +338,19 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   Quoted text is cut at Outlook's separators (underline line, "-----Original
   Message-----", "On ... wrote:") or a block of three "Name: value" header
   lines in any language holding an address or a date.
+
+## Found while adding delayed delivery, receipts and sensitivity (0.2.0, 2026-12-18)
+
+- **Mac:** none of them can be set. `is read receipt requested` is read-only
+  (setting it fails), and the dictionary has no sensitivity and no delayed
+  delivery. The tools refuse before changing anything.
+- **Windows, live (Ana to Ben):** `DeferredDeliveryTime`,
+  `ReadReceiptRequested`, `OriginatorDeliveryReportRequested`, `Sensitivity`
+  set on a draft and read back; `4501-01-01` takes a delay off again.
+  - Outlook rounds the delay up to the whole minute (00:19:41 -> 00:20:00).
+  - Sent with a delay, the message waited in the Outbox (cached mode) and
+    left at 00:20:59; Ben had it at 00:21:12. Its headers held
+    `Sensitivity: company-confidential`, `Disposition-Notification-To` and
+    `Return-Receipt-To`; the "Delivered:" receipt reached Ana a second later.
+  - Not tried end to end: the read receipt coming back (Ben must open it in
+    Outlook and allow the receipt).
