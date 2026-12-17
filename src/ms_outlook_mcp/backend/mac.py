@@ -512,7 +512,9 @@ class MacBackend:
         from . import text_to_html
         k = appscript.k
         acct = self._account(p.account)
-        html = p.body if p.body_format == "html" else text_to_html(p.body)
+        html = p.body if p.body_format == "html" else text_to_html(p.body, inline=True)
+        if p.signature:
+            html += self._signature_html(p.signature)
         # Made inside the account's Drafts: made anywhere else, Outlook keeps it in
         # the DEFAULT account's Drafts even when `account` names another one.
         msg = self.app().make(new=k.outgoing_message, at=acct.drafts.get(), with_properties={
@@ -529,6 +531,7 @@ class MacBackend:
         from . import insert_html_on_top, text_to_html
         k = appscript.k
         m = self._message(p.id)
+        sig = self._signature_html(p.signature) if p.signature else ""  # before making anything
         acct = m.account.get()
         if how == "forward":
             r = m.forward(opening_window=False)
@@ -539,8 +542,9 @@ class MacBackend:
         cc = getattr(p, "cc", None)
         if cc:
             unresolved += self._add_recipients(r, acct, cc, k.cc_recipient)
-        if p.body:
-            fragment = p.body if p.body_format == "html" else text_to_html(p.body)
+        fragment = (p.body if p.body_format == "html" else text_to_html(p.body, inline=True)) if p.body else ""
+        fragment += sig
+        if fragment:
             r.content.set(insert_html_on_top(r.content.get() or "", fragment))
         self._attach(r, p.attachments)
         return self._summary(r, unresolved)
@@ -605,7 +609,7 @@ class MacBackend:
                             "high": k.priority_high}[p.importance])
             changed.append("importance")
         if p.body is not None:
-            m.content.set(p.body if p.body_format == "html" else text_to_html(p.body))
+            m.content.set(p.body if p.body_format == "html" else text_to_html(p.body, inline=True))
             changed.append("body")
         if p.edits:
             m.content.set(html)
@@ -1480,6 +1484,14 @@ class MacBackend:
     def delete_rule(self, store, name) -> dict[str, Any]:
         raise OutlookError(self.NO_RULES)
 
+    def _signature_html(self, name: str) -> str:
+        from . import body_of
+        if name.casefold() == "default":
+            raise OutlookError("signature \"default\" isn't possible on the Mac: legacy Outlook's "
+                               "scripting does not say which signature is an account's default. "
+                               "Give its name (outlook_list_signatures); nothing was changed.")
+        return '<p class=MsoNormal style="margin:0">&nbsp;</p>' + body_of(self._signature(name).content.get() or "")
+
     def _signature(self, name: str):
         for s in self.app().signatures.get():
             if s.name.get().casefold() == name.casefold():
@@ -1503,5 +1515,5 @@ class MacBackend:
         k = appscript.k
         if name.casefold() in {n.casefold() for n in self.app().signatures.name.get()}:
             raise OutlookError(f"There is already a signature {name!r}; it was left alone.")
-        self.app().make(new=k.signature, with_properties={k.name: name, k.content: text_to_html(text)})
+        self.app().make(new=k.signature, with_properties={k.name: name, k.content: text_to_html(text, inline=True)})
         return {"created": name}

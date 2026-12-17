@@ -220,6 +220,11 @@ def _check_options(p: SendOptions) -> None:
             raise OutlookError(f"send_at {p.send_at.isoformat()} is not in the future.")
 
 
+SIGNATURE_HELP = ("A signature below your text: a name from outlook_list_signatures, or \"default\" for "
+                  "the one Outlook adds itself for this account (its new-message signature for a new "
+                  "draft, its reply signature for a reply or forward; Windows only). None if left out.")
+
+
 class CreateDraft(SendOptions):
     to: list[str] = Field(default_factory=list, description="Recipients: addresses, \"Name <address>\", or names Outlook can find in the address book.")
     cc: list[str] = Field(default_factory=list)
@@ -230,6 +235,7 @@ class CreateDraft(SendOptions):
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
     importance: Literal["low", "normal", "high"] = "normal"
     account: str | None = Field(None, description="The account to send from (a name or address from outlook_get_status); Outlook's default if left out.")
+    signature: str | None = Field(None, description=SIGNATURE_HELP)
 
 
 @tool("outlook_create_draft", CreateDraft, read_only=False)
@@ -244,6 +250,7 @@ def create_draft(p: CreateDraft) -> dict[str, Any]:
 
 class Respond(Params):
     id: str = Field(description="The message to reply to or forward.")
+    signature: str | None = Field(None, description=SIGNATURE_HELP)
     body: str = Field("", description="Your text, placed above the original message.")
     body_format: BodyFormat = "text"
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files to attach.")

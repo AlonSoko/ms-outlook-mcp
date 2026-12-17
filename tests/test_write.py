@@ -95,8 +95,11 @@ def test_parse_recipient():
 
 
 def test_text_to_html_escapes_and_keeps_lines():
-    assert text_to_html("Hi <Ben>,\n\nLine 1\nLine 2\n\n\n") == "<p>Hi &lt;Ben&gt;,</p><p>Line 1<br>Line 2</p>"
-    assert text_to_html("a\r\n\r\nb") == "<p>a</p><p>b</p>"
+    P = "<p class=MsoNormal>"
+    E = "<p class=MsoNormal>&nbsp;</p>"   # Outlook's blank line between paragraphs
+    assert text_to_html("Hi <Ben>,\n\nLine 1\nLine 2\n\n\n") == f"{P}Hi &lt;Ben&gt;,</p>{E}{P}Line 1<br>Line 2</p>"
+    assert text_to_html("a\r\n\r\nb") == f"{P}a</p>{E}{P}b</p>"
+    assert text_to_html("one") == f"{P}one</p>"
 
 
 def test_insert_html_on_top():
@@ -204,3 +207,58 @@ def test_the_mac_refuses_send_options_before_changing_anything():
         MacBackend._no_options(NS(send_at=None, read_receipt=None, delivery_receipt=None,
                                   sensitivity=None, cancel_delay=True))
     MacBackend._no_options(NS(send_at=None, read_receipt=None, delivery_receipt=None, sensitivity=None))
+
+
+# -- right to left, signatures, instructions ------------------------------------
+
+from ms_outlook_mcp.backend import add_below, body_of, right_to_left  # noqa: E402
+
+
+@pytest.mark.parametrize("text, rtl", [
+    ("שלום Ana", True), ("Hi אנה", False), ("مرحبا", True), ("  «שלום»", True),
+    ("123 שלום", True), ("123", False), ("", False),
+])
+def test_right_to_left_goes_by_the_first_letter_with_a_direction(text, rtl):
+    assert right_to_left(text) is rtl
+
+
+def test_text_to_html_sets_each_paragraph_its_direction():
+    html = text_to_html("שלום Ana,\nמה שלומך?\n\nThanks,\nBen")
+    assert html == ('<p class=MsoNormal dir="rtl" style="direction:rtl;text-align:right">שלום Ana,<br>מה שלומך?</p>'
+                    "<p class=MsoNormal>&nbsp;</p><p class=MsoNormal>Thanks,<br>Ben</p>")
+
+
+def test_body_of_and_add_below():
+    doc = "<html><head><style>x</style></head><body lang=EN><p>a</p></body></html>"
+    assert body_of(doc) == "<p>a</p>" and body_of("<p>b</p>") == "<p>b</p>"
+    assert add_below(doc, "<p>sig</p>") == doc.replace("</body>", "<p>sig</p></body>")
+    assert add_below("<p>a</p>", "<p>s</p>") == "<p>a</p><p>s</p>"
+
+
+def test_signature_is_offered_where_mail_is_written():
+    for name in ("outlook_create_draft", "outlook_reply", "outlook_forward"):
+        assert "signature" in TOOLS[name].params.model_fields
+
+
+def test_instructions_name_only_real_tools():
+    import re
+    from ms_outlook_mcp.server import INSTRUCTIONS
+    named = set(re.findall(r"outlook_[a-z_]+", INSTRUCTIONS))
+    assert named and named <= set(TOOLS)
+    assert {"outlook_get_conversation", "outlook_update_draft"} <= named
+
+
+def test_with_body_keeps_outlooks_styles():
+    from ms_outlook_mcp.backend import with_body
+    doc = "<html><head><style>p.MsoNormal{font-family:Aptos}</style></head><body lang=EN-US><p class=MsoNormal><o:p>&nbsp;</o:p></p></body></html>"
+    assert with_body(doc, "<p>x</p>") == ("<html><head><style>p.MsoNormal{font-family:Aptos}</style></head>"
+                                          "<body lang=EN-US><p>x</p></body></html>")
+    assert with_body("", "<p>x</p>") == "<p>x</p>"
+
+
+def test_text_to_html_inline_for_the_mac():
+    html = text_to_html("שלום\n\nHi", inline=True)
+    assert html == ('<p class=MsoNormal dir="rtl" style="margin:0;direction:rtl;text-align:right;'
+                    'font-family:Arial,sans-serif">שלום</p>'
+                    '<p class=MsoNormal style="margin:0">&nbsp;</p>'
+                    '<p class=MsoNormal style="margin:0">Hi</p>')

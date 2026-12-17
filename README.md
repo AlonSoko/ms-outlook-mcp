@@ -95,6 +95,9 @@ Tools so far:
 - `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
   (Windows also: delayed delivery `send_at`, read and delivery receipts,
   sensitivity, on new drafts and with `outlook_update_draft`)
+  A `signature` (a name, or "default" on Windows) goes below your text;
+  paragraphs that start in Hebrew or Arabic are set right to left; drafts
+  use Outlook's own fonts
 - `outlook_update_draft`: changes an unsent draft: subject, recipients,
   importance, attachments, and the body, a few words at a time (`edits`, which
   keep the quoted original, the signature and the formatting) or whole

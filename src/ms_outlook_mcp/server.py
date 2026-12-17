@@ -40,11 +40,50 @@ logger = logging.getLogger("ms-outlook-mcp")
 
 INSTRUCTIONS = """\
 Drives the Outlook program open on this computer (classic Outlook on Windows,
-legacy Outlook on macOS). Start with outlook_get_status: it names the stores
-(mailboxes, shared mailboxes, local files), which are the first part of every
-folder path, such as "<store>/Inbox/Projects". A path without a store means
-the default store, so "Inbox" works. Lists are newest first and paged with
-`limit` and `offset`.
+legacy Outlook on macOS). It never sends mail unless the server was started
+with OUTLOOK_MCP_ALLOW_SEND=1: otherwise it writes drafts and the user sends
+them from Outlook.
+
+## A good order of work
+
+1. outlook_get_status first: it names the accounts and stores (mailboxes,
+   shared mailboxes, local files). A store is the first part of every folder
+   path, such as "<store>/Inbox/Projects"; a path without a store means the
+   default store, so "Inbox" works. On the Mac, name the account: the default
+   one may be the user's personal mailbox.
+2. Find mail with outlook_list_messages (a folder, newest first, paged with
+   `limit` and `offset`) or outlook_search_messages. Reading never marks a
+   message read.
+3. Read with outlook_get_message, or outlook_get_conversation for a whole
+   thread from every folder, oldest first, each message with only the text
+   it added. Use the conversation to summarise or answer a thread.
+4. Write with outlook_create_draft, outlook_reply or outlook_forward. Give
+   plain text (blank lines between paragraphs; right-to-left paragraphs are
+   set right to left by themselves) or HTML. Ask for the user's signature
+   with `signature` ("default", or a name from outlook_list_signatures)
+   rather than typing one.
+5. When the user asks for changes, change the same draft with
+   outlook_update_draft: `edits` for a few words (the quoted original, the
+   signature and the formatting stay), `body` to rewrite it all. Do not make a
+   new draft for each round.
+6. outlook_send_draft sends only when sending is allowed; otherwise tell the
+   user the draft is in Drafts for them to check and send.
+
+## Calendar, people, settings
+
+Events: outlook_list_events for a range, outlook_create_event, then
+outlook_send_meeting to invite (sending, so it needs the setting above).
+outlook_get_free_busy and outlook_list_rooms find a time and a room.
+outlook_find_people searches the address book. Rules, out-of-office and
+signatures are under outlook_list_rules, outlook_get_auto_reply and
+outlook_list_signatures. Some things only one platform can do: the tool's
+description says so, and the tool says why when it refuses.
+
+## When something fails
+
+"Outlook did not answer within 60 s" means a dialog is open in Outlook (a
+sign-in, a security prompt, a message box): ask the user to answer it, then
+try again. Other errors are Outlook's own words: pass them on.
 """
 
 

@@ -563,8 +563,118 @@ class WinBackend:
             pass
         return out
 
+    def _first_account(self):
+        """The account of the default store (Outlook's default for new mail)."""
+        ns = self.session()
+        try:
+            default = ns.DefaultStore.StoreID
+            for a in ns.Accounts:
+                try:
+                    if a.DeliveryStore.StoreID == default:
+                        return a
+                except Exception:  # noqa: BLE001
+                    continue
+            return ns.Accounts.Item(1)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _account_of(self, m):
+        """The account whose mailbox holds item `m`."""
+        try:
+            store = m.Parent.Store.StoreID
+            for a in self.session().Accounts:
+                try:
+                    if a.DeliveryStore.StoreID == store:
+                        return a
+                except Exception:  # noqa: BLE001
+                    continue
+        except Exception:  # noqa: BLE001
+            pass
+        return self._first_account()
+
+    def _named_signature(self, name: str) -> tuple[str, list[str]]:
+        """A signature's HTML, from its .htm file (else its .txt), and notes;
+        an empty line above it."""
+        html, notes = self._signature_body(name)
+        from . import EMPTY_LINE
+        return EMPTY_LINE + html, notes
+
+    def _signature_body(self, name: str) -> tuple[str, list[str]]:
+        from . import body_of, text_to_html
+        sig = self.get_signature(name)
+        if "html" in sig:
+            html = body_of(sig["html"])
+            notes = []
+            if "<img" in html.lower() or "<v:imagedata" in html.lower():
+                notes.append("The signature's pictures were left out (they are files beside it); "
+                             "\"default\" lets Outlook add the signature with its pictures.")
+                import re
+                html = re.sub(r"<img[^>]*>", "", html, flags=re.IGNORECASE)
+            return html, notes
+        return text_to_html(sig["text"]), []
+
+    def _profile_signature(self, account, reply: bool) -> str | None:
+        """The signature an account's profile settings name for new messages
+        or for replies and forwards (where Outlook keeps it when signatures
+        do not roam with Microsoft 365, as with Exchange on-premises)."""
+        import winreg
+        try:
+            profile = self.session().CurrentProfileName
+            names = {str(account.SmtpAddress).casefold(), str(account.DisplayName).casefold()}
+        except Exception:  # noqa: BLE001
+            return None
+        base = (r"Software\Microsoft\Office\16.0\Outlook\Profiles" + "\\" + profile
+                + r"\9375CFF0413111d3B88A00104B2A6676")
+        want = "Reply-Forward Signature" if reply else "New Signature"
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, base)
+        except OSError:
+            return None
+        for i in range(winreg.QueryInfoKey(k)[0]):
+            try:
+                s = winreg.OpenKey(k, winreg.EnumKey(k, i))
+                name = winreg.QueryValueEx(s, "Account Name")[0]
+                name = name.decode("utf-16-le") if isinstance(name, bytes) else str(name)
+                if name.rstrip("\0").casefold() not in names:
+                    continue
+                v = winreg.QueryValueEx(s, want)[0]
+            except OSError:
+                continue
+            v = v.decode("utf-16-le") if isinstance(v, bytes) else str(v)
+            return v.rstrip("\0") or None
+        return None
+
+    def _default_signature(self, m, account, reply: bool) -> tuple[str | None, list[str]]:
+        """Put the account's default signature in. Outlook's own insertion
+        first (it knows signatures that roam with Microsoft 365); else the
+        signature the profile names. Returns HTML to add ourselves (None when
+        Outlook added it) and notes."""
+        if self._outlook_signature(m):
+            return None, []
+        name = self._profile_signature(account, reply) if account is not None else None
+        if name:
+            return self._named_signature(name)
+        return "", [("Outlook has no reply signature for this account" if reply else
+                     "Outlook has no default signature for this account") + "; none was added."]
+
+    def _outlook_signature(self, m) -> bool:
+        """Let Outlook put its own signature in: creating the item's inspector
+        (never shown) adds the account's default one. Whether one was added."""
+        before = m.HTMLBody or ""
+        m.GetInspector  # noqa: B018 - the property get is what adds it
+        after = m.HTMLBody or ""
+        return after != before and "_MailAutoSig" in after
+
+    @staticmethod
+    def _template(m) -> str:
+        """Outlook's own HTML for a new item: its styles carry the user's compose
+        font, which bare HTML lacks (Outlook then shows Times New Roman).
+        Creating the inspector (never shown) makes Outlook write it."""
+        m.GetInspector  # noqa: B018
+        return m.HTMLBody or ""
+
     def create_draft(self, p) -> dict[str, Any]:
-        from . import text_to_html
+        from . import add_below, body_of, insert_html_on_top, text_to_html, with_body
         m = self.app().CreateItem(0)
         if p.account:
             acct = self._account(p.account)
@@ -573,13 +683,33 @@ class WinBackend:
             except Exception:  # noqa: BLE001 - pywin32 can need the raw property put
                 m._oleobj_.Invoke(*(64209, 0, 8, 0, acct))  # SendUsingAccount
         m.Subject = p.subject
-        m.HTMLBody = p.body if p.body_format == "html" else text_to_html(p.body)
+        body = p.body if p.body_format == "html" else text_to_html(p.body)
+        whole = p.body_format == "html" and "<body" in body.lower()  # a document of the caller's own
+        notes: list[str] = []
+        sig = ""
+        done = False
+        if p.signature and p.signature.casefold() == "default":
+            acct = self._account(p.account) if p.account else self._first_account()
+            sig, notes = self._default_signature(m, acct, reply=False)
+            if sig is None:  # Outlook added its own, in its template: our text goes above it
+                m.HTMLBody = insert_html_on_top(m.HTMLBody, body_of(body))
+                done = True
+        elif p.signature:
+            sig, notes = self._named_signature(p.signature)
+        if not done:
+            if whole:
+                m.HTMLBody = add_below(body, sig) if sig else body
+            else:
+                m.HTMLBody = with_body(self._template(m), body + (sig or ""))
         m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
         self._add_recipients(m, p.to, 1)
         self._add_recipients(m, p.cc, 2)
         self._add_recipients(m, p.bcc, 3)
         self._options(m, p)
-        return self._finish(m, p.attachments)
+        out = self._finish(m, p.attachments)
+        if notes:
+            out["notes"] = notes
+        return out
 
     def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
         from . import insert_html_on_top, text_to_html
@@ -592,10 +722,20 @@ class WinBackend:
         cc = getattr(p, "cc", None)
         if cc:
             self._add_recipients(r, cc, 2)
-        if p.body:
-            fragment = p.body if p.body_format == "html" else text_to_html(p.body)
+        fragment = (p.body if p.body_format == "html" else text_to_html(p.body)) if p.body else ""
+        notes: list[str] = []
+        if p.signature and p.signature.casefold() == "default":  # Outlook puts its own above the quote
+            sig, notes = self._default_signature(r, self._account_of(m), reply=True)
+            fragment += sig or ""
+        elif p.signature:
+            sig, notes = self._named_signature(p.signature)
+            fragment += sig
+        if fragment:
             r.HTMLBody = insert_html_on_top(r.HTMLBody, fragment)
-        return self._finish(r, p.attachments)
+        out = self._finish(r, p.attachments)
+        if notes:
+            out["notes"] = notes
+        return out
 
     def _draft(self, id: str):
         m = self._item(id)
@@ -604,7 +744,7 @@ class WinBackend:
         return m
 
     def update_draft(self, p) -> dict[str, Any]:
-        from . import edit_html_text, text_to_html
+        from . import edit_html_text, text_to_html, with_body
         m = self._draft(p.id)
         changed: list[str] = []
         names = {str(a.FileName).casefold(): a for a in m.Attachments}
@@ -631,7 +771,9 @@ class WinBackend:
             m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
             changed.append("importance")
         if p.body is not None:
-            m.HTMLBody = p.body if p.body_format == "html" else text_to_html(p.body)
+            new = p.body if p.body_format == "html" else text_to_html(p.body)
+            # into the draft's own HTML, which keeps its styles (fonts)
+            m.HTMLBody = new if "<body" in new.lower() else with_body(m.HTMLBody or "", new)
             changed.append("body")
         if p.edits:
             m.HTMLBody = html

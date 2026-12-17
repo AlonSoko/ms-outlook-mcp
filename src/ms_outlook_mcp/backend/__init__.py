@@ -140,11 +140,82 @@ def cut(text: str | None, max_chars: int) -> dict:
     return {"body": text[:max_chars], "body_length": len(text), "truncated": len(text) > max_chars}
 
 
-def text_to_html(text: str) -> str:
-    """Plain text as HTML paragraphs: blank lines split paragraphs, newlines are <br>."""
+def right_to_left(text: str) -> bool:
+    """Whether text starts, in its first letter that has a direction, with a
+    right-to-left script (Hebrew, Arabic...)."""
+    import unicodedata
+    for c in text:
+        d = unicodedata.bidirectional(c)
+        if d in ("R", "AL"):
+            return True
+        if d == "L":
+            return False
+    return False
+
+
+# An empty line as Outlook writes one: its paragraphs have no space between
+# them, so a blank line is a paragraph of its own.
+EMPTY_LINE = "<p class=MsoNormal>&nbsp;</p>"
+
+
+def text_to_html(text: str, inline: bool = False) -> str:
+    """Plain text as HTML paragraphs: blank lines split paragraphs (with an
+    empty line between them, as Outlook writes it), newlines are <br>. A
+    paragraph that starts in a right-to-left script is set right to left, so
+    Outlook aligns it to the right.
+
+    class=MsoNormal is Outlook's own paragraph style on Windows (no margins,
+    the user's fonts). Legacy Outlook on the Mac has no such style: `inline`
+    says the same in each paragraph (no margins; Arial for right-to-left
+    text, which Aptos has no letters for and the Mac would show in Times)."""
     import html
-    paras = [p for p in text.replace("\r\n", "\n").split("\n\n")]
-    return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras if p.strip())
+    plain, rtl = "", "direction:rtl;text-align:right"
+    if inline:
+        plain, rtl = "margin:0", "margin:0;direction:rtl;text-align:right;font-family:Arial,sans-serif"
+    out = []
+    for p in text.replace("\r\n", "\n").split("\n\n"):
+        if not p.strip():
+            continue
+        if right_to_left(p):
+            tag = f'<p class=MsoNormal dir="rtl" style="{rtl}">'
+        else:
+            tag = f'<p class=MsoNormal style="{plain}">' if plain else "<p class=MsoNormal>"
+        out.append(tag + html.escape(p).replace("\n", "<br>") + "</p>")
+    gap = f'<p class=MsoNormal style="{plain}">&nbsp;</p>' if plain else EMPTY_LINE
+    return gap.join(out)
+
+
+def body_of(document: str) -> str:
+    """What is between an HTML document's <body> and </body> (all of it if it has none)."""
+    import re
+    m = re.search(r"<body[^>]*>(.*)</body>", document, flags=re.IGNORECASE | re.DOTALL)
+    return m.group(1) if m else document
+
+
+def with_body(document: str, fragment: str) -> str:
+    """`document` (Outlook's HTML, with its styles and so the user's fonts)
+    with its body replaced by `fragment`. A document without a <body> gives
+    `fragment` alone."""
+    import re
+    m = re.search(r"<body[^>]*>", document, flags=re.IGNORECASE)
+    if m is None:
+        return fragment
+    end = None
+    for end in re.finditer(r"</body>", document, flags=re.IGNORECASE):
+        pass
+    tail = document[end.start():] if end else "</body></html>"
+    return document[:m.end()] + fragment + tail
+
+
+def add_below(document: str, fragment: str) -> str:
+    """`fragment` placed at the end of an HTML document's body."""
+    import re
+    m = None
+    for m in re.finditer(r"</body>", document, flags=re.IGNORECASE):
+        pass
+    if m is None:
+        return document + fragment
+    return document[:m.start()] + fragment + document[m.start():]
 
 
 def insert_html_on_top(document: str, fragment: str) -> str:

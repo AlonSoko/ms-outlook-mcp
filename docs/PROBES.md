@@ -356,3 +356,31 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
     `Return-Receipt-To`; the "Delivered:" receipt reached Ana a second later.
   - Not tried end to end: the read receipt coming back (Ben must open it in
     Outlook and allow the receipt).
+
+## Found while adding signatures and right-to-left text (2026-12-18)
+
+- **Fonts of new drafts.** Bare HTML set as `HTMLBody` showed in Times New
+  Roman: Outlook's fonts live in its own HTML (`<style>` for `p.MsoNormal`),
+  which a new item only gets when its inspector is made (`m.GetInspector`,
+  never shown). New drafts and `body` rewrites now go into that HTML, and
+  paragraphs carry `class=MsoNormal`. Outlook's paragraphs have no space
+  between them: a blank line is an empty paragraph (`&nbsp;`).
+- **Right to left.** `<p dir="rtl" style="direction:rtl;text-align:right">`
+  is honoured on both platforms. Windows shows Hebrew in the complex-script
+  font (Arial, "Body CS"). Legacy Outlook on the Mac has no `MsoNormal` style
+  (paragraphs get a margin) and shows Hebrew in Times (Aptos has no Hebrew):
+  on the Mac each paragraph says `margin:0`, and right-to-left ones Arial.
+- **Default signature, Windows.** Making the inspector also adds the account's
+  default signature where Outlook knows it (`_MailAutoSig` in the HTML).
+  With Microsoft 365 roaming signatures the choice lives in the cloud:
+  neither `Common\MailSettings` nor the profile's account key
+  (`...\9375CFF0413111d3B88A00104B2A6676\0000000n`, `New Signature`,
+  `Reply-Forward Signature`, UTF-16) is read by Outlook then. The tool reads
+  the profile key itself as a fallback (where on-premises Outlook keeps it):
+  live, with the key set, the named signature went below a new draft and a
+  reply. Outlook's own insertion with a roaming default is not tried (the
+  test tenant has none set).
+- **Default signature, Mac.** The dictionary has signatures but nothing that
+  says which is an account's default: "default" is refused; names work.
+- **Signature files with pictures** (a `name_files` folder beside the .htm):
+  the pictures are left out of a named signature, with a note.
