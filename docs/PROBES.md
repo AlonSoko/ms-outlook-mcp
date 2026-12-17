@@ -256,3 +256,33 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   made on the Mac must be removed afterwards.
 - **Windows `list_folders` over all stores** took 10 s with the shared mailbox
   open (online); worth a look when packaging.
+
+## Found while building phase 7 (2026-12-17)
+
+- **Windows out-of-office does not work through scripting** (Exchange Online):
+  `PR_OOF_STATE` on the store plus the hidden "IPM.Note.Rules.OofTemplate.
+  Microsoft" item in the Inbox (`Inbox.GetStorage`) are accepted and read back,
+  but no automatic reply was sent and Outlook showed no "Automatic Replies" bar.
+  The server refuses both tools on Windows. Older on-prem Exchange honoured
+  `PR_OOF_STATE`; worth one check at work (item for the work check).
+- **Mac out-of-office works end to end**: `set autoreply data` with the edited
+  whole record; a scheduled reply went out to Ana within seconds. Turning it off
+  clears the schedule.
+- **Rule recipients**: `Recipients.ResolveAll` inside a rule opens Outlook's
+  "Check Names" dialog for an unknown name and blocks until someone answers
+  (the 60 s budget caught it; the dialog had to be cancelled in the VM). The
+  server resolves each name on its own first (`CreateRecipient().Resolve()`
+  shows no UI) and adds the SMTP address.
+- **pywin32 object properties**: `MoveToFolder.Folder = folder` is silently not
+  set (late binding uses PROPERTYPUT); the rule then fails to save with
+  "invalid actions or conditions" when `Enabled` is set. PROPERTYPUTREF works
+  (`set_ref`).
+- **Rule saves take 1-4 s**; rules with a category action run only in Outlook
+  (`IsLocalRule`), move-only rules run on the server. A "delete" action reads
+  back as move to Deleted Items + stop.
+- **Rule end to end**: Ben's message with the subject word landed in
+  Inbox/omcp-rule with the category.
+- **Windows signatures** are files in `%APPDATA%\Microsoft\Signatures`
+  (.htm/.txt/.rtf); the server writes .txt (UTF-16) and .htm. **Mac signatures**
+  are shared by every account; test ones must be removed afterwards.
+- **Mac has no rules** in its scripting dictionary.

@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 6, mail (reading, searching, writing, organizing), the calendar, people and tasks. Probe results are in docs/PROBES.md.
+Status: phase 7, mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings. Probe results are in docs/PROBES.md.
 
 ## Running it (development)
 
@@ -67,6 +67,13 @@ Tools so far:
 - `outlook_list_categories`, `outlook_create_category`
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`:
   mail folders you made; Outlook's own folders are refused
+- `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on
+  or off, schedule, replies inside and outside; classic Outlook on Windows
+  gives scripts no working way to them, so there they say so
+- `outlook_list_rules`, `outlook_create_rule`, `outlook_enable_rule`,
+  `outlook_delete_rule` (Windows): incoming-mail rules (from, subject, body,
+  sent to, attachment -> move, copy, categories, delete, stop)
+- `outlook_list_signatures`, `outlook_get_signature`, `outlook_create_signature`
 - `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`,
   `outlook_update_task` (also marks done), `outlook_delete_task`
 

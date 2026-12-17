@@ -719,6 +719,134 @@ def delete_folder(p: FolderPath) -> dict[str, Any]:
     return be.backend().delete_folder(p.folder)
 
 
+# -- mailbox settings ------------------------------------------------------------------
+
+class AccountOnly(Params):
+    account: str | None = Field(None, description="The account (name or address); the default one if left out.")
+
+
+@tool("outlook_get_auto_reply", AccountOnly)
+def get_auto_reply(p: AccountOnly) -> dict[str, Any]:
+    """The out-of-office (automatic replies) setting: on or off, the schedule and
+    the replies inside and outside the organization. Mac only: classic Outlook
+    on Windows gives scripts no working way to them."""
+    return be.backend().get_auto_reply(p.account)
+
+
+class SetAutoReply(AccountOnly):
+    enabled: bool
+    message: str | None = Field(None, description="The reply to people in your organization (plain text).")
+    external_message: str | None = Field(None, description="The reply to people outside it.")
+    external: Literal["none", "known", "all"] | None = Field(None, description="Who outside gets a reply: no one, your contacts, everyone.")
+    start: dt.datetime | None = Field(None, description="Only between start and end (both or neither); turning replies on without them clears any schedule.")
+    end: dt.datetime | None = None
+
+
+@tool("outlook_set_auto_reply", SetAutoReply, read_only=False)
+def set_auto_reply(p: SetAutoReply) -> dict[str, Any]:
+    """Turn out-of-office replies on or off, set their text, schedule and who
+    outside gets one. People who write to you get the reply, so check the text
+    first. Mac only (see outlook_get_auto_reply)."""
+    from ..errors import OutlookError
+    if (p.start is None) != (p.end is None):
+        raise OutlookError("Give both `start` and `end`, or neither.")
+    if p.start and p.start >= p.end:
+        raise OutlookError("`start` must be before `end`.")
+    return be.backend().set_auto_reply(p)
+
+
+class StoreOnly(Params):
+    store: str | None = Field(None, description="The store (mailbox) whose rules; the default one if left out.")
+
+
+@tool("outlook_list_rules", StoreOnly)
+def list_rules(p: StoreOnly) -> dict[str, Any]:
+    """The mail rules, in the order they run, with what each looks for and does.
+    Windows only."""
+    return be.backend().list_rules(p.store)
+
+
+class CreateRule(StoreOnly):
+    name: str = Field(min_length=1, max_length=255)
+    senders: list[str] = Field(default_factory=list, description="From these senders (addresses or names).")
+    subject_contains: list[str] = Field(default_factory=list)
+    body_contains: list[str] = Field(default_factory=list)
+    sent_to: list[str] = Field(default_factory=list, description="Recipients (addresses, groups).")
+    has_attachment: bool = False
+    move_to: str | None = Field(None, description="A mail folder path.")
+    copy_to: str | None = None
+    categories: list[str] = Field(default_factory=list, description="Categories to add.")
+    delete: bool = Field(False, description="Move to Deleted Items.")
+    stop: bool = Field(False, description="Stop processing more rules.")
+    enabled: bool = True
+    run_now: bool = Field(False, description="Also run it once on the Inbox as it is now.")
+
+
+@tool("outlook_create_rule", CreateRule, read_only=False)
+def create_rule(p: CreateRule) -> dict[str, Any]:
+    """Add a rule for incoming mail: when every given condition matches, do the
+    given actions. Windows only. Saving rules takes several seconds (Outlook
+    uploads them all)."""
+    from ..errors import OutlookError
+    if not (p.senders or p.subject_contains or p.body_contains or p.sent_to or p.has_attachment):
+        raise OutlookError("Give at least one condition; a rule for every message is refused.")
+    if not (p.move_to or p.copy_to or p.categories or p.delete):
+        raise OutlookError("Give at least one action: move_to, copy_to, categories or delete.")
+    if p.delete and p.move_to:
+        raise OutlookError("`delete` and `move_to` both move the message; give one.")
+    return be.backend().create_rule(p)
+
+
+class RuleName(StoreOnly):
+    name: str
+
+
+class EnableRule(RuleName):
+    enabled: bool
+
+
+@tool("outlook_enable_rule", EnableRule, read_only=False)
+def enable_rule(p: EnableRule) -> dict[str, Any]:
+    """Turn a rule on or off. Windows only."""
+    return be.backend().enable_rule(p.store, p.name, p.enabled)
+
+
+@tool("outlook_delete_rule", RuleName, read_only=False)
+def delete_rule(p: RuleName) -> dict[str, Any]:
+    """Delete a rule (rules have no Deleted Items: it is gone). Windows only."""
+    return be.backend().delete_rule(p.store, p.name)
+
+
+@tool("outlook_list_signatures", NoParams)
+def list_signatures(p: NoParams) -> dict[str, Any]:
+    """The signatures Outlook has."""
+    return be.backend().list_signatures()
+
+
+class SignatureName(Params):
+    name: str = Field(min_length=1, max_length=100)
+
+
+@tool("outlook_get_signature", SignatureName)
+def get_signature(p: SignatureName) -> dict[str, Any]:
+    """One signature's text (and HTML)."""
+    return be.backend().get_signature(p.name)
+
+
+class CreateSignature(SignatureName):
+    text: str = Field(min_length=1, description="The signature, plain text; lines become lines.")
+
+
+@tool("outlook_create_signature", CreateSignature, read_only=False)
+def create_signature(p: CreateSignature) -> dict[str, Any]:
+    """Add a signature. An existing one with that name is left alone. Which
+    signature new mail gets is chosen in Outlook's settings."""
+    from ..errors import OutlookError
+    if any(c in p.name for c in '\\/:*?"<>|'):
+        raise OutlookError('A signature name can\'t contain \\ / : * ? " < > |.')
+    return be.backend().create_signature(p.name, p.text)
+
+
 def _check_files(paths: list[str]) -> None:
     import os
     from ..errors import OutlookError

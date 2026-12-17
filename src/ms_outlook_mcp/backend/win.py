@@ -71,6 +71,16 @@ def com_time(value):
     return value.replace(tzinfo=dt.timezone.utc)
 
 
+def set_ref(obj, name: str, value) -> None:
+    """Set a property that holds an object (a rule action's Folder, say).
+
+    pywin32's late binding sets properties with PROPERTYPUT, which Outlook
+    ignores for object properties; they need PROPERTYPUTREF."""
+    import pythoncom
+    dispid = obj._oleobj_.GetIDsOfNames(name)
+    obj._oleobj_.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYPUTREF, 0, value._oleobj_)
+
+
 def path_of(folder) -> str:
     """Our path for a folder: its FolderPath with "/" ("\\\\Store\\Inbox" -> "Store/Inbox")."""
     return folder.FolderPath.lstrip("\\").replace("\\", "/")
@@ -1336,3 +1346,228 @@ class WinBackend:
         path, count = path_of(f), f.Items.Count
         f.Delete()
         return {"deleted": path, "items": count, "where": "Deleted Items"}
+
+    # -- mailbox settings -------------------------------------------------
+    # Classic Outlook has no supported way to read or set automatic replies:
+    # the old way (PR_OOF_STATE on the store plus the hidden "OofTemplate" item
+    # in the Inbox) is accepted and reads back, but Exchange Online never sent
+    # a reply (2026-12-17). Saying so beats a setting that silently does nothing.
+    NO_AUTO_REPLY = ("Automatic replies can't be {what} from classic Outlook on Windows: "
+                     "Outlook's scripting has no working way to reach them. Use File > "
+                     "Automatic Replies in Outlook.")
+
+    def get_auto_reply(self, account) -> dict[str, Any]:
+        raise OutlookError(self.NO_AUTO_REPLY.format(what="read"))
+
+    def set_auto_reply(self, p) -> dict[str, Any]:
+        raise OutlookError(self.NO_AUTO_REPLY.format(what="set"))
+
+    def _rules_store(self, store: str | None):
+        if not store:
+            return self.session().DefaultStore
+        for s in self._stores():
+            if store.casefold() in (s.DisplayName.strip().casefold(), s.GetRootFolder().Name.strip().casefold()):
+                return s
+        raise OutlookError(f"No store named {store!r}.")
+
+    @staticmethod
+    def _rule_summary(r) -> dict[str, Any]:
+        from . import clean
+        c, a = r.Conditions, r.Actions
+        cond: dict[str, Any] = {}
+        try:
+            if c.From.Enabled:
+                cond["senders"] = [x.Name for x in c.From.Recipients]
+            if c.Subject.Enabled:
+                cond["subject_contains"] = list(c.Subject.Text)
+            if c.Body.Enabled:
+                cond["body_contains"] = list(c.Body.Text)
+            if c.SentTo.Enabled:
+                cond["sent_to"] = [x.Name for x in c.SentTo.Recipients]
+            if c.HasAttachment.Enabled:
+                cond["has_attachment"] = True
+        except Exception:  # noqa: BLE001
+            pass
+        others = [x.ConditionType for x in c if x.Enabled]
+        act: dict[str, Any] = {}
+        try:
+            if a.MoveToFolder.Enabled:
+                act["move_to"] = path_of(a.MoveToFolder.Folder)
+            if a.CopyToFolder.Enabled:
+                act["copy_to"] = path_of(a.CopyToFolder.Folder)
+            if a.AssignToCategory.Enabled:
+                act["categories"] = list(a.AssignToCategory.Categories)
+            if a.Delete.Enabled:
+                act["delete"] = True
+            if a.Stop.Enabled:
+                act["stop"] = True
+            for kind, label in ((a.Forward, "forward_to"), (a.Redirect, "redirect_to")):
+                if kind.Enabled:
+                    act[label] = [x.Name for x in kind.Recipients]
+        except Exception:  # noqa: BLE001
+            pass
+        return clean({
+            "name": r.Name, "enabled": bool(r.Enabled), "order": r.ExecutionOrder,
+            "kind": "send" if r.RuleType == 1 else "receive",
+            "runs_on_server": not bool(r.IsLocalRule),
+            "conditions": cond, "actions": act,
+            "more_conditions_than_shown": len(others) > len(cond),
+        })
+
+    def list_rules(self, store) -> dict[str, Any]:
+        s = self._rules_store(store)
+        rules = s.GetRules()
+        return {"store": s.DisplayName, "rules": [self._rule_summary(r) for r in rules]}
+
+    def _rule(self, rules, name: str):
+        found = [r for r in rules if r.Name.casefold() == name.casefold()]
+        if not found:
+            raise OutlookError(f"No rule {name!r}. Rules: " + (", ".join(repr(r.Name) for r in rules) or "none"))
+        if len(found) > 1:
+            raise OutlookError(f"{len(found)} rules are named {name!r}; rename them in Outlook first.")
+        return found[0]
+
+    def create_rule(self, p) -> dict[str, Any]:
+        s = self._rules_store(p.store)
+        if p.categories:
+            self._check_categories(p.categories)
+        move = self._mail_folder(p.move_to) if p.move_to else None
+        copy = self._mail_folder(p.copy_to) if p.copy_to else None
+        rules = s.GetRules()
+        if any(r.Name.casefold() == p.name.casefold() for r in rules):
+            raise OutlookError(f"There is already a rule {p.name!r}.")
+        # Resolve names first on their own: Recipients.ResolveAll inside a rule
+        # opens Outlook's "Check Names" dialog for a name it doesn't know.
+        senders, sent_to, unresolved = [], [], []
+        for people, out in ((p.senders, senders), (p.sent_to, sent_to)):
+            for who in people:
+                r0 = self.session().CreateRecipient(who)
+                if r0.Resolve():
+                    out.append(self._smtp(r0.AddressEntry, r0.Address) or who)
+                else:
+                    unresolved.append(who)
+        if unresolved:
+            raise OutlookError("Outlook cannot find " + ", ".join(repr(u) for u in unresolved)
+                               + " (outlook_find_people looks names up); the rule was not made.")
+        r = rules.Create(p.name, 0)  # olRuleReceive
+        c, a = r.Conditions, r.Actions
+        if senders:
+            for who in senders:
+                c.From.Recipients.Add(who)
+            c.From.Recipients.ResolveAll()
+            c.From.Enabled = True
+        if sent_to:
+            for who in sent_to:
+                c.SentTo.Recipients.Add(who)
+            c.SentTo.Recipients.ResolveAll()
+            c.SentTo.Enabled = True
+        if p.subject_contains:
+            c.Subject.Text = list(p.subject_contains)
+            c.Subject.Enabled = True
+        if p.body_contains:
+            c.Body.Text = list(p.body_contains)
+            c.Body.Enabled = True
+        if p.has_attachment:
+            c.HasAttachment.Enabled = True
+        if move is not None:
+            act = a.MoveToFolder
+            set_ref(act, "Folder", move)
+            act.Enabled = True
+        if copy is not None:
+            act = a.CopyToFolder
+            set_ref(act, "Folder", copy)
+            act.Enabled = True
+        if p.categories:
+            a.AssignToCategory.Categories = list(p.categories)
+            a.AssignToCategory.Enabled = True
+        if p.delete:
+            a.Delete.Enabled = True
+        if p.stop:
+            a.Stop.Enabled = True
+        r.Enabled = p.enabled
+        try:
+            rules.Save(False)
+        except Exception as exc:  # noqa: BLE001 - drop the unsaved rule, report Outlook's reason
+            try:
+                rules.Remove(p.name)
+            except Exception:  # noqa: BLE001
+                pass
+            raise OutlookError(f"Outlook refused the rule: {getattr(exc, 'excepinfo', [None, None, exc])[2]}") from None
+        out = self._rule_summary(self._rule(s.GetRules(), p.name))
+        if p.run_now:
+            self._rule(s.GetRules(), p.name).Execute(True, s.GetDefaultFolder(OL_FOLDER_INBOX))
+            out["ran_on"] = path_of(s.GetDefaultFolder(OL_FOLDER_INBOX))
+        return out
+
+    def enable_rule(self, store, name, enabled) -> dict[str, Any]:
+        s = self._rules_store(store)
+        rules = s.GetRules()
+        r = self._rule(rules, name)
+        r.Enabled = enabled
+        rules.Save(False)
+        return {"name": r.Name, "enabled": enabled}
+
+    def delete_rule(self, store, name) -> dict[str, Any]:
+        s = self._rules_store(store)
+        rules = s.GetRules()
+        r = self._rule(rules, name)
+        summary = self._rule_summary(r)
+        rules.Remove(r.Name)
+        rules.Save(False)
+        return {"deleted": summary}
+
+    # -- signatures (files Outlook keeps in %APPDATA%\Microsoft\Signatures) --
+    @staticmethod
+    def _signature_dir():
+        import os
+        return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Signatures")
+
+    def list_signatures(self) -> dict[str, Any]:
+        import os
+        d = self._signature_dir()
+        names = set()
+        if os.path.isdir(d):
+            for f in os.listdir(d):
+                stem, ext = os.path.splitext(f)
+                if ext.lower() in (".htm", ".html", ".txt", ".rtf"):
+                    names.add(stem)
+        return {"signatures": sorted(names, key=str.casefold)}
+
+    def get_signature(self, name) -> dict[str, Any]:
+        import os
+        d = self._signature_dir()
+        out: dict[str, Any] = {"name": name}
+
+        def read(ext):
+            path = os.path.join(d, name + ext)
+            if not os.path.isfile(path):
+                return None
+            raw = open(path, "rb").read()
+            for enc in ("utf-8-sig", "utf-16", "cp1252"):
+                try:
+                    return raw.decode(enc)
+                except UnicodeDecodeError:
+                    continue
+            return raw.decode("latin-1")
+        text, html = read(".txt"), read(".htm")
+        if text is None and html is None:
+            raise OutlookError(f"No signature {name!r}. Signatures: "
+                               + ", ".join(repr(n) for n in self.list_signatures()["signatures"]))
+        if text is not None:
+            out["text"] = text.rstrip()
+        if html is not None:
+            out["html"] = html
+        return out
+
+    def create_signature(self, name, text) -> dict[str, Any]:
+        import os
+        from . import text_to_html
+        d = self._signature_dir()
+        os.makedirs(d, exist_ok=True)
+        if any(os.path.exists(os.path.join(d, name + ext)) for ext in (".htm", ".txt", ".rtf")):
+            raise OutlookError(f"There is already a signature {name!r}; it was left alone.")
+        with open(os.path.join(d, name + ".txt"), "w", encoding="utf-16", newline="\r\n") as f:
+            f.write(text.replace("\r\n", "\n"))
+        with open(os.path.join(d, name + ".htm"), "w", encoding="utf-8") as f:
+            f.write('<html><head><meta charset="utf-8"></head><body>' + text_to_html(text) + "</body></html>")
+        return {"created": name}

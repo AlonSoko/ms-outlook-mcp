@@ -1302,3 +1302,99 @@ class MacBackend:
         # moving it into Deleted Items keeps it recoverable, as on Windows.
         f.move(to=acct.deleted_items.get())
         return {"deleted": path, "items": count, "where": "Deleted Items"}
+
+    # -- mailbox settings -------------------------------------------------
+    def _exchange(self, account: str | None):
+        acct = self._account(account)
+        kind = next((k for k, a in self._accounts() if a == acct), None)
+        if kind != "exchange":
+            raise OutlookError(f"{acct.name.get()!r} is not an Exchange or Microsoft 365 account; "
+                               "automatic replies are an Exchange setting.")
+        return acct
+
+    @staticmethod
+    def _auto_reply_out(acct, data) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        external = "none"
+        if data.get(k.send_to_external):
+            external = "known" if data.get(k.send_only_to_known) else "all"
+        scheduled = bool(data.get(k.scheduled))
+        return {
+            "account": acct.name.get(), "enabled": bool(data.get(k.enabled)),
+            "scheduled": scheduled,
+            "start": iso(data.get(k.start_on)) if scheduled else None,
+            "end": iso(data.get(k.end_on)) if scheduled else None,
+            "message": (data.get(k.autoreply_message) or "").rstrip(),
+            "external": external,
+            "external_message": (data.get(k.external_message) or "").rstrip(),
+        }
+
+    def get_auto_reply(self, account) -> dict[str, Any]:
+        acct = self._exchange(account)
+        return self._auto_reply_out(acct, self.app().query_autoreply_data(acct))
+
+    def set_auto_reply(self, p) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        acct = self._exchange(p.account)
+        # Outlook takes only the whole record back, edited (Phase 0); dict()
+        # makes a copy, so the record read is never changed in place.
+        data = dict(self.app().query_autoreply_data(acct))
+        data[k.enabled] = p.enabled
+        if p.message is not None:
+            data[k.autoreply_message] = p.message
+        if p.external_message is not None:
+            data[k.external_message] = p.external_message
+        if p.external is not None:
+            data[k.send_to_external] = p.external != "none"
+            data[k.send_only_to_known] = p.external == "known"
+        if p.start is not None:
+            data[k.scheduled] = True
+            data[k.start_on] = p.start.replace(tzinfo=None)
+            data[k.end_on] = p.end.replace(tzinfo=None)
+        elif p.enabled:
+            data[k.scheduled] = False  # on, with no dates: until turned off
+        self.app().set_autoreply_data(acct, new_data=data)
+        return self._auto_reply_out(acct, self.app().query_autoreply_data(acct))
+
+    NO_RULES = ("Rules can't be read or changed from legacy Outlook on the Mac (its scripting "
+                "has no rules). Use Outlook's Rules settings, or Windows.")
+
+    def list_rules(self, store) -> dict[str, Any]:
+        raise OutlookError(self.NO_RULES)
+
+    def create_rule(self, p) -> dict[str, Any]:
+        raise OutlookError(self.NO_RULES)
+
+    def enable_rule(self, store, name, enabled) -> dict[str, Any]:
+        raise OutlookError(self.NO_RULES)
+
+    def delete_rule(self, store, name) -> dict[str, Any]:
+        raise OutlookError(self.NO_RULES)
+
+    def _signature(self, name: str):
+        for s in self.app().signatures.get():
+            if s.name.get().casefold() == name.casefold():
+                return s
+        raise OutlookError(f"No signature {name!r}. Signatures: "
+                           + ", ".join(repr(n) for n in self.app().signatures.name.get()))
+
+    def list_signatures(self) -> dict[str, Any]:
+        return {"signatures": list(self.app().signatures.name.get()),
+                "note": "On the Mac signatures are shared by every account."}
+
+    def get_signature(self, name) -> dict[str, Any]:
+        s = self._signature(name)
+        text = s.plain_text_content.get()
+        return {"name": s.name.get(), "text": text.rstrip() if isinstance(text, str) else "",
+                "html": s.content.get()}
+
+    def create_signature(self, name, text) -> dict[str, Any]:
+        import appscript
+        from . import text_to_html
+        k = appscript.k
+        if name.casefold() in {n.casefold() for n in self.app().signatures.name.get()}:
+            raise OutlookError(f"There is already a signature {name!r}; it was left alone.")
+        self.app().make(new=k.signature, with_properties={k.name: name, k.content: text_to_html(text)})
+        return {"created": name}
