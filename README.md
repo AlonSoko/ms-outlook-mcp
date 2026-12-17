@@ -32,6 +32,36 @@ Environment variables for the server:
   makes drafts and saves meetings, and the user sends them from Outlook.
 - `OUTLOOK_MCP_TOOLS=all`: list every tool instead of the three catalog tools.
 
+## Outlook's security prompts
+
+Outlook guards its scripting against programs it doesn't trust. A prompt it
+shows blocks the call until someone answers it, so a call that runs into one
+waits and, after 60 s, fails with "Outlook did not answer". Answer the prompt
+in Outlook and try again.
+
+**Windows (classic Outlook).** Outlook asks "A program is trying to access
+e-mail address information stored in Outlook" (or "...to send e-mail on your
+behalf") when a program reads addresses, the address book, or sends. It
+does this only when it doesn't consider the computer protected: see
+File > Options > Trust Center > Trust Center Settings > Programmatic Access.
+
+- **Antivirus status "Valid"** (the usual case with current Microsoft Defender
+  or a managed antivirus): no prompts. The test machine never showed one.
+- **Otherwise** you can answer "Allow access for" up to 10 minutes each time.
+- To stop the prompts for good, Programmatic Access can be set to "Never warn
+  me about suspicious activity" (the option is editable only when Outlook runs
+  as administrator), or IT can set it by Group Policy (Microsoft's article
+  "Programmatic access security settings in Outlook"). On a work computer,
+  that is IT's decision: ask them rather than editing the registry.
+
+**macOS (legacy Outlook).**
+
+- The first time the server runs, macOS asks whether the app it runs under
+  (the terminal or the MCP client) may control "Microsoft Outlook". Allow it;
+  it can be changed later in System Settings > Privacy & Security > Automation.
+- The first scripted send makes Outlook ask "A script is attempting to send a
+  message...". Answer it once with "Don't show this again" ticked.
+
 ## Running it (development)
 
 ```
