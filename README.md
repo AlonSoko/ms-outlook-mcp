@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 5, mail (reading, searching, writing), the calendar, people and tasks. Probe results are in docs/PROBES.md.
+Status: phase 6, mail (reading, searching, writing, organizing), the calendar, people and tasks. Probe results are in docs/PROBES.md.
 
 ## Running it (development)
 
@@ -60,6 +60,13 @@ Tools so far:
   reports (Windows), a group's members (both)
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`,
   `outlook_update_contact`, `outlook_delete_contact`: your own contacts
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`,
+  `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a
+  call, answered per message; delete only moves to Deleted Items and refuses
+  what is already there (that would be permanent)
+- `outlook_list_categories`, `outlook_create_category`
+- `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`:
+  mail folders you made; Outlook's own folders are refused
 - `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`,
   `outlook_update_task` (also marks done), `outlook_delete_task`
 

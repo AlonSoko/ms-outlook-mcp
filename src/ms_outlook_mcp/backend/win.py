@@ -15,6 +15,12 @@ from . import split_path
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
+OL_FOLDER_DELETED = 3
+OL_MARK_NO_DATE = 4
+OL_MARK_COMPLETE = 5
+# Deleted, Outbox, Sent, Inbox, Calendar, Contacts, Journal, Notes, Tasks,
+# Drafts, Conflicts, Sync Issues, Local/Server Failures, Junk, RSS, To-Do, Suggested Contacts...
+DEFAULT_FOLDER_KINDS = (3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 19, 20, 21, 22, 23, 25, 28, 30)
 OL_FOLDER_CONTACTS = 10
 GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
 OL_FOLDER_TASKS = 13
@@ -1152,3 +1158,181 @@ class WinBackend:
         subject = t.Subject
         t.Delete()
         return {"deleted": True, "subject": subject, "where": "Deleted Items"}
+
+    # -- organizing mail --------------------------------------------------
+    def _mail(self, id: str):
+        item = self._item(id)
+        try:
+            kind = item.Parent.DefaultItemType
+        except Exception:  # noqa: BLE001
+            kind = 0
+        if kind != 0:
+            raise OutlookError("That item is not in a mail folder; use the calendar, contact or task tools.")
+        return item
+
+    def mark_read(self, ids, read) -> dict[str, Any]:
+        from . import each
+
+        def work(i):
+            m = self._mail(i)
+            if bool(m.UnRead) == read:
+                m.UnRead = not read
+                m.Save()
+            return {"read": read}
+        return each(ids, work)
+
+    def flag_messages(self, ids, flag, due) -> dict[str, Any]:
+        from . import each
+
+        def work(i):
+            m = self._mail(i)
+            if not getattr(m, "Sent", True):
+                raise OutlookError("A draft can't be flagged until it is sent (Outlook's rule).")
+            if flag == "clear":
+                m.ClearTaskFlag()
+            elif flag == "complete":
+                m.MarkAsTask(OL_MARK_COMPLETE)
+            else:
+                m.MarkAsTask(OL_MARK_NO_DATE)
+                if due:
+                    m.TaskStartDate = com_time(min(due, dt.date.today()))
+                    m.TaskDueDate = com_time(due)
+            m.Save()
+            out = {"flag": flag}
+            if due:
+                out["due"] = due.isoformat()
+            return out
+        return each(ids, work)
+
+    def _category_names(self) -> list[str]:
+        return [c.Name for c in self.session().Categories]
+
+    def _check_categories(self, names) -> None:
+        have = {n.casefold() for n in self._category_names()}
+        missing = [n for n in names if n.casefold() not in have]
+        if missing:
+            raise OutlookError("No such categories: " + ", ".join(repr(n) for n in missing)
+                               + ". outlook_create_category adds one.")
+
+    def set_categories(self, ids, add, remove, replace) -> dict[str, Any]:
+        from . import each, merge_categories
+        self._check_categories(list(add) + list(replace or []))
+
+        def work(i):
+            m = self._mail(i)
+            current = [c.strip() for c in (m.Categories or "").split(",") if c.strip()]
+            new = merge_categories(current, add, remove, replace)
+            if new != current:
+                m.Categories = ", ".join(new)
+                m.Save()
+            return {"categories": new}
+        return each(ids, work)
+
+    def _mail_folder(self, path: str):
+        f = self._folder(path)
+        if f.DefaultItemType != 0:
+            raise OutlookError(f"{path_of(f)!r} is not a mail folder.")
+        return f
+
+    def move_messages(self, ids, folder) -> dict[str, Any]:
+        from . import each
+        dest = self._mail_folder(folder)
+
+        def work(i):
+            m = self._mail(i)
+            if m.Parent.EntryID == dest.EntryID:
+                return {"new_id": i, "note": "already there"}
+            moved = m.Move(dest)
+            return {"new_id": moved.EntryID}
+        out = each(ids, work)
+        out["folder"] = path_of(dest)
+        return out
+
+    def _deleted_items(self, store):
+        try:
+            return store.GetDefaultFolder(OL_FOLDER_DELETED)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _in_deleted(self, folder) -> bool:
+        bin_ = self._deleted_items(folder.Store)
+        if bin_ is None:
+            return False
+        f = folder
+        for _ in range(30):  # Deleted Items itself or a folder inside it
+            if f.EntryID == bin_.EntryID:
+                return True
+            try:
+                f = f.Parent
+                f.EntryID
+            except Exception:  # noqa: BLE001 - reached the store
+                return False
+        return False
+
+    def delete_messages(self, ids) -> dict[str, Any]:
+        from . import each
+
+        def work(i):
+            m = self._mail(i)
+            if self._in_deleted(m.Parent):
+                raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
+                                   "which is left to you in Outlook.")
+            m.Delete()
+            return {"where": "Deleted Items"}
+        return each(ids, work)
+
+    def list_categories(self) -> dict[str, Any]:
+        from ..tools import COLORS
+        out = []
+        for c in self.session().Categories:
+            color = c.Color
+            out.append({"name": c.Name, "color": COLORS[color] if 0 <= color < len(COLORS) else str(color)})
+        return {"categories": out}
+
+    def create_category(self, name, color) -> dict[str, Any]:
+        from ..tools import COLORS
+        if name.casefold() in {n.casefold() for n in self._category_names()}:
+            raise OutlookError(f"There is already a category {name!r}.")
+        self.session().Categories.Add(name, COLORS.index(color))
+        return {"created": name, "color": color}
+
+    def _special(self, folder) -> bool:
+        """Outlook's own folders (Inbox, Sent Items, Calendar...) or a store's root."""
+        store = folder.Store
+        if folder.EntryID == store.GetRootFolder().EntryID:
+            return True
+        for kind in DEFAULT_FOLDER_KINDS:
+            try:
+                if store.GetDefaultFolder(kind).EntryID == folder.EntryID:
+                    return True
+            except Exception:  # noqa: BLE001 - not in this store
+                continue
+        return False
+
+    def create_folder(self, parent, name) -> dict[str, Any]:
+        p = self._folder(parent)
+        if p.EntryID != p.Store.GetRootFolder().EntryID and p.DefaultItemType != 0:
+            raise OutlookError(f"{path_of(p)!r} is not a mail folder.")
+        if any(f.Name.casefold() == name.casefold() for f in p.Folders):
+            raise OutlookError(f"{path_of(p)!r} already has a folder {name!r}.")
+        f = p.Folders.Add(name, OL_FOLDER_INBOX)  # a mail folder
+        return {"created": path_of(f)}
+
+    def rename_folder(self, folder, name) -> dict[str, Any]:
+        f = self._folder(folder)
+        if self._special(f):
+            raise OutlookError(f"{path_of(f)!r} is one of Outlook's own folders; it can't be renamed here.")
+        old = path_of(f)
+        f.Name = name
+        return {"renamed": old, "now": path_of(f)}
+
+    def delete_folder(self, folder) -> dict[str, Any]:
+        f = self._folder(folder)
+        if self._special(f):
+            raise OutlookError(f"{path_of(f)!r} is one of Outlook's own folders; it can't be deleted.")
+        if self._in_deleted(f.Parent) or self._in_deleted(f):
+            raise OutlookError("That folder is already in Deleted Items: deleting it again is "
+                               "permanent, which is left to you in Outlook.")
+        path, count = path_of(f), f.Items.Count
+        f.Delete()
+        return {"deleted": path, "items": count, "where": "Deleted Items"}

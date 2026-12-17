@@ -53,6 +53,16 @@ class Backend(Protocol):
     def create_task(self, p: Any) -> dict[str, Any]: ...
     def update_task(self, p: Any) -> dict[str, Any]: ...
     def delete_task(self, id: str) -> dict[str, Any]: ...
+    def mark_read(self, ids: list[str], read: bool) -> dict[str, Any]: ...
+    def flag_messages(self, ids: list[str], flag: str, due) -> dict[str, Any]: ...
+    def set_categories(self, ids: list[str], add, remove, replace) -> dict[str, Any]: ...
+    def move_messages(self, ids: list[str], folder: str) -> dict[str, Any]: ...
+    def delete_messages(self, ids: list[str]) -> dict[str, Any]: ...
+    def list_categories(self) -> dict[str, Any]: ...
+    def create_category(self, name: str, color: str) -> dict[str, Any]: ...
+    def create_folder(self, parent: str, name: str) -> dict[str, Any]: ...
+    def rename_folder(self, folder: str, name: str) -> dict[str, Any]: ...
+    def delete_folder(self, folder: str) -> dict[str, Any]: ...
 
 
 _backend: Backend | None = None
@@ -190,3 +200,34 @@ def common_free(all_codes: list[str], start, interval_minutes: int, min_slots: i
 def clean(d: dict) -> dict:
     """Drop empty values, to keep answers short."""
     return {k: v for k, v in d.items() if v not in (None, "", [], {})}
+
+
+def each(ids: list[str], work) -> dict:
+    """Run work(id) for every id; collect results and errors per id."""
+    from ..errors import OutlookError
+    done, failed = [], []
+    for i in ids:
+        try:
+            r = work(i)
+            done.append({"id": i, **(r or {})})
+        except OutlookError as exc:
+            failed.append({"id": i, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - one item's COM/AppleScript error
+            failed.append({"id": i, "error": f"{type(exc).__name__}: {exc}"})
+    out: dict = {"done": len(done), "results": done}
+    if failed:
+        out["failed"] = failed
+    return out
+
+
+def merge_categories(current: list[str], add, remove, replace) -> list[str]:
+    if replace is not None:
+        return list(dict.fromkeys(replace))
+    gone = {r.casefold() for r in remove}
+    out = [c for c in current if c.casefold() not in gone]
+    have = {c.casefold() for c in out}
+    for a in add:
+        if a.casefold() not in have:
+            out.append(a)
+            have.add(a.casefold())
+    return out

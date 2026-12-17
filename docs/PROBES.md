@@ -237,3 +237,22 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   wrong one for the to-do flag (-1700), so the server uses the code `FlCo`.
 - **Mac tasks** keep no percent complete or status beyond done / not done.
 - **Mac plain text** (notes, task bodies) comes back with a trailing CRLF.
+
+## Found while building phase 6 (2026-12-17)
+
+- **Windows drafts can't be flagged**: `MarkAsTask` on an unsent item fails
+  ("only valid on items that have been sent or received"); the server says so.
+  `MarkAsTask(olMarkNoDate)` then `TaskDueDate` gives a follow-up with a date;
+  `MarkAsTask(olMarkComplete)` completes it; `ClearTaskFlag` clears it.
+- **Deleting is permanent inside Deleted Items** on both platforms, so the
+  server refuses messages and folders already there. A Windows folder's
+  `Delete` moves it to Deleted Items; on the Mac the server moves the folder
+  there instead of using `delete`.
+- **Mac moves between an Exchange account's folders keep the id**; the server
+  still finds the new id by comparing the folder before and after, since moves
+  out of "Temporary Items" do change it.
+- **Mac categories are shared by every account** in the app (the user's
+  personal account included); colors come back as 16-bit RGB. Test categories
+  made on the Mac must be removed afterwards.
+- **Windows `list_folders` over all stores** took 10 s with the shared mailbox
+  open (online); worth a look when packaging.

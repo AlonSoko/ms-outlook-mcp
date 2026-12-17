@@ -581,6 +581,144 @@ def delete_task(p: ItemId) -> dict[str, Any]:
     return be.backend().delete_task(p.id)
 
 
+# -- organizing mail ------------------------------------------------------------------
+# Each takes up to 100 message ids and answers per id, so one bad id does not
+# stop the rest.
+
+Ids = Field(min_length=1, max_length=100, description="Message ids (from list/search), up to 100.")
+
+
+class MarkRead(Params):
+    ids: list[str] = Ids
+    read: bool = Field(True, description="False marks them unread.")
+
+
+@tool("outlook_mark_read", MarkRead, read_only=False)
+def mark_read(p: MarkRead) -> dict[str, Any]:
+    """Mark messages read or unread."""
+    return be.backend().mark_read(p.ids, p.read)
+
+
+class FlagMessages(Params):
+    ids: list[str] = Ids
+    flag: Literal["follow_up", "complete", "clear"]
+    due: dt.date | None = Field(None, description="With follow_up: the due date.")
+
+
+@tool("outlook_flag_messages", FlagMessages, read_only=False)
+def flag_messages(p: FlagMessages) -> dict[str, Any]:
+    """Flag messages for follow-up (optionally due on a date), mark the flag
+    complete, or clear it."""
+    from ..errors import OutlookError
+    if p.due and p.flag != "follow_up":
+        raise OutlookError("`due` goes with flag \"follow_up\" only.")
+    return be.backend().flag_messages(p.ids, p.flag, p.due)
+
+
+class SetCategories(Params):
+    ids: list[str] = Ids
+    add: list[str] = Field(default_factory=list)
+    remove: list[str] = Field(default_factory=list)
+    replace: list[str] | None = Field(None, description="Set exactly these (an empty list clears them); not with add/remove.")
+
+
+@tool("outlook_set_categories", SetCategories, read_only=False)
+def set_categories(p: SetCategories) -> dict[str, Any]:
+    """Add or remove categories on messages, or set them outright. Category
+    names must exist (outlook_list_categories; outlook_create_category)."""
+    from ..errors import OutlookError
+    if p.replace is not None and (p.add or p.remove):
+        raise OutlookError("Give `replace`, or `add`/`remove`, not both.")
+    if p.replace is None and not (p.add or p.remove):
+        raise OutlookError("Nothing to do: give `add`, `remove` or `replace`.")
+    return be.backend().set_categories(p.ids, p.add, p.remove, p.replace)
+
+
+class MoveMessages(Params):
+    ids: list[str] = Ids
+    folder: str = Field(description="The mail folder to move them to (\"<store>/Inbox/Projects\").")
+
+
+@tool("outlook_move_messages", MoveMessages, read_only=False)
+def move_messages(p: MoveMessages) -> dict[str, Any]:
+    """Move messages to another mail folder. Moving gives a message a new id: the
+    answer pairs each old id with its new one."""
+    return be.backend().move_messages(p.ids, p.folder)
+
+
+class DeleteMessages(Params):
+    ids: list[str] = Ids
+
+
+@tool("outlook_delete_messages", DeleteMessages, read_only=False)
+def delete_messages(p: DeleteMessages) -> dict[str, Any]:
+    """Move messages to Deleted Items. Messages already there are refused:
+    deleting them would be permanent, which is left to the user in Outlook."""
+    return be.backend().delete_messages(p.ids)
+
+
+@tool("outlook_list_categories", NoParams)
+def list_categories(p: NoParams) -> dict[str, Any]:
+    """The categories Outlook knows, with their colors."""
+    return be.backend().list_categories()
+
+
+COLORS = ["none", "red", "orange", "peach", "yellow", "green", "teal", "olive", "blue", "purple",
+          "maroon", "steel", "dark_steel", "gray", "dark_gray", "black", "dark_red", "dark_orange",
+          "dark_peach", "dark_yellow", "dark_green", "dark_teal", "dark_olive", "dark_blue",
+          "dark_purple", "dark_maroon"]
+
+
+class CreateCategory(Params):
+    name: str = Field(min_length=1, max_length=255)
+    color: Literal[tuple(COLORS)] = "none"  # type: ignore[valid-type]
+
+
+@tool("outlook_create_category", CreateCategory, read_only=False)
+def create_category(p: CreateCategory) -> dict[str, Any]:
+    """Add a category to Outlook's list."""
+    return be.backend().create_category(p.name, p.color)
+
+
+class CreateFolder(Params):
+    parent: str = Field(description="The folder to make it in (\"<store>/Inbox\").")
+    name: str = Field(min_length=1, max_length=255)
+
+
+@tool("outlook_create_folder", CreateFolder, read_only=False)
+def create_folder(p: CreateFolder) -> dict[str, Any]:
+    """Make a mail folder."""
+    from ..errors import OutlookError
+    if "/" in p.name or "\\" in p.name:
+        raise OutlookError("A folder name can't contain / or \\.")
+    return be.backend().create_folder(p.parent, p.name)
+
+
+class RenameFolder(Params):
+    folder: str
+    name: str = Field(min_length=1, max_length=255)
+
+
+@tool("outlook_rename_folder", RenameFolder, read_only=False)
+def rename_folder(p: RenameFolder) -> dict[str, Any]:
+    """Rename a mail folder you made (not Inbox, Sent Items and the like)."""
+    from ..errors import OutlookError
+    if "/" in p.name or "\\" in p.name:
+        raise OutlookError("A folder name can't contain / or \\.")
+    return be.backend().rename_folder(p.folder, p.name)
+
+
+class FolderPath(Params):
+    folder: str
+
+
+@tool("outlook_delete_folder", FolderPath, read_only=False)
+def delete_folder(p: FolderPath) -> dict[str, Any]:
+    """Move a mail folder you made, with what is in it, to Deleted Items. Outlook's
+    own folders and folders already in Deleted Items are refused."""
+    return be.backend().delete_folder(p.folder)
+
+
 def _check_files(paths: list[str]) -> None:
     import os
     from ..errors import OutlookError

@@ -25,6 +25,18 @@ NEW_OUTLOOK = ("Outlook is in New Outlook mode, which cannot be scripted. Switch
                "Outlook\" in the Help menu), then try again.")
 
 
+# Outlook's category colors as 8-bit RGB, for making a category on the Mac.
+MAC_COLORS = {
+    "red": (232, 83, 80), "orange": (244, 152, 45), "peach": (255, 202, 76), "yellow": (255, 241, 0),
+    "green": (74, 182, 63), "teal": (64, 189, 149), "olive": (133, 154, 82), "blue": (50, 103, 184),
+    "purple": (97, 61, 180), "maroon": (163, 78, 120), "steel": (196, 204, 221), "dark_steel": (140, 156, 189),
+    "gray": (196, 196, 196), "dark_gray": (165, 165, 165), "black": (28, 28, 28), "dark_red": (175, 30, 37),
+    "dark_orange": (177, 79, 13), "dark_peach": (171, 123, 5), "dark_yellow": (153, 148, 0),
+    "dark_green": (53, 121, 43), "dark_teal": (46, 125, 100), "dark_olive": (95, 108, 58),
+    "dark_blue": (42, 81, 145), "dark_purple": (80, 50, 143), "dark_maroon": (130, 55, 95),
+}
+
+
 def _flag_done():
     # "completed" names three enumerators in the dictionary; appscript picks
     # another one, so the to-do flag's is given by its code.
@@ -1108,3 +1120,185 @@ class MacBackend:
         name = t.name.get()
         t.delete()
         return {"deleted": True, "subject": name, "where": "Deleted Items"}
+
+    # -- organizing mail --------------------------------------------------
+    def mark_read(self, ids, read) -> dict[str, Any]:
+        from . import each
+
+        def work(i):
+            self._message(i).is_read.set(read)
+            return {"read": read}
+        return each(ids, work)
+
+    def flag_messages(self, ids, flag, due) -> dict[str, Any]:
+        import appscript
+        from . import each
+        k = appscript.k
+
+        def work(i):
+            m = self._message(i)
+            if flag == "clear":
+                m.todo_flag.set(k.not_flagged)
+            elif flag == "complete":
+                m.todo_flag.set(_flag_done())
+            else:
+                m.todo_flag.set(k.not_completed)
+                if due:
+                    m.due_date.set(dt.datetime.combine(due, dt.time()))
+            out = {"flag": flag}
+            if due:
+                out["due"] = due.isoformat()
+            return out
+        return each(ids, work)
+
+    def set_categories(self, ids, add, remove, replace) -> dict[str, Any]:
+        from . import each, merge_categories
+        cats = {c.name.get(): c for c in self.app().categories.get()}
+        by_fold = {n.casefold(): c for n, c in cats.items()}
+        missing = [n for n in list(add) + list(replace or []) if n.casefold() not in by_fold]
+        if missing:
+            raise OutlookError("No such categories: " + ", ".join(repr(n) for n in missing)
+                               + ". outlook_create_category adds one.")
+
+        def work(i):
+            m = self._message(i)
+            current = [c.name.get() for c in (m.category.get() or [])]
+            new = merge_categories(current, add, remove, replace)
+            if new != current:
+                m.category.set([by_fold[n.casefold()] for n in new])
+            return {"categories": [by_fold[n.casefold()].name.get() for n in new]}
+        return each(ids, work)
+
+    def _mail_folder(self, path: str):
+        acct, f = self._folder(path)
+        if f is None:
+            raise OutlookError("Name a mail folder inside the account.")
+        return acct, f
+
+    def move_messages(self, ids, folder) -> dict[str, Any]:
+        from . import each
+        acct, dest = self._mail_folder(folder)
+        dest_path = self._folder_path(dest)
+
+        def work(i):
+            m = self._message(i)
+            if self._folder_path(m.folder.get()) == dest_path:
+                return {"new_id": i, "note": "already there"}
+            # Moving returns nothing and changes the id: the new one is the id
+            # that was not in the folder before.
+            before = set(dest.messages.id.get())
+            m.move(to=dest)
+            new = [n for n in dest.messages.id.get() if n not in before]
+            if len(new) != 1:
+                return {"new_id": None, "note": "moved, but its new id could not be told apart"}
+            return {"new_id": str(new[0])}
+        out = each(ids, work)
+        out["folder"] = dest_path
+        return out
+
+    def _special_folders(self, acct) -> dict[str, Any]:
+        out = {}
+        for name in ("inbox", "sent_items", "drafts", "deleted_items", "junk_mail", "outbox"):
+            try:
+                f = getattr(acct, name).get()
+                out[name] = f
+            except Exception:  # noqa: BLE001 - not every account has every one
+                continue
+        return out
+
+    def _in_deleted(self, folder) -> bool:
+        try:
+            acct = folder.account.get()
+            bin_ = acct.deleted_items.get()
+            bin_id = bin_.id.get()
+        except Exception:  # noqa: BLE001
+            return False
+        node = folder
+        for _ in range(30):
+            try:
+                if node.id.get() == bin_id:
+                    return True
+                node = node.container.get()
+            except Exception:  # noqa: BLE001 - reached the account
+                return False
+        return False
+
+    def delete_messages(self, ids) -> dict[str, Any]:
+        from . import each
+
+        def work(i):
+            m = self._message(i)
+            if self._in_deleted(m.folder.get()):
+                raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
+                                   "which is left to you in Outlook.")
+            m.delete()
+            return {"where": "Deleted Items"}
+        return each(ids, work)
+
+    def list_categories(self) -> dict[str, Any]:
+        out = []
+        cats = self.app().categories
+        for name, color in zip(cats.name.get(), cats.color.get()):
+            entry = {"name": name}
+            if isinstance(color, (list, tuple)) and len(color) == 3:  # 16-bit RGB
+                entry["color"] = "#" + "".join(f"{c >> 8:02x}" for c in color)
+            out.append(entry)
+        return {"categories": out, "note": "On the Mac categories are shared by every account; "
+                                           "colors are given as RGB."}
+
+    def create_category(self, name, color) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        if name.casefold() in {n.casefold() for n in self.app().categories.name.get()}:
+            raise OutlookError(f"There is already a category {name!r}.")
+        props = {k.name: name}
+        rgb = MAC_COLORS.get(color)
+        if rgb:
+            props[k.color] = [c * 257 for c in rgb]
+        self.app().make(new=k.category, with_properties=props)
+        return {"created": name, "color": color}
+
+    def _check_not_special(self, acct, f, what: str) -> None:
+        fid = f.id.get()
+        for name, sf in self._special_folders(acct).items():
+            if sf.id.get() == fid:
+                raise OutlookError(f"{self._folder_path(f)!r} is one of Outlook's own folders; "
+                                   f"it can't be {what}.")
+
+    def create_folder(self, parent, name) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        parts = split_path(parent)
+        acct = None
+        for _, a in self._accounts():
+            if len(parts) == 1 and parts[0].casefold() in (a.name.get().casefold(), a.email_address.get().casefold()):
+                acct = a
+        if acct is not None:  # the account's top level
+            pool, at = acct.mail_folders.get(), acct
+        else:
+            acct, p = self._mail_folder(parent)
+            pool, at = p.mail_folders.get(), p
+        if any(f.name.get().casefold() == name.casefold() for f in pool):
+            raise OutlookError(f"{parent!r} already has a folder {name!r}.")
+        f = self.app().make(new=k.mail_folder, at=at, with_properties={k.name: name})
+        return {"created": self._folder_path(f)}
+
+    def rename_folder(self, folder, name) -> dict[str, Any]:
+        acct, f = self._mail_folder(folder)
+        self._check_not_special(acct, f, "renamed")
+        old = self._folder_path(f)
+        f.name.set(name)
+        return {"renamed": old, "now": self._folder_path(f)}
+
+    def delete_folder(self, folder) -> dict[str, Any]:
+        import appscript
+        acct, f = self._mail_folder(folder)
+        self._check_not_special(acct, f, "deleted")
+        if self._in_deleted(f):
+            raise OutlookError("That folder is already in Deleted Items: deleting it again is "
+                               "permanent, which is left to you in Outlook.")
+        path, count = self._folder_path(f), f.count(each=appscript.k.message)
+        # A plain `delete` of a folder is permanent on the Mac (no undo);
+        # moving it into Deleted Items keeps it recoverable, as on Windows.
+        f.move(to=acct.deleted_items.get())
+        return {"deleted": path, "items": count, "where": "Deleted Items"}
