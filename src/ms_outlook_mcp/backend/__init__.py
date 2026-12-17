@@ -24,6 +24,9 @@ class Backend(Protocol):
     def status(self) -> dict[str, Any]: ...
     def list_folders(self, store: str | None, with_counts: bool, depth: int) -> list[dict[str, Any]]: ...
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]: ...
+    def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
+    def search_messages(self, criteria: Any, folder: str, scope: str, limit: int) -> dict[str, Any]: ...
+    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]: ...
 
 
 _backend: Backend | None = None
@@ -67,3 +70,24 @@ def split_path(path: str) -> list[str]:
         raise OutlookError("A folder path is needed, such as \"Inbox\" or "
                            "\"<store>/Inbox/Projects\" (store names are in outlook_get_status).")
     return parts
+
+
+def safe_file_name(name: str) -> str:
+    """An attachment's name made safe as a file name on either platform."""
+    import re
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")
+    return name or "attachment"
+
+
+def target_path(directory: str, name: str, overwrite: bool) -> str:
+    import os
+    from ..errors import OutlookError
+    path = os.path.join(directory, safe_file_name(name))
+    if os.path.exists(path) and not overwrite:
+        raise OutlookError(f"{path} already exists. Pass overwrite true to replace it, or choose another folder.")
+    return path
+
+
+def cut(text: str | None, max_chars: int) -> dict:
+    text = text or ""
+    return {"body": text[:max_chars], "body_length": len(text), "truncated": len(text) > max_chars}

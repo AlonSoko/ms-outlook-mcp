@@ -188,3 +188,177 @@ class MacBackend:
         rows.sort(key=lambda r: r["received"] or "", reverse=True)
         return {"folder": f"{acct.name.get()}/{f.name.get()}", "total": len(rows),
                 "offset": offset, "messages": rows[offset:offset + limit]}
+
+    # -- one message ------------------------------------------------------
+    def _message(self, id: str):
+        try:
+            n = int(id)
+        except ValueError:
+            raise OutlookError(f"{id!r} is not a message id on the Mac (they are numbers).") from None
+        m = self.app().messages.ID(n)
+        try:
+            m.subject.get()
+        except Exception:  # noqa: BLE001
+            raise OutlookError(f"No message with id {id}. Ids come from outlook_list_messages "
+                               "or outlook_search_messages.") from None
+        return m
+
+    @staticmethod
+    def _address(record) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        if not isinstance(record, dict):
+            return {"name": None, "email": None}
+        return {"name": record.get(k.name), "email": record.get(k.address)}
+
+    def _folder_path(self, f) -> str:
+        names = []
+        node = f
+        for _ in range(30):
+            try:
+                name = node.name.get()
+                if not isinstance(name, str):
+                    break
+                names.append(name)
+                node = node.container.get()
+            except Exception:  # noqa: BLE001 - reached the account
+                break
+        try:
+            account = f.account.get().name.get()
+        except Exception:  # noqa: BLE001
+            account = "On My Computer"
+        if names and names[-1] == account:
+            names.pop()
+        return "/".join([account] + list(reversed(names)))
+
+    def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
+        import appscript
+        from . import cut
+        k = appscript.k
+        m = self._message(id)
+        p = m.properties.get()
+
+        def people(ref):
+            try:
+                return [self._address(r) for r in ref.email_address.get()]
+            except Exception:  # noqa: BLE001
+                return []
+
+        atts = []
+        try:
+            names = m.attachments.name.get()
+            sizes = m.attachments.file_size.get()
+            for i, (n, s) in enumerate(zip(names, sizes), 1):
+                atts.append({"index": i, "name": n, "size": s})
+        except Exception:  # noqa: BLE001
+            pass
+        out: dict[str, Any] = {
+            "id": str(p.get(k.id, id)),
+            "folder": self._folder_path(m.folder.get()),
+            "subject": p.get(k.subject) if p.get(k.subject) != k.missing_value else "",
+            "from": self._address(p.get(k.sender)),
+            "to": people(m.to_recipients),
+            "cc": people(m.cc_recipients),
+            "bcc": people(m.bcc_recipients),
+            "sent": iso(p.get(k.time_sent)),
+            "received": iso(p.get(k.time_received)),
+            "unread": not p.get(k.is_read, True),
+            "importance": {k.priority_low: "low", k.priority_high: "high"}.get(p.get(k.priority), "normal"),
+            "categories": [c.name.get() for c in (p.get(k.category) or [])],
+            "attachments": atts,
+        }
+        if p.get(k.is_partially_downloaded):
+            out["partially_downloaded"] = True
+        if p.get(k.is_meeting):
+            try:
+                ev = m.meeting.get()
+                out["meeting"] = {"start": iso(ev.start_time.get()), "end": iso(ev.end_time.get()),
+                                  "location": ev.location.get(), "recurring": bool(ev.is_recurring.get())}
+            except Exception:  # noqa: BLE001 - responses and cancellations
+                pass
+        if body != "none":
+            text = p.get(k.content) if body == "html" else p.get(k.plain_text_content)
+            out.update(cut(text if isinstance(text, str) else "", max_chars))
+        return out
+
+    # -- search -----------------------------------------------------------
+    def _all_folders(self, folders):
+        for f in folders:
+            yield f
+            yield from self._all_folders(f.mail_folders.get())
+
+    def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
+        import appscript
+        its, k = appscript.its, appscript.k
+        parts = split_path(folder)
+        if scope == "store" and len(parts) == 1 and parts[0].casefold() != "inbox":
+            acct, start = self._account(parts[0]), None
+        else:
+            acct, start = self._folder(folder)
+        if scope == "folder":
+            folders = [start]
+        elif scope == "subfolders":
+            folders = list(self._all_folders([start]))
+        else:
+            folders = list(self._all_folders(acct.mail_folders.get()))
+
+        c = criteria
+        cond = None
+
+        def both(a, b):
+            return b if a is None else a.AND(b)
+        if c.text:
+            cond = both(cond, its.subject.contains(c.text).OR(its.plain_text_content.contains(c.text)))
+        if c.subject:
+            cond = both(cond, its.subject.contains(c.subject))
+        if c.since:
+            cond = both(cond, its.time_received >= c.since.replace(tzinfo=None))
+        if c.until:
+            cond = both(cond, its.time_received < c.until.replace(tzinfo=None))
+        if c.unread_only:
+            cond = both(cond, its.is_read == False)  # noqa: E712 - an Apple Event test
+        found = []
+        for f in folders:
+            ref = f.messages if cond is None else f.messages[cond]
+            ids = ref.id.get()
+            if not ids:
+                continue
+            subjects, senders, received, read = (ref.subject.get(), ref.sender.get(),
+                                                 ref.time_received.get(), ref.is_read.get())
+            cats = ref.category.get() if c.category else [None] * len(ids)
+            atts = ref.attachments.get() if c.has_attachments else [None] * len(ids)
+            path = self._folder_path(f)
+            for i, mid in enumerate(ids):
+                who = self._address(senders[i])
+                if c.sender and not any(c.sender.casefold() in (v or "").casefold() for v in who.values()):
+                    continue
+                if c.category and c.category not in [x.name.get() for x in (cats[i] or [])]:
+                    continue
+                if c.has_attachments and not atts[i]:
+                    continue
+                found.append({"id": str(mid), "folder": path,
+                              "subject": subjects[i] if subjects[i] != k.missing_value else "",
+                              "from": who["name"] or who["email"], "received": iso(received[i]),
+                              "unread": not read[i]})
+        found.sort(key=lambda r: r["received"] or "", reverse=True)
+        return {"folders_searched": len(folders), "count": min(len(found), limit),
+                "more": len(found) > limit, "messages": found[:limit]}
+
+    # -- attachments ------------------------------------------------------
+    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]:
+        import os
+        import mactypes
+        from . import target_path
+        m = self._message(id)
+        atts = m.attachments.get()
+        if index > len(atts):
+            raise OutlookError(f"The message has {len(atts)} attachment(s); there is no number {index}.")
+        a = atts[index - 1]
+        path = target_path(directory, a.name.get(), overwrite)
+        if overwrite and os.path.exists(path):
+            os.remove(path)
+        a.save(in_=mactypes.File(path))
+        if not os.path.exists(path):
+            raise OutlookError(f"Outlook did not write {path}. If Outlook asked for access to the "
+                               "folder, allow it and try again.")
+        return {"path": path, "size": os.path.getsize(path)}

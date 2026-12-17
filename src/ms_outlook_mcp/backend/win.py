@@ -17,6 +17,10 @@ OL_FOLDER_INBOX = 6
 ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal", 5: "notes", 6: "mail"}
 STORE_KINDS = {0: "mailbox", 1: "shared mailbox", 2: "public folders", 3: "local file", 4: "additional mailbox"}
 CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offline"}
+PR_SENDER_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
+PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
+PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+ATTACH_KINDS = {1: "file", 4: "link", 5: "outlook item", 6: "ole object", 7: "cloud file"}
 PR_ATTR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x10F4000B"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
 NOT_RUNNING = ("Classic Outlook is not running. Open \"Outlook (classic)\" and try again. "
@@ -205,3 +209,180 @@ class WinBackend:
                 "kind": row("MessageClass"),
             })
         return {"folder": path_of(f), "total": total, "offset": offset, "messages": rows}
+
+    # -- one message ------------------------------------------------------
+    def _item(self, id: str):
+        ns = self.session()
+        try:
+            return ns.GetItemFromID(id)
+        except Exception:  # noqa: BLE001 - not in the default store
+            pass
+        for s in self._stores():
+            try:
+                return ns.GetItemFromID(id, s.StoreID)
+            except Exception:  # noqa: BLE001
+                continue
+        raise OutlookError(f"No message with id {id!r} in any open store. Ids come from "
+                           "outlook_list_messages or outlook_search_messages; a message that "
+                           "was moved gets a new id in some stores.")
+
+    @staticmethod
+    def _smtp(entry, fallback: str | None = None) -> str | None:
+        """The SMTP address of an AddressEntry, also for Exchange users."""
+        try:
+            if entry is None:
+                return fallback
+            if entry.Type == "EX":
+                user = entry.GetExchangeUser()
+                if user is not None:
+                    return user.PrimarySmtpAddress
+                dl = entry.GetExchangeDistributionList()
+                if dl is not None:
+                    return dl.PrimarySmtpAddress
+            return entry.Address or fallback
+        except Exception:  # noqa: BLE001
+            return fallback
+
+    def _person(self, recipient) -> dict[str, Any]:
+        address = None
+        try:
+            address = recipient.PropertyAccessor.GetProperty(PR_SMTP_ADDRESS)
+        except Exception:  # noqa: BLE001 - not on every recipient
+            address = self._smtp(recipient.AddressEntry, recipient.Address)
+        return {"name": recipient.Name, "email": address}
+
+    def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
+        from . import cut
+        m = self._item(id)
+        cls = str(m.MessageClass)
+        sender = None
+        try:
+            name, address = m.SenderName, m.SenderEmailAddress
+        except Exception:  # noqa: BLE001 - items without a sender (notes, some reports)
+            name = address = None
+        if address and address.lower().startswith("/o="):
+            try:
+                address = m.PropertyAccessor.GetProperty(PR_SENDER_SMTP_ADDRESS) or address
+            except Exception:  # noqa: BLE001 - not stored on every item
+                pass
+        if name or address:
+            entry = None
+            try:
+                entry = m.Sender
+            except Exception:  # noqa: BLE001 - meeting responses have no Sender object
+                pass
+            if entry is None and address and address.lower().startswith("/o="):
+                try:
+                    entry = self.session().CreateRecipient(address).AddressEntry
+                except Exception:  # noqa: BLE001
+                    pass
+            sender = {"name": name, "email": self._smtp(entry, address)}
+        recipients: dict[str, list] = {"to": [], "cc": [], "bcc": []}
+        try:
+            for r in m.Recipients:
+                key = {1: "to", 2: "cc", 3: "bcc"}.get(r.Type, "to")
+                recipients[key].append(self._person(r))
+        except Exception:  # noqa: BLE001
+            pass
+        attachments = []
+        try:
+            for i in range(1, m.Attachments.Count + 1):
+                a = m.Attachments.Item(i)
+                inline = False
+                try:
+                    inline = bool(a.PropertyAccessor.GetProperty(PR_ATTACH_CONTENT_ID))
+                except Exception:  # noqa: BLE001
+                    pass
+                attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
+                                    "kind": ATTACH_KINDS.get(a.Type, str(a.Type)), "inline": inline})
+        except Exception:  # noqa: BLE001
+            pass
+        out: dict[str, Any] = {
+            "id": id,  # as given: Outlook has a long and a short form of the same id
+            "folder": path_of(m.Parent),
+            "kind": cls,
+            "subject": m.Subject,
+            "from": sender,
+            **recipients,
+            "sent": iso(getattr(m, "SentOn", None)),
+            "received": iso(getattr(m, "ReceivedTime", None)),
+            "unread": bool(getattr(m, "UnRead", False)),
+            "importance": ("low", "normal", "high")[getattr(m, "Importance", 1) or 1],
+            "categories": [c.strip() for c in (m.Categories or "").split(",") if c.strip()],
+            "conversation": getattr(m, "ConversationTopic", None),
+            "attachments": attachments,
+        }
+        if cls.startswith("IPM.Schedule.Meeting"):
+            try:
+                appt = m.GetAssociatedAppointment(False)
+                if appt is not None:
+                    out["meeting"] = {"start": iso(appt.Start), "end": iso(appt.End),
+                                      "location": appt.Location, "organizer": appt.Organizer,
+                                      "recurring": bool(appt.IsRecurring)}
+            except Exception:  # noqa: BLE001 - a response has no appointment of its own
+                pass
+        if body != "none":
+            text = m.HTMLBody if body == "html" else m.Body
+            out.update(cut(text, max_chars))
+        return out
+
+    # -- search -----------------------------------------------------------
+    def _mail_folders(self, root, include_root: bool):
+        if include_root:
+            yield root
+        for f in root.Folders:
+            if f.DefaultItemType != 0 or self._hidden(f):
+                continue
+            yield from self._mail_folders(f, True)
+
+    def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
+        from ..search import dasl
+        start = self._folder(folder)
+        if scope == "folder":
+            folders = [start]
+        elif scope == "subfolders":
+            folders = list(self._mail_folders(start, True))
+        else:
+            folders = list(self._mail_folders(start.Store.GetRootFolder(), False))
+        flt = "@SQL=" + dasl(criteria)
+        found: list[dict[str, Any]] = []
+        searched = 0
+        for f in folders:
+            try:
+                table = f.GetTable(flt)
+            except Exception as exc:  # noqa: BLE001
+                raise OutlookError(f"Outlook refused the search in {path_of(f)!r}: {exc}") from None
+            searched += 1
+            for name in ("SenderName", "ReceivedTime", "UnRead", "Categories"):
+                table.Columns.Add(name)
+            table.Sort("[ReceivedTime]", True)
+            n = 0
+            while not table.EndOfTable and n < limit:
+                row = table.GetNextRow()
+                n += 1
+                found.append({
+                    "id": row("EntryID"), "folder": path_of(f), "subject": row("Subject"),
+                    "from": row("SenderName"), "received": iso(row("ReceivedTime")),
+                    "unread": bool(row("UnRead")),
+                    "categories": [c.strip() for c in (row("Categories") or "").split(",") if c.strip()],
+                })
+        found.sort(key=lambda r: r["received"] or "", reverse=True)
+        return {"folders_searched": searched, "count": min(len(found), limit),
+                "more": len(found) > limit, "messages": found[:limit]}
+
+    # -- attachments ------------------------------------------------------
+    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]:
+        from . import target_path
+        m = self._item(id)
+        count = m.Attachments.Count
+        if index > count:
+            raise OutlookError(f"The message has {count} attachment(s); there is no number {index}.")
+        a = m.Attachments.Item(index)
+        if a.Type in (5, 6):  # an embedded Outlook item or an OLE object
+            name = (a.DisplayName or "item") + (".msg" if a.Type == 5 else ".bin")
+        else:
+            name = a.FileName
+        path = target_path(directory, name, overwrite)
+        a.SaveAsFile(path)
+        import os
+        return {"path": path, "size": os.path.getsize(path)}

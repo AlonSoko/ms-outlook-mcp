@@ -7,8 +7,9 @@ outlook_describe and outlook_run (catalog mode).
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -77,6 +78,73 @@ def list_messages(p: ListMessages) -> dict[str, Any]:
     """Messages in a folder, newest first: subject, sender, time received, read
     state, categories. `total` is how many match, for paging with `offset`."""
     return be.backend().list_messages(p.folder, p.limit, p.offset, p.unread_only)
+
+
+# -- one message ----------------------------------------------------------------
+class GetMessage(Params):
+    id: str = Field(description="A message id from outlook_list_messages or outlook_search_messages.")
+    body: Literal["text", "html", "none"] = Field("text", description="The body as plain text, as HTML, or not at all.")
+    max_body_chars: int = Field(20000, ge=0, le=500000, description="Cut the body after this many characters; `body_length` gives the full length.")
+
+
+@tool("outlook_get_message", GetMessage)
+def get_message(p: GetMessage) -> dict[str, Any]:
+    """One message in full: sender and recipients with their addresses, times,
+    body, attachments (with the index outlook_save_attachment takes), categories,
+    and for meeting messages the meeting's time and place."""
+    return be.backend().get_message(p.id, p.body, p.max_body_chars)
+
+
+# -- search -----------------------------------------------------------------------
+class SearchMessages(Params):
+    text: str | None = Field(None, description="Words in the subject or the body.")
+    subject: str | None = Field(None, description="Part of the subject.")
+    sender: str | None = Field(None, description="Part of the sender's name or address.")
+    since: dt.datetime | None = Field(None, description="Received at or after this local time (ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00).")
+    until: dt.datetime | None = Field(None, description="Received before this local time.")
+    unread_only: bool = False
+    has_attachments: bool = False
+    category: str | None = Field(None, description="A category name, exactly.")
+    folder: str = Field("Inbox", description="Where to search: a folder path, or a store name with scope \"store\".")
+    scope: Literal["folder", "subfolders", "store"] = Field("folder", description="Only the folder, the folder and its subfolders, or every mail folder of the folder's store. Shared mailboxes are read live from the server: \"store\" there is slow.")
+    limit: int = Field(25, ge=1, le=500, description="How many to return, newest first.")
+
+
+@tool("outlook_search_messages", SearchMessages)
+def search_messages(p: SearchMessages) -> dict[str, Any]:
+    """Messages matching every criterion given, newest first, with the folder each
+    is in. At least one criterion is needed."""
+    from ..search import Criteria
+    from ..errors import OutlookError
+    c = Criteria(text=p.text, subject=p.subject, sender=p.sender, since=p.since, until=p.until,
+                 unread_only=p.unread_only, has_attachments=p.has_attachments, category=p.category)
+    if c.is_empty():
+        raise OutlookError("Give at least one criterion (text, subject, sender, since, until, "
+                           "unread_only, has_attachments or category); to list a folder use "
+                           "outlook_list_messages.")
+    if p.since and p.until and p.since >= p.until:
+        raise OutlookError("`since` must be before `until`.")
+    return be.backend().search_messages(c, p.folder, p.scope, p.limit)
+
+
+# -- attachments ------------------------------------------------------------------
+class SaveAttachment(Params):
+    id: str = Field(description="The message id.")
+    index: int = Field(ge=1, description="The attachment's index from outlook_get_message (1 = first).")
+    directory: str = Field(description="An existing folder on this computer to save it in (absolute path).")
+    overwrite: bool = Field(False, description="Replace a file of the same name.")
+
+
+@tool("outlook_save_attachment", SaveAttachment, read_only=False)
+def save_attachment(p: SaveAttachment) -> dict[str, Any]:
+    """Save one attachment of a message to a folder on this computer and return
+    the file's path. The message is not changed."""
+    import os
+    from ..errors import OutlookError
+    d = os.path.expanduser(p.directory)
+    if not os.path.isabs(d) or not os.path.isdir(d):
+        raise OutlookError(f"{p.directory!r} is not an existing folder (give an absolute path).")
+    return be.backend().save_attachment(p.id, p.index, d, p.overwrite)
 
 
 def call(name: str, arguments: dict[str, Any] | None) -> Any:

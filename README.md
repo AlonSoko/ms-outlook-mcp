@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 1, the skeleton (read-only tools). Probe results are in docs/PROBES.md.
+Status: phase 2, reading and searching mail. Probe results are in docs/PROBES.md.
 
 ## Running it (development)
 
@@ -28,5 +28,13 @@ Tools are offered through `outlook_describe`, `outlook_run` and
 `outlook_run_steps` (catalog mode). `OUTLOOK_MCP_TOOLS=all` registers each tool
 by itself instead.
 
-Tools so far: `outlook_get_status`, `outlook_list_folders`,
-`outlook_list_messages`.
+Tools so far:
+
+- `outlook_get_status`: which Outlook, its accounts and stores
+- `outlook_list_folders`: folder paths and types, counts on request
+- `outlook_list_messages`: a folder's messages, newest first, paged
+- `outlook_get_message`: one message in full (addresses, body, attachments,
+  meeting details); reading does not mark it read
+- `outlook_search_messages`: by text, subject, sender, dates, unread,
+  attachments, category; in a folder, its subfolders or a whole store
+- `outlook_save_attachment`: one attachment to a folder on this computer
