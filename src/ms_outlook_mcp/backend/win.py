@@ -15,6 +15,14 @@ from . import split_path
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
+OL_FOLDER_CONTACTS = 10
+GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
+OL_FOLDER_TASKS = 13
+PR_DISPLAY_TYPE_EX = "http://schemas.microsoft.com/mapi/proptag/0x39050003"
+PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-000000000046}/"
+DASL_EMAIL1 = PSETID_ADDRESS + "8083001F"
+IMPORTANCE = {0: "low", 1: "normal", 2: "high"}
+TASK_STATUS = {0: "not_started", 1: "in_progress", 2: "completed", 3: "waiting", 4: "deferred"}
 RESPONSES = {0: "none", 1: "organizer", 2: "tentative", 3: "accepted", 4: "declined", 5: "not_responded"}
 SHOW_AS = {0: "free", 1: "tentative", 2: "busy", 3: "out_of_office", 4: "working_elsewhere"}
 DAY_MASK = {"sun": 1, "mon": 2, "tue": 4, "wed": 8, "thu": 16, "fri": 32, "sat": 64}
@@ -805,3 +813,342 @@ class WinBackend:
         for e in rooms.AddressEntries:
             out.append({"name": e.Name, "email": self._smtp(e, e.Address)})
         return {"rooms": out}
+
+    # -- people -----------------------------------------------------------
+    @staticmethod
+    def _kind(entry) -> str:
+        t = entry.AddressEntryUserType
+        if t in (1, 11):  # Exchange or Outlook distribution list
+            return "group"
+        try:
+            dtype = entry.PropertyAccessor.GetProperty(PR_DISPLAY_TYPE_EX) & 0xFF
+            if dtype == 7:
+                return "room"
+            if dtype == 8:
+                return "equipment"
+        except Exception:  # noqa: BLE001 - not on every kind of entry
+            pass
+        return "contact" if t == 10 else "person"
+
+    def _entry_summary(self, entry) -> dict[str, Any]:
+        from . import clean
+        out = {"name": entry.Name, "email": self._smtp(entry, entry.Address), "kind": self._kind(entry)}
+        if out["kind"] in ("person", "room"):
+            try:
+                u = entry.GetExchangeUser()
+            except Exception:  # noqa: BLE001
+                u = None
+            if u is not None:
+                out.update(job_title=u.JobTitle, department=u.Department, office=u.OfficeLocation,
+                           phone=u.BusinessTelephoneNumber)
+        return clean(out)
+
+    def find_people(self, query: str, limit: int, account: str | None = None) -> dict[str, Any]:
+        ns = self.session()
+        found, seen = [], set()
+
+        def add(entry):
+            key = (entry.Name, entry.Address)
+            if key not in seen and len(found) < limit:
+                seen.add(key)
+                found.append(self._entry_summary(entry))
+
+        r = ns.CreateRecipient(query)
+        if r.Resolve():  # address, alias, or a name only one entry matches
+            add(r.AddressEntry)
+        # The organization's address book. GetNext after Item(text) does not
+        # continue from that entry, so: a small list is read whole and matched on
+        # any part of the name; a large one (sorted by name) is searched for the
+        # names that start with the query.
+        q = query.casefold()
+        try:
+            gal = ns.GetGlobalAddressList().AddressEntries
+            n = gal.Count
+            if n <= GAL_SCAN_LIMIT:
+                for i in range(1, n + 1):
+                    if len(found) >= limit:
+                        break
+                    e = gal.Item(i)
+                    if q in e.Name.casefold():
+                        add(e)
+            else:
+                lo, hi = 1, n + 1
+                while lo < hi:  # first entry whose name is >= the query
+                    mid = (lo + hi) // 2
+                    if gal.Item(mid).Name.casefold() < q:
+                        lo = mid + 1
+                    else:
+                        hi = mid
+                for i in range(lo, min(n, lo + 500) + 1):
+                    e = gal.Item(i)
+                    if not e.Name.casefold().startswith(q) or len(found) >= limit:
+                        break
+                    add(e)
+        except Exception:  # noqa: BLE001 - no address book (a PST-only profile)
+            pass
+        # Your own contacts, by any part of the name, company or address.
+        try:
+            from ..search import like
+            f = ns.GetDefaultFolder(OL_FOLDER_CONTACTS)
+            flt = ('@SQL=' + " OR ".join(like(c, query) for c in (
+                "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1)))
+            for c in f.Items.Restrict(flt):
+                if len(found) >= limit:
+                    break
+                key = (c.FullName, getattr(c, "Email1Address", None))
+                if key in seen:
+                    continue
+                seen.add(key)
+                if str(c.MessageClass).startswith("IPM.DistList"):
+                    found.append({"name": c.DLName, "kind": "contact group", "contact_id": c.EntryID})
+                else:
+                    from . import clean
+                    found.append(clean({"name": c.FullName, "email": c.Email1Address, "kind": "contact",
+                                        "company": c.CompanyName, "contact_id": c.EntryID}))
+        except Exception:  # noqa: BLE001
+            pass
+        return {"query": query, "count": len(found), "people": found}
+
+    def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
+        from . import clean
+        r = self.session().CreateRecipient(who)
+        if not r.Resolve():
+            raise OutlookError(f"{who!r} matches no one, or more than one entry: "
+                               "outlook_find_people lists the matches; give an address.")
+        e = r.AddressEntry
+        out = self._entry_summary(e)
+        if out["kind"] == "group":
+            members = []
+            try:
+                dl = e.GetExchangeDistributionList()
+                entries = dl.GetExchangeDistributionListMembers() if dl is not None else e.Members
+            except Exception:  # noqa: BLE001
+                entries = e.Members
+            for m in entries or []:
+                members.append(clean({"name": m.Name, "email": self._smtp(m, m.Address), "kind": self._kind(m)}))
+            out["members"] = members
+            return out
+        try:
+            u = e.GetExchangeUser()
+        except Exception:  # noqa: BLE001
+            u = None
+        if u is not None:
+            out.update(clean({
+                "first_name": u.FirstName, "last_name": u.LastName, "alias": u.Alias,
+                "company": u.CompanyName, "mobile_phone": u.MobileTelephoneNumber,
+                "address": ", ".join(x for x in (u.StreetAddress, u.City, u.StateOrProvince,
+                                                 u.PostalCode) if x),
+            }))
+            try:
+                m = u.GetExchangeUserManager()
+                if m is not None:
+                    out["manager"] = {"name": m.Name, "email": m.PrimarySmtpAddress}
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                reports = u.GetDirectReports()
+                if reports is not None and reports.Count:
+                    out["direct_reports"] = [{"name": d.Name, "email": self._smtp(d, d.Address)} for d in reports]
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                groups = u.GetMemberOfList()
+                if groups is not None and groups.Count:
+                    out["member_of"] = [g.Name for g in groups]
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
+    # -- contacts ---------------------------------------------------------
+    def _typed_folder(self, path: str | None, default: int, kind: int, label: str):
+        if not path:
+            return self.session().GetDefaultFolder(default)
+        f = self._folder(path)
+        if f.DefaultItemType != kind:
+            raise OutlookError(f"{path_of(f)!r} is not a {label} folder.")
+        return f
+
+    def _typed_item(self, id: str, prefix: str, label: str):
+        item = self._item(id)
+        if not str(item.MessageClass).startswith(prefix):
+            raise OutlookError(f"That item is not a {label} ({item.MessageClass}).")
+        return item
+
+    def list_contacts(self, folder, query, limit, offset) -> dict[str, Any]:
+        from ..search import like
+        from . import clean
+        f = self._typed_folder(folder, OL_FOLDER_CONTACTS, 2, "contacts")
+        flt = ""
+        if query:
+            flt = '@SQL=' + " OR ".join(like(c, query) for c in (
+                "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1))
+        table = f.GetTable(flt)
+        cols = table.Columns
+        cols.RemoveAll()
+        for c in ("EntryID", "FullName", "CompanyName", "Email1Address", "BusinessTelephoneNumber",
+                  "MobileTelephoneNumber", "MessageClass"):
+            cols.Add(c)
+        table.Sort("[FileAs]")
+        rows, total = [], 0
+        while not table.EndOfTable:
+            row = table.GetNextRow()
+            total += 1
+            if total <= offset or len(rows) >= limit:
+                continue
+            v = row.GetValues()
+            group = str(v[6]).startswith("IPM.DistList")
+            rows.append(clean({"id": v[0], "name": v[1], "company": v[2], "email": v[3],
+                               "business_phone": v[4], "mobile_phone": v[5],
+                               "kind": "contact group" if group else None}))
+        return {"folder": path_of(f), "total": total, "offset": offset, "contacts": rows}
+
+    def get_contact(self, id: str) -> dict[str, Any]:
+        from . import clean
+        c = self._item(id)
+        if not str(c.MessageClass).startswith(("IPM.Contact", "IPM.DistList")):
+            raise OutlookError(f"That item is not a contact ({c.MessageClass}).")
+        if str(c.MessageClass).startswith("IPM.DistList"):
+            members = []
+            for i in range(1, c.MemberCount + 1):
+                m = c.GetMember(i)
+                members.append({"name": m.Name, "email": self._smtp(m.AddressEntry, m.Address)})
+            return {"id": id, "kind": "contact group", "name": c.DLName, "members": members,
+                    "folder": path_of(c.Parent)}
+        emails = [x for x in (c.Email1Address, c.Email2Address, c.Email3Address) if x]
+        return clean({
+            "id": id, "kind": "contact", "name": c.FullName, "first_name": c.FirstName,
+            "last_name": c.LastName, "company": c.CompanyName, "job_title": c.JobTitle,
+            "department": c.Department, "emails": emails,
+            "business_phone": c.BusinessTelephoneNumber, "mobile_phone": c.MobileTelephoneNumber,
+            "home_phone": c.HomeTelephoneNumber, "business_address": c.BusinessAddress,
+            "notes": c.Body,
+            "categories": [x.strip() for x in (c.Categories or "").split(",") if x.strip()],
+            "folder": path_of(c.Parent),
+        })
+
+    @staticmethod
+    def _set_contact(c, p) -> None:
+        simple = {"first_name": "FirstName", "last_name": "LastName", "company": "CompanyName",
+                  "job_title": "JobTitle", "department": "Department",
+                  "business_phone": "BusinessTelephoneNumber", "mobile_phone": "MobileTelephoneNumber",
+                  "home_phone": "HomeTelephoneNumber", "business_address": "BusinessAddress",
+                  "notes": "Body"}
+        for field, prop in simple.items():
+            value = getattr(p, field)
+            if value is not None:
+                setattr(c, prop, value)
+        if p.emails is not None:
+            for n in (1, 2, 3):
+                setattr(c, f"Email{n}Address", p.emails[n - 1] if n <= len(p.emails) else "")
+        if p.categories is not None:
+            c.Categories = ", ".join(p.categories)
+
+    def create_contact(self, p) -> dict[str, Any]:
+        f = self._typed_folder(p.folder, OL_FOLDER_CONTACTS, 2, "contacts")
+        c = f.Items.Add(2)  # olContactItem, in that folder
+        self._set_contact(c, p)
+        c.Save()
+        return self.get_contact(c.EntryID)
+
+    def update_contact(self, p) -> dict[str, Any]:
+        c = self._typed_item(p.id, "IPM.Contact", "contact")
+        self._set_contact(c, p)
+        c.Save()
+        return self.get_contact(p.id)
+
+    def delete_contact(self, id: str) -> dict[str, Any]:
+        c = self._item(id)
+        if not str(c.MessageClass).startswith(("IPM.Contact", "IPM.DistList")):
+            raise OutlookError(f"That item is not a contact ({c.MessageClass}).")
+        name = c.FullName if str(c.MessageClass).startswith("IPM.Contact") else c.DLName
+        c.Delete()
+        return {"deleted": True, "name": name, "where": "Deleted Items"}
+
+    # -- tasks ------------------------------------------------------------
+    @staticmethod
+    def _task_row(t) -> dict[str, Any]:
+        from . import clean
+        return clean({
+            "id": t.EntryID, "subject": t.Subject,
+            "due": (iso(t.DueDate) or "")[:10] or None,
+            "start": (iso(t.StartDate) or "")[:10] or None,
+            "status": TASK_STATUS.get(t.Status, str(t.Status)),
+            "completed": bool(t.Complete),
+            "priority": IMPORTANCE.get(t.Importance, "normal"),
+        })
+
+    def list_tasks(self, folder, include_completed, limit) -> dict[str, Any]:
+        f = self._typed_folder(folder, OL_FOLDER_TASKS, 3, "tasks")
+        items = f.Items
+        if not include_completed:
+            items = items.Restrict("[Complete] = False")
+        tasks = []
+        for t in items:
+            if not str(t.MessageClass).startswith("IPM.Task"):
+                continue
+            tasks.append(self._task_row(t))
+        # Due first, by date; then those without a due date.
+        tasks.sort(key=lambda t: (t.get("due") is None, t.get("due") or "", t.get("subject") or ""))
+        return {"folder": path_of(f), "count": min(len(tasks), limit), "more": len(tasks) > limit,
+                "tasks": tasks[:limit]}
+
+    def get_task(self, id: str) -> dict[str, Any]:
+        from . import clean
+        t = self._typed_item(id, "IPM.Task", "task")
+        out = self._task_row(t)
+        out["id"] = id
+        out.update(clean({
+            "percent_complete": t.PercentComplete,
+            "completed_on": (iso(t.DateCompleted) or "")[:10] or None if t.Complete else None,
+            "reminder": iso(t.ReminderTime) if t.ReminderSet else None,
+            "body": t.Body,
+            "categories": [x.strip() for x in (t.Categories or "").split(",") if x.strip()],
+            "folder": path_of(t.Parent),
+        }))
+        return out
+
+    @staticmethod
+    def _set_task(t, p) -> None:
+        if p.subject is not None:
+            t.Subject = p.subject
+        if p.start is not None:
+            t.StartDate = com_time(p.start)
+        if p.due is not None:
+            t.DueDate = com_time(p.due)
+        if p.reminder is not None:
+            t.ReminderSet = True
+            t.ReminderTime = com_time(p.reminder)
+        if p.priority is not None:
+            t.Importance = {"low": 0, "normal": 1, "high": 2}[p.priority]
+        if p.body is not None:
+            t.Body = p.body
+        if p.categories is not None:
+            t.Categories = ", ".join(p.categories)
+
+    def create_task(self, p) -> dict[str, Any]:
+        f = self._typed_folder(p.folder, OL_FOLDER_TASKS, 3, "tasks")
+        t = f.Items.Add(3)  # olTaskItem
+        self._set_task(t, p)
+        t.Save()
+        return self.get_task(t.EntryID)
+
+    def update_task(self, p) -> dict[str, Any]:
+        t = self._typed_item(p.id, "IPM.Task", "task")
+        self._set_task(t, p)
+        if p.percent_complete is not None:
+            t.PercentComplete = p.percent_complete
+        if p.completed is True:
+            t.MarkComplete()
+        elif p.completed is False and t.Complete:
+            t.Complete = False
+            t.Status = 1 if (p.percent_complete or 0) > 0 else 0
+            if p.percent_complete is None:
+                t.PercentComplete = 0
+        t.Save()
+        return self.get_task(p.id)
+
+    def delete_task(self, id: str) -> dict[str, Any]:
+        t = self._typed_item(id, "IPM.Task", "task")
+        subject = t.Subject
+        t.Delete()
+        return {"deleted": True, "subject": subject, "where": "Deleted Items"}

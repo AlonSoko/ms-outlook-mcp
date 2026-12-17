@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: phase 4, mail (reading, searching, writing) and the calendar. Probe results are in docs/PROBES.md.
+Status: phase 5, mail (reading, searching, writing), the calendar, people and tasks. Probe results are in docs/PROBES.md.
 
 ## Running it (development)
 
@@ -55,6 +55,13 @@ Tools so far:
   the invitation; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
 - `outlook_list_rooms` (Windows): the address book's room list
+- `outlook_find_people`, `outlook_get_person`: the organization's address book
+  and your contacts; a person's job title, department, phones, manager and
+  reports (Windows), a group's members (both)
+- `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`,
+  `outlook_update_contact`, `outlook_delete_contact`: your own contacts
+- `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`,
+  `outlook_update_task` (also marks done), `outlook_delete_task`
 
 On the Mac, legacy Outlook's scripting cannot send invitations, so making,
 changing or cancelling meetings with attendees is Windows only; the Mac answers

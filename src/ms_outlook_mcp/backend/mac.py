@@ -25,6 +25,19 @@ NEW_OUTLOOK = ("Outlook is in New Outlook mode, which cannot be scripted. Switch
                "Outlook\" in the Help menu), then try again.")
 
 
+def _flag_done():
+    # "completed" names three enumerators in the dictionary; appscript picks
+    # another one, so the to-do flag's is given by its code.
+    import aem
+    return aem.AEEnum(b"FlCo")
+
+
+def _priority(value) -> str:
+    import appscript
+    k = appscript.k
+    return {k.priority_high: "high", k.priority_low: "low"}.get(value, "normal")
+
+
 def iso(value: Any) -> str | None:
     if isinstance(value, dt.datetime):
         return value.replace(tzinfo=None).isoformat(timespec="seconds")
@@ -154,6 +167,14 @@ class MacBackend:
 
         for a in accts:
             walk(a.mail_folders.get(), a.name.get(), 0)
+            for kind, books in (("contacts", self.app().address_books.get()),
+                                ("tasks", self.app().task_folders.get())):
+                for b in books:
+                    try:
+                        if b.account.get() == a:
+                            out.append({"path": f"{a.name.get()}/{b.name.get()}", "type": kind})
+                    except Exception:  # noqa: BLE001 - On My Computer
+                        continue
             # Calendars belong to the account but are not mail folders.
             for c in self.app().calendars.get():
                 try:
@@ -755,3 +776,335 @@ class MacBackend:
     def list_rooms(self) -> dict[str, Any]:
         raise OutlookError("Listing rooms isn't available on the Mac. A room's address still "
                            "works in outlook_get_free_busy.")
+
+    # -- people -----------------------------------------------------------
+    @staticmethod
+    def _kind(record) -> str:
+        import appscript
+        k = appscript.k
+        t = record.get(k.type)
+        if t in (k.public_group_address, k.private_group_address):
+            return "group"
+        if t == k.contact_address:
+            return "contact"
+        return "person"
+
+    def find_people(self, query: str, limit: int, account: str | None = None) -> dict[str, Any]:
+        import appscript
+        from . import clean
+        k = appscript.k
+        acct = self._account(account)
+        found, seen = [], set()
+        try:  # the organization's directory (EWS ResolveNames)
+            records = self.app().resolve_names(acct, for_name=query) or []
+        except Exception:  # noqa: BLE001 - not an Exchange account
+            records = []
+        for r in records:
+            if not isinstance(r, dict) or len(found) >= limit:
+                continue
+            key = (r.get(k.address) or "").casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(clean({"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r)}))
+        # The account's own contacts.
+        book = self._book(None, acct)
+        q = query.casefold()
+        if book is not None:
+            ref = book.contacts
+            ids = ref.id.get()
+            if ids:
+                names, companies, mails = ref.display_name.get(), ref.company.get(), ref.email_addresses.get()
+                for i, cid in enumerate(ids):
+                    if len(found) >= limit:
+                        break
+                    addrs = [m.get(k.address) for m in (mails[i] or []) if isinstance(m, dict)]
+                    texts = [names[i], companies[i], *addrs]
+                    if not any(isinstance(t, str) and q in t.casefold() for t in texts):
+                        continue
+                    if addrs and addrs[0].casefold() in seen:
+                        continue
+                    found.append(clean({"name": names[i], "email": addrs[0] if addrs else None, "kind": "contact",
+                                        "company": companies[i] if isinstance(companies[i], str) else None,
+                                        "contact_id": str(cid)}))
+        return {"query": query, "account": acct.name.get(), "count": len(found), "people": found}
+
+    def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        acct = self._account(account)
+        try:
+            records = self.app().resolve_names(acct, for_name=who) or []
+        except Exception:  # noqa: BLE001
+            records = []
+        records = [r for r in records if isinstance(r, dict)]
+        if len(records) != 1:
+            raise OutlookError(f"{who!r} matches no one, or more than one entry: "
+                               "outlook_find_people lists the matches; give an address.")
+        r = records[0]
+        out = {"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r)}
+        if out["kind"] == "group":
+            members = self.app().expand(r, exchange_account=acct) or []
+            out["members"] = [{"name": m.get(k.name), "email": m.get(k.address), "kind": self._kind(m)}
+                              for m in members if isinstance(m, dict)]
+        else:
+            out["note"] = ("On the Mac the directory gives only the name and address; "
+                           "job title, manager and the rest need Windows.")
+        return out
+
+    # -- contacts ---------------------------------------------------------
+    def _book(self, path: str | None, acct=None):
+        """An account's contacts folder ("address book"); None when it has none."""
+        name = "Contacts"
+        if path:
+            parts = split_path(path)
+            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
+            name = parts[-1]
+        elif acct is None:
+            acct = self._account(None)
+        for b in self.app().address_books.get():
+            try:
+                if b.account.get() == acct and b.name.get().casefold() == name.casefold():
+                    return b
+            except Exception:  # noqa: BLE001
+                continue
+        if path:
+            raise OutlookError(f"No contacts folder {name!r} in {acct.name.get()!r}.")
+        return None
+
+    def _contact(self, id: str):
+        try:
+            c = self.app().contacts.ID(int(id))
+            c.display_name.get()
+            return c
+        except Exception:  # noqa: BLE001
+            raise OutlookError(f"No contact with id {id}. Ids come from outlook_list_contacts.") from None
+
+    def list_contacts(self, folder, query, limit, offset) -> dict[str, Any]:
+        import appscript
+        from . import clean
+        k = appscript.k
+        book = self._book(folder) if folder else self._book(None)
+        if book is None:
+            raise OutlookError("The default account has no contacts folder; name one with `folder`.")
+        ref = book.contacts
+        ids = ref.id.get()
+        rows = []
+        if ids:
+            cols = [ref.display_name.get(), ref.company.get(), ref.email_addresses.get(),
+                    ref.business_phone_number.get(), ref.mobile_number.get()]
+            q = (query or "").casefold()
+            for i, cid in enumerate(ids):
+                name, company, mails, bphone, mobile = (c[i] for c in cols)
+                addrs = [m.get(k.address) for m in (mails or []) if isinstance(m, dict)]
+                if q and not any(isinstance(t, str) and q in t.casefold() for t in (name, company, *addrs)):
+                    continue
+                rows.append(clean({"id": str(cid), "name": name if isinstance(name, str) else None,
+                                   "company": company if isinstance(company, str) else None,
+                                   "email": addrs[0] if addrs else None,
+                                   "business_phone": bphone if isinstance(bphone, str) else None,
+                                   "mobile_phone": mobile if isinstance(mobile, str) else None}))
+        rows.sort(key=lambda r: (r.get("name") or "").casefold())
+        return {"folder": f"{book.account.get().name.get()}/{book.name.get()}", "total": len(rows),
+                "offset": offset, "contacts": rows[offset:offset + limit]}
+
+    def get_contact(self, id: str) -> dict[str, Any]:
+        import appscript
+        from . import clean
+        k = appscript.k
+        c = self._contact(id)
+        p = c.properties.get()
+
+        def text(key):
+            v = p.get(key)
+            return v if isinstance(v, str) and v else None
+        addrs = [m.get(k.address) for m in (p.get(k.email_addresses) or []) if isinstance(m, dict)]
+        street = ", ".join(x for x in (text(k.business_street_address), text(k.business_city),
+                                       text(k.business_state), text(k.business_zip),
+                                       text(k.business_country)) if x)
+        cats = p.get(k.category) or []
+        return clean({
+            "id": id, "kind": "contact", "name": text(k.display_name), "first_name": text(k.first_name),
+            "last_name": text(k.last_name), "company": text(k.company), "job_title": text(k.job_title),
+            "department": text(k.department), "emails": addrs,
+            "business_phone": text(k.business_phone_number), "mobile_phone": text(k.mobile_number),
+            "home_phone": text(k.home_phone_number), "business_address": street or None,
+            "notes": (text(k.plain_text_note) or "").rstrip() or None,
+            "categories": [x.name.get() for x in cats] if isinstance(cats, list) else [],
+        })
+
+    def _categories(self, names: list[str]):
+        cats = {c.name.get(): c for c in self.app().categories.get()}
+        missing = [n for n in names if n not in cats]
+        if missing:
+            raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
+        return [cats[n] for n in names]
+
+    def _contact_props(self, p) -> dict:
+        import appscript
+        k = appscript.k
+        props = {}
+        simple = {"first_name": k.first_name, "last_name": k.last_name, "company": k.company,
+                  "job_title": k.job_title, "department": k.department,
+                  "business_phone": k.business_phone_number, "mobile_phone": k.mobile_number,
+                  "home_phone": k.home_phone_number, "business_address": k.business_street_address,
+                  "notes": k.plain_text_note}
+        for field, key in simple.items():
+            value = getattr(p, field)
+            if value is not None:
+                props[key] = value
+        if p.emails is not None:
+            props[k.email_addresses] = [{k.address: a, k.type: k.work} for a in p.emails]
+        return props
+
+    def create_contact(self, p) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        book = self._book(p.folder) if p.folder else self._book(None)
+        if book is None:
+            raise OutlookError("The default account has no contacts folder; name one with `folder`.")
+        cats = self._categories(p.categories) if p.categories else None
+        props = self._contact_props(p)
+        emails = props.pop(k.email_addresses, None)
+        c = self.app().make(new=k.contact, at=book, with_properties=props)
+        if emails:
+            c.email_addresses.set(emails)
+        if cats:
+            c.category.set(cats)
+        return self.get_contact(str(c.id.get()))
+
+    def update_contact(self, p) -> dict[str, Any]:
+        c = self._contact(p.id)
+        cats = self._categories(p.categories) if p.categories else None
+        for key, value in self._contact_props(p).items():
+            getattr(c, key.name).set(value)
+        if p.categories is not None:
+            c.category.set(cats or [])
+        return self.get_contact(p.id)
+
+    def delete_contact(self, id: str) -> dict[str, Any]:
+        c = self._contact(id)
+        name = c.display_name.get()
+        c.delete()
+        return {"deleted": True, "name": name, "where": "Deleted Items"}
+
+    # -- tasks ------------------------------------------------------------
+    def _task_folder(self, path: str | None):
+        name = "Tasks"
+        if path:
+            parts = split_path(path)
+            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
+            name = parts[-1]
+        else:
+            acct = self._account(None)
+        for t in self.app().task_folders.get():
+            try:
+                if t.account.get() == acct and t.name.get().casefold() == name.casefold():
+                    return acct, t
+            except Exception:  # noqa: BLE001
+                continue
+        raise OutlookError(f"No tasks folder {name!r} in {acct.name.get()!r}.")
+
+    def _task(self, id: str):
+        try:
+            t = self.app().tasks.ID(int(id))
+            t.name.get()
+            return t
+        except Exception:  # noqa: BLE001
+            raise OutlookError(f"No task with id {id}. Ids come from outlook_list_tasks.") from None
+
+    @staticmethod
+    def _day(v) -> str | None:
+        return v.date().isoformat() if hasattr(v, "date") else None
+
+    def list_tasks(self, folder, include_completed, limit) -> dict[str, Any]:
+        import appscript
+        from . import clean
+        k = appscript.k
+        acct, tf = self._task_folder(folder)
+        ref = tf.tasks
+        ids = ref.id.get()
+        tasks = []
+        if ids:
+            cols = [ref.name.get(), ref.due_date.get(), ref.start_date.get(), ref.todo_flag.get(), ref.priority.get()]
+            for i, tid in enumerate(ids):
+                name, due, start, flag, prio = (c[i] for c in cols)
+                done = flag in (k.completed, _flag_done())
+                if done and not include_completed:
+                    continue
+                tasks.append(clean({"id": str(tid), "subject": name, "due": self._day(due), "start": self._day(start),
+                                    "completed": done, "priority": _priority(prio)}))
+        tasks.sort(key=lambda t: (t.get("due") is None, t.get("due") or "", t.get("subject") or ""))
+        return {"folder": f"{acct.name.get()}/{tf.name.get()}", "count": min(len(tasks), limit),
+                "more": len(tasks) > limit, "tasks": tasks[:limit]}
+
+    def get_task(self, id: str) -> dict[str, Any]:
+        import appscript
+        from . import clean
+        k = appscript.k
+        t = self._task(id)
+        p = t.properties.get()
+        done = p.get(k.todo_flag) in (k.completed, _flag_done())
+        cats = p.get(k.category) or []
+        body = p.get(k.plain_text_content)
+        return clean({
+            "id": id, "subject": p.get(k.name), "due": self._day(p.get(k.due_date)),
+            "start": self._day(p.get(k.start_date)), "completed": done,
+            "priority": _priority(p.get(k.priority)),
+            "completed_on": self._day(p.get(k.completed_date)) if done else None,
+            "reminder": iso(p.get(k.reminder_date_time)) if hasattr(p.get(k.reminder_date_time), "year") else None,
+            "body": body.rstrip() if isinstance(body, str) else None,
+            "categories": [x.name.get() for x in cats] if isinstance(cats, list) else [],
+        })
+
+    def _task_props(self, p) -> dict:
+        import appscript
+        import datetime as dt
+        k = appscript.k
+        props = {}
+        if p.subject is not None:
+            props[k.name] = p.subject
+        if p.start is not None:
+            props[k.start_date] = dt.datetime.combine(p.start, dt.time())
+        if p.due is not None:
+            props[k.due_date] = dt.datetime.combine(p.due, dt.time())
+        if p.reminder is not None:
+            props[k.reminder_date_time] = p.reminder.replace(tzinfo=None)
+        if p.priority is not None:
+            props[k.priority] = {"low": k.priority_low, "normal": k.priority_normal, "high": k.priority_high}[p.priority]
+        if p.body is not None:
+            props[k.plain_text_content] = p.body
+        return props
+
+    def create_task(self, p) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        acct, tf = self._task_folder(p.folder)
+        cats = self._categories(p.categories) if p.categories else None
+        props = self._task_props(p)
+        props[k.todo_flag] = k.not_completed
+        t = self.app().make(new=k.task, at=tf, with_properties=props)
+        if cats:
+            t.category.set(cats)
+        return self.get_task(str(t.id.get()))
+
+    def update_task(self, p) -> dict[str, Any]:
+        import appscript
+        k = appscript.k
+        if p.percent_complete is not None:
+            raise OutlookError("Percent complete isn't kept on the Mac; use `completed`.")
+        t = self._task(p.id)
+        cats = self._categories(p.categories) if p.categories else None
+        for key, value in self._task_props(p).items():
+            getattr(t, key.name).set(value)
+        if p.categories is not None:
+            t.category.set(cats or [])
+        if p.completed is not None:
+            t.todo_flag.set(_flag_done() if p.completed else k.not_completed)
+        return self.get_task(p.id)
+
+    def delete_task(self, id: str) -> dict[str, Any]:
+        t = self._task(id)
+        name = t.name.get()
+        t.delete()
+        return {"deleted": True, "subject": name, "where": "Deleted Items"}

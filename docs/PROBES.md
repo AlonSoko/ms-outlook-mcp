@@ -214,3 +214,26 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   (in his Sent Items) to Ana.
 - **Mac empty events**: a few calendar events with no subject (left by the
   failed Phase 0 meeting sends) are skipped in lists.
+
+## Found while building phase 5 (2026-12-17)
+
+- **Windows address book search**: `AddressEntries.Item(text)` finds the first
+  entry at or after the text, but `GetNext` then does not continue from it. The
+  server reads an address book of up to 3000 entries whole (any part of the
+  name matches) and searches a larger one by name start with a binary search
+  over `Item(index)`; `Recipient.Resolve` first catches addresses, aliases and
+  names only one entry matches.
+- **Rooms** are told apart by `PR_DISPLAY_TYPE_EX` (0x39050003) low byte 7;
+  shared mailboxes look like people.
+- **Windows person details** (`GetExchangeUser`, manager, direct reports,
+  member of) take 1-2 s against Exchange Online; the search itself 40-180 ms.
+- **Mac directory**: `resolve names` gives name, address and type
+  ("public group address" for groups); rooms look like people. `search` returns
+  nothing. `expand` lists a group's members when given the resolved record (an
+  address string is refused, -1700). No job title, manager or reports.
+- **Mac contacts and tasks** live in each account's "Contacts" address book
+  and "Tasks" task folder (`list_folders` now shows them).
+- **Mac "completed"** is the name of three enumerators; appscript picks the
+  wrong one for the to-do flag (-1700), so the server uses the code `FlCo`.
+- **Mac tasks** keep no percent complete or status beyond done / not done.
+- **Mac plain text** (notes, task bodies) comes back with a trailing CRLF.

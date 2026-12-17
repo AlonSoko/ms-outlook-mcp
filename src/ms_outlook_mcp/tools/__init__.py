@@ -415,6 +415,172 @@ def list_rooms(p: NoParams) -> dict[str, Any]:
     return be.backend().list_rooms()
 
 
+# -- people ------------------------------------------------------------------------
+
+ACCOUNT_DOC = ("Mac: which account's directory and contacts to use (name or address); the "
+               "default account if left out. Windows uses the profile's address book.")
+
+
+class FindPeople(Params):
+    query: str = Field(min_length=1, description="A name, part of a name, or an address.")
+    limit: int = Field(20, ge=1, le=100)
+    account: str | None = Field(None, description=ACCOUNT_DOC)
+
+
+@tool("outlook_find_people", FindPeople)
+def find_people(p: FindPeople) -> dict[str, Any]:
+    """Look people, groups and rooms up in the organization's address book (and
+    your contacts): name, address, kind, and on Windows job title, department,
+    office and phone."""
+    return be.backend().find_people(p.query, p.limit, p.account)
+
+
+class GetPerson(Params):
+    who: str = Field(min_length=1, description="A name or address that outlook_find_people finds once.")
+    account: str | None = Field(None, description=ACCOUNT_DOC)
+
+
+@tool("outlook_get_person", GetPerson)
+def get_person(p: GetPerson) -> dict[str, Any]:
+    """One person or group from the address book in full. A person: job title,
+    department, office, phones, manager and direct reports (Windows). A group:
+    its members."""
+    return be.backend().get_person(p.who, p.account)
+
+
+class ContactFields(Params):
+    first_name: str | None = None
+    last_name: str | None = None
+    company: str | None = None
+    job_title: str | None = None
+    department: str | None = None
+    emails: list[str] | None = Field(None, max_length=3, description="Up to three addresses, the first is the main one.")
+    business_phone: str | None = None
+    mobile_phone: str | None = None
+    home_phone: str | None = None
+    business_address: str | None = Field(None, description="One line, or several separated by newlines.")
+    notes: str | None = None
+    categories: list[str] | None = None
+
+
+class ListContacts(Params):
+    folder: str | None = Field(None, description="A contacts folder path (\"<store>/Contacts\"); the default one if left out.")
+    query: str | None = Field(None, description="Only contacts whose name, company or address contains this.")
+    limit: int = Field(100, ge=1, le=1000)
+    offset: int = Field(0, ge=0)
+
+
+@tool("outlook_list_contacts", ListContacts)
+def list_contacts(p: ListContacts) -> dict[str, Any]:
+    """Your own contacts (not the organization's address book: that is
+    outlook_find_people), by name, paged."""
+    return be.backend().list_contacts(p.folder, p.query, p.limit, p.offset)
+
+
+class ItemId(Params):
+    id: str
+
+
+@tool("outlook_get_contact", ItemId)
+def get_contact(p: ItemId) -> dict[str, Any]:
+    """One contact in full."""
+    return be.backend().get_contact(p.id)
+
+
+class CreateContact(ContactFields):
+    folder: str | None = Field(None, description="A contacts folder path; the default one if left out.")
+
+
+@tool("outlook_create_contact", CreateContact, read_only=False)
+def create_contact(p: CreateContact) -> dict[str, Any]:
+    """Add a contact."""
+    from ..errors import OutlookError
+    if not (p.first_name or p.last_name or p.company or p.emails):
+        raise OutlookError("Give the contact a name, a company or an address.")
+    return be.backend().create_contact(p)
+
+
+class UpdateContact(ContactFields):
+    id: str
+
+
+@tool("outlook_update_contact", UpdateContact, read_only=False)
+def update_contact(p: UpdateContact) -> dict[str, Any]:
+    """Change a contact (the fields given; an empty string clears one)."""
+    return be.backend().update_contact(p)
+
+
+@tool("outlook_delete_contact", ItemId, read_only=False)
+def delete_contact(p: ItemId) -> dict[str, Any]:
+    """Delete a contact (to Deleted Items)."""
+    return be.backend().delete_contact(p.id)
+
+
+# -- tasks -------------------------------------------------------------------------
+
+class TaskFields(Params):
+    subject: str | None = None
+    due: dt.date | None = None
+    start: dt.date | None = None
+    reminder: dt.datetime | None = Field(None, description="When to remind (local time).")
+    priority: Literal["low", "normal", "high"] | None = None
+    body: str | None = None
+    categories: list[str] | None = None
+
+
+class ListTasks(Params):
+    folder: str | None = Field(None, description="A tasks folder path (\"<store>/Tasks\"); the default one if left out.")
+    include_completed: bool = False
+    limit: int = Field(100, ge=1, le=1000)
+
+
+@tool("outlook_list_tasks", ListTasks)
+def list_tasks(p: ListTasks) -> dict[str, Any]:
+    """Tasks, those due first; completed ones only when asked."""
+    return be.backend().list_tasks(p.folder, p.include_completed, p.limit)
+
+
+@tool("outlook_get_task", ItemId)
+def get_task(p: ItemId) -> dict[str, Any]:
+    """One task in full."""
+    return be.backend().get_task(p.id)
+
+
+class CreateTask(TaskFields):
+    subject: str
+    folder: str | None = Field(None, description="A tasks folder path; the default one if left out.")
+
+
+@tool("outlook_create_task", CreateTask, read_only=False)
+def create_task(p: CreateTask) -> dict[str, Any]:
+    """Add a task."""
+    from ..errors import OutlookError
+    if p.start and p.due and p.start > p.due:
+        raise OutlookError("`start` must not be after `due`.")
+    return be.backend().create_task(p)
+
+
+class UpdateTask(TaskFields):
+    id: str
+    completed: bool | None = Field(None, description="True marks it done, false opens it again.")
+    percent_complete: int | None = Field(None, ge=0, le=100, description="Windows only.")
+
+
+@tool("outlook_update_task", UpdateTask, read_only=False)
+def update_task(p: UpdateTask) -> dict[str, Any]:
+    """Change a task, or mark it done (`completed`)."""
+    from ..errors import OutlookError
+    if p.start and p.due and p.start > p.due:
+        raise OutlookError("`start` must not be after `due`.")
+    return be.backend().update_task(p)
+
+
+@tool("outlook_delete_task", ItemId, read_only=False)
+def delete_task(p: ItemId) -> dict[str, Any]:
+    """Delete a task (to Deleted Items)."""
+    return be.backend().delete_task(p.id)
+
+
 def _check_files(paths: list[str]) -> None:
     import os
     from ..errors import OutlookError
