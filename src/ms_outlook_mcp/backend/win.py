@@ -386,3 +386,96 @@ class WinBackend:
         a.SaveAsFile(path)
         import os
         return {"path": path, "size": os.path.getsize(path)}
+
+    # -- writing mail -----------------------------------------------------
+    def _account(self, name: str):
+        for a in self.session().Accounts:
+            if name.casefold() in (str(a.DisplayName).casefold(), str(a.SmtpAddress).casefold()):
+                return a
+        raise OutlookError(f"No account named {name!r}. Accounts: "
+                           + ", ".join(repr(str(a.SmtpAddress)) for a in self.session().Accounts))
+
+    @staticmethod
+    def _add_recipients(m, people: list[str], kind: int) -> None:
+        from . import parse_recipient
+        for text in people:
+            name, address = parse_recipient(text)
+            r = m.Recipients.Add(address)
+            r.Type = kind
+
+    def _finish(self, m, attachments: list[str]) -> dict[str, Any]:
+        for path in attachments:
+            m.Attachments.Add(path)
+        unresolved = []
+        for r in m.Recipients:
+            if not r.Resolved and not r.Resolve():
+                unresolved.append(r.Name)
+        m.Save()
+        out = {"id": m.EntryID, "folder": path_of(m.Parent), "subject": m.Subject,
+               "to": [r.Name for r in m.Recipients if r.Type == 1],
+               "cc": [r.Name for r in m.Recipients if r.Type == 2],
+               "bcc": [r.Name for r in m.Recipients if r.Type == 3],
+               "attachments": m.Attachments.Count, "sent": False}
+        if unresolved:
+            out["unresolved"] = unresolved
+        return out
+
+    def create_draft(self, p) -> dict[str, Any]:
+        from . import text_to_html
+        m = self.app().CreateItem(0)
+        if p.account:
+            acct = self._account(p.account)
+            try:
+                m.SendUsingAccount = acct
+            except Exception:  # noqa: BLE001 - pywin32 can need the raw property put
+                m._oleobj_.Invoke(*(64209, 0, 8, 0, acct))  # SendUsingAccount
+        m.Subject = p.subject
+        m.HTMLBody = p.body if p.body_format == "html" else text_to_html(p.body)
+        m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
+        self._add_recipients(m, p.to, 1)
+        self._add_recipients(m, p.cc, 2)
+        self._add_recipients(m, p.bcc, 3)
+        return self._finish(m, p.attachments)
+
+    def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
+        from . import insert_html_on_top, text_to_html
+        m = self._item(p.id)
+        if not str(m.MessageClass).startswith("IPM.Note") and not str(m.MessageClass).startswith("IPM.Schedule"):
+            raise OutlookError(f"Only messages can be replied to or forwarded, not {m.MessageClass}.")
+        r = {"reply": m.Reply, "reply_all": m.ReplyAll, "forward": m.Forward}[how]()
+        if to:
+            self._add_recipients(r, to, 1)
+        cc = getattr(p, "cc", None)
+        if cc:
+            self._add_recipients(r, cc, 2)
+        if p.body:
+            fragment = p.body if p.body_format == "html" else text_to_html(p.body)
+            r.HTMLBody = insert_html_on_top(r.HTMLBody, fragment)
+        return self._finish(r, p.attachments)
+
+    def _draft(self, id: str):
+        m = self._item(id)
+        if bool(getattr(m, "Sent", True)) or not str(m.MessageClass).startswith("IPM.Note"):
+            raise OutlookError("That item is not an unsent draft, so it was left alone.")
+        return m
+
+    def send_draft(self, id: str) -> dict[str, Any]:
+        m = self._draft(id)
+        people = list(m.Recipients)
+        if not people:
+            raise OutlookError("The draft has no recipients; nothing was sent.")
+        bad = [r.Name for r in people if not r.Resolved and not r.Resolve()]
+        if bad:
+            raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad)
+                               + "; nothing was sent. Fix the addresses in the draft first.")
+        out = {"sent": True, "subject": m.Subject, "to": [r.Name for r in people if r.Type == 1],
+               "cc": [r.Name for r in people if r.Type == 2], "bcc": [r.Name for r in people if r.Type == 3]}
+        m.Send()
+        out["note"] = "Handed to Outlook; it leaves the Outbox at the next send/receive."
+        return out
+
+    def discard_draft(self, id: str) -> dict[str, Any]:
+        m = self._draft(id)
+        subject = m.Subject
+        m.Delete()
+        return {"discarded": True, "subject": subject, "where": "Deleted Items"}

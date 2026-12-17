@@ -27,6 +27,10 @@ class Backend(Protocol):
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
     def search_messages(self, criteria: Any, folder: str, scope: str, limit: int) -> dict[str, Any]: ...
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]: ...
+    def create_draft(self, p: Any) -> dict[str, Any]: ...
+    def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
+    def send_draft(self, id: str) -> dict[str, Any]: ...
+    def discard_draft(self, id: str) -> dict[str, Any]: ...
 
 
 _backend: Backend | None = None
@@ -91,3 +95,29 @@ def target_path(directory: str, name: str, overwrite: bool) -> str:
 def cut(text: str | None, max_chars: int) -> dict:
     text = text or ""
     return {"body": text[:max_chars], "body_length": len(text), "truncated": len(text) > max_chars}
+
+
+def text_to_html(text: str) -> str:
+    """Plain text as HTML paragraphs: blank lines split paragraphs, newlines are <br>."""
+    import html
+    paras = [p for p in text.replace("\r\n", "\n").split("\n\n")]
+    return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras if p.strip())
+
+
+def insert_html_on_top(document: str, fragment: str) -> str:
+    """`fragment` placed at the start of an HTML document's body."""
+    import re
+    m = re.search(r"<body[^>]*>", document, flags=re.IGNORECASE)
+    if m is None:
+        return fragment + document
+    return document[:m.end()] + fragment + document[m.end():]
+
+
+def parse_recipient(text: str) -> tuple[str | None, str]:
+    """"Name <a@b>" -> ("Name", "a@b"); "a@b" -> (None, "a@b"); "Name" -> (None, "Name")."""
+    import re
+    text = text.strip()
+    m = re.fullmatch(r"\s*\"?([^\"<]*?)\"?\s*<([^<>]+)>\s*", text)
+    if m:
+        return (m.group(1).strip() or None), m.group(2).strip()
+    return None, text

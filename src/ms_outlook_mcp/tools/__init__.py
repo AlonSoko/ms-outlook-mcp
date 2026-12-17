@@ -147,6 +147,107 @@ def save_attachment(p: SaveAttachment) -> dict[str, Any]:
     return be.backend().save_attachment(p.id, p.index, d, p.overwrite)
 
 
+# -- writing mail -------------------------------------------------------------------
+# Every tool here makes or changes a DRAFT. Only outlook_send_draft sends, and
+# only when the server was started with OUTLOOK_MCP_ALLOW_SEND=1.
+
+SEND_ENV = "OUTLOOK_MCP_ALLOW_SEND"
+BodyFormat = Literal["text", "html"]
+
+
+def sending_allowed() -> bool:
+    import os
+    return os.environ.get(SEND_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+class CreateDraft(Params):
+    to: list[str] = Field(default_factory=list, description="Recipients: addresses, \"Name <address>\", or names Outlook can find in the address book.")
+    cc: list[str] = Field(default_factory=list)
+    bcc: list[str] = Field(default_factory=list)
+    subject: str = ""
+    body: str = ""
+    body_format: BodyFormat = Field("text", description="\"text\" (paragraphs separated by blank lines) or \"html\".")
+    attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
+    importance: Literal["low", "normal", "high"] = "normal"
+    account: str | None = Field(None, description="The account to send from (a name or address from outlook_get_status); Outlook's default if left out.")
+
+
+@tool("outlook_create_draft", CreateDraft, read_only=False)
+def create_draft(p: CreateDraft) -> dict[str, Any]:
+    """Write a new message and save it in Drafts. Nothing is sent: the user can
+    open it in Outlook, or outlook_send_draft sends it if sending is allowed.
+    Recipients Outlook cannot resolve are listed in `unresolved`."""
+    _check_files(p.attachments)
+    return be.backend().create_draft(p)
+
+
+class Respond(Params):
+    id: str = Field(description="The message to reply to or forward.")
+    body: str = Field("", description="Your text, placed above the original message.")
+    body_format: BodyFormat = "text"
+    attachments: list[str] = Field(default_factory=list, description="Absolute paths of files to attach.")
+
+
+class Reply(Respond):
+    reply_all: bool = Field(False, description="Reply to the sender and every other recipient.")
+
+
+@tool("outlook_reply", Reply, read_only=False)
+def reply(p: Reply) -> dict[str, Any]:
+    """Draft a reply (or reply-all) to a message, with your text above the quoted
+    original, and save it in Drafts. Nothing is sent."""
+    _check_files(p.attachments)
+    return be.backend().respond(p, "reply_all" if p.reply_all else "reply", [])
+
+
+class Forward(Respond):
+    to: list[str] = Field(description="Who to forward it to.")
+    cc: list[str] = Field(default_factory=list)
+
+
+@tool("outlook_forward", Forward, read_only=False)
+def forward(p: Forward) -> dict[str, Any]:
+    """Draft a forward of a message, with its attachments and your text above
+    it, and save it in Drafts. Nothing is sent."""
+    _check_files(p.attachments)
+    if not p.to:
+        from ..errors import OutlookError
+        raise OutlookError("A forward needs at least one recipient in `to`.")
+    return be.backend().respond(p, "forward", p.to)
+
+
+class DraftId(Params):
+    id: str = Field(description="The draft's id, from outlook_create_draft, outlook_reply or outlook_forward.")
+
+
+@tool("outlook_send_draft", DraftId, read_only=False)
+def send_draft(p: DraftId) -> dict[str, Any]:
+    """Send a draft. Off unless the server runs with OUTLOOK_MCP_ALLOW_SEND=1;
+    otherwise the user sends it from Outlook. Refused if a recipient is
+    unresolved or there is none."""
+    from ..errors import OutlookError
+    if not sending_allowed():
+        raise OutlookError("Sending is turned off for this server, so the draft was not sent. "
+                           "It is in Drafts: open it in Outlook to check and send it. To let the "
+                           f"server send, start it with {SEND_ENV}=1.")
+    return be.backend().send_draft(p.id)
+
+
+@tool("outlook_discard_draft", DraftId, read_only=False)
+def discard_draft(p: DraftId) -> dict[str, Any]:
+    """Delete an unsent draft (it goes to Deleted Items). Refused for anything
+    that is not an unsent draft."""
+    return be.backend().discard_draft(p.id)
+
+
+def _check_files(paths: list[str]) -> None:
+    import os
+    from ..errors import OutlookError
+    for path in paths:
+        if not os.path.isabs(path) or not os.path.isfile(path):
+            raise OutlookError(f"{path!r} is not a file on this computer (give an absolute path).")
+
+
 def call(name: str, arguments: dict[str, Any] | None) -> Any:
     """Validate `arguments` for tool `name` and run it on the Outlook worker."""
     from ..errors import OutlookError

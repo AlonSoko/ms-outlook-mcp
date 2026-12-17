@@ -169,3 +169,17 @@ server; another way to send meetings from the Mac.
 
 Test leftovers: probe items in the test mailboxes (sent mail, meetings, Deleted
 Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
+
+## Found while building phase 3 (2026-12-17)
+
+- **Mac drafts belong to the default account** unless made inside the other
+  account's Drafts: `make new outgoing message` with `account` set to a second
+  account still stores it in the default account's Drafts. Making it `at` that
+  account's `drafts` keeps it there.
+- **Mac replies and forwards are made in "On My Computer/Temporary Items".**
+  `move` puts them in Drafts but returns nothing and changes the id: find the
+  new item by comparing the folder's ids before and after.
+- **Mac name lookup works for recipients**: `resolve names` turns "Ana Ruiz"
+  into her address.
+- **Windows replies** come back in Drafts with "RE:" and the quoted original;
+  text put on top through `HTMLBody` keeps the quote.

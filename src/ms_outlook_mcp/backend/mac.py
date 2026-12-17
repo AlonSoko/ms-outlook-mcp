@@ -78,7 +78,12 @@ class MacBackend:
         if not accounts:
             raise OutlookError("Outlook has no mail account.")
         if name is None:
-            return accounts[0][1]
+            try:
+                default = self.app().default_account.get()
+                default.name.get()
+                return default
+            except Exception:  # noqa: BLE001 - no default set
+                return accounts[0][1]
         for _, a in accounts:
             if name.casefold() in (a.name.get().casefold(), a.email_address.get().casefold()):
                 return a
@@ -362,3 +367,136 @@ class MacBackend:
             raise OutlookError(f"Outlook did not write {path}. If Outlook asked for access to the "
                                "folder, allow it and try again.")
         return {"path": path, "size": os.path.getsize(path)}
+
+    # -- writing mail -----------------------------------------------------
+    def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:
+        """(name, address) for a recipient; address None if Outlook cannot find one."""
+        import appscript
+        from . import parse_recipient
+        name, address = parse_recipient(text)
+        if "@" in address:
+            return name, address
+        try:  # a name: ask the directory (EWS ResolveNames)
+            found = self.app().resolve_names(acct, for_name=address)
+        except Exception:  # noqa: BLE001 - not an Exchange account, or no directory
+            found = []
+        if len(found) == 1:
+            k = appscript.k
+            return found[0].get(k.name) or address, found[0].get(k.address)
+        return address, None
+
+    def _add_recipients(self, msg, acct, people: list[str], kind) -> list[str]:
+        import appscript
+        k = appscript.k
+        unresolved = []
+        for text in people:
+            name, address = self._resolve(acct, text)
+            if address is None:
+                unresolved.append(text)
+                continue
+            record = {k.address: address}
+            if name:
+                record[k.name] = name
+            self.app().make(new=kind, at=msg, with_properties={k.email_address: record})
+        return unresolved
+
+    def _attach(self, msg, paths: list[str]) -> None:
+        import appscript
+        import mactypes
+        for path in paths:
+            self.app().make(new=appscript.k.attachment, at=msg,
+                            with_properties={appscript.k.file: mactypes.File(path)})
+
+    def _summary(self, msg, unresolved: list[str]) -> dict[str, Any]:
+        def names(ref):
+            out = []
+            for r in ref.email_address.get():
+                a = self._address(r)
+                out.append(a["name"] or a["email"])
+            return out
+        out = {"id": str(msg.id.get()), "folder": self._folder_path(msg.folder.get()),
+               "subject": msg.subject.get(), "to": names(msg.to_recipients),
+               "cc": names(msg.cc_recipients), "bcc": names(msg.bcc_recipients),
+               "attachments": len(msg.attachments.get()), "sent": False}
+        if unresolved:
+            out["unresolved"] = unresolved
+        return out
+
+    def create_draft(self, p) -> dict[str, Any]:
+        import appscript
+        from . import text_to_html
+        k = appscript.k
+        acct = self._account(p.account)
+        html = p.body if p.body_format == "html" else text_to_html(p.body)
+        # Made inside the account's Drafts: made anywhere else, Outlook keeps it in
+        # the DEFAULT account's Drafts even when `account` names another one.
+        msg = self.app().make(new=k.outgoing_message, at=acct.drafts.get(), with_properties={
+            k.subject: p.subject, k.content: html, k.account: acct,
+            k.priority: {"low": k.priority_low, "normal": k.priority_normal, "high": k.priority_high}[p.importance]})
+        unresolved = []
+        for people, kind in ((p.to, k.to_recipient), (p.cc, k.cc_recipient), (p.bcc, k.bcc_recipient)):
+            unresolved += self._add_recipients(msg, acct, people, kind)
+        self._attach(msg, p.attachments)
+        return self._summary(msg, unresolved)
+
+    def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
+        import appscript
+        from . import insert_html_on_top, text_to_html
+        k = appscript.k
+        m = self._message(p.id)
+        acct = m.account.get()
+        if how == "forward":
+            r = m.forward(opening_window=False)
+        else:
+            r = m.reply_to(opening_window=False, reply_to_all=(how == "reply_all"))
+        r = self._into_drafts(r, acct)
+        unresolved = self._add_recipients(r, acct, to, k.to_recipient) if to else []
+        cc = getattr(p, "cc", None)
+        if cc:
+            unresolved += self._add_recipients(r, acct, cc, k.cc_recipient)
+        if p.body:
+            fragment = p.body if p.body_format == "html" else text_to_html(p.body)
+            r.content.set(insert_html_on_top(r.content.get() or "", fragment))
+        self._attach(r, p.attachments)
+        return self._summary(r, unresolved)
+
+    def _into_drafts(self, msg, acct):
+        """Move a reply or forward from "Temporary Items" into the account's Drafts.
+
+        The move gives it a new id and returns nothing, so the new item is the
+        one in Drafts that was not there before."""
+        drafts = acct.drafts.get()
+        before = set(drafts.messages.id.get())
+        msg.move(to=drafts)
+        new = [i for i in drafts.messages.id.get() if i not in before]
+        if len(new) != 1:
+            raise OutlookError("Outlook made the reply but it did not arrive in Drafts; "
+                               "look for it in Outlook's \"Temporary Items\".")
+        return self.app().messages.ID(new[0])
+
+    def _draft(self, id: str):
+        m = self._message(id)
+        try:
+            sent = m.was_sent.get()
+        except Exception:  # noqa: BLE001 - not an outgoing message
+            sent = True
+        if sent:
+            raise OutlookError("That item is not an unsent draft, so it was left alone.")
+        return m
+
+    def send_draft(self, id: str) -> dict[str, Any]:
+        m = self._draft(id)
+        summary = self._summary(m, [])
+        if not (summary["to"] or summary["cc"] or summary["bcc"]):
+            raise OutlookError("The draft has no recipients; nothing was sent.")
+        m.send()
+        return {"sent": True, "subject": summary["subject"], "to": summary["to"],
+                "cc": summary["cc"], "bcc": summary["bcc"],
+                "note": "Handed to Outlook. The first send by a script makes Outlook ask "
+                        "whether to allow it: if this one does not arrive, look at Outlook."}
+
+    def discard_draft(self, id: str) -> dict[str, Any]:
+        m = self._draft(id)
+        subject = m.subject.get()
+        m.delete()
+        return {"discarded": True, "subject": subject, "where": "Deleted Items"}
