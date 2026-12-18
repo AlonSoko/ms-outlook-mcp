@@ -18,6 +18,9 @@
 
 ---
 
+> [!WARNING]
+> **Not a Microsoft product.** ms-outlook-mcp is an independent, open-source project. It is not made, endorsed, sponsored or supported by Microsoft, and it is not affiliated with Microsoft in any way. Microsoft, Outlook, Microsoft 365 and Exchange are trademarks of the Microsoft group of companies; they appear here only to name the software this project works with.
+
 An MCP (Model Context Protocol) server that gives AI agents the Outlook program open on your computer: classic Outlook on Windows through its COM object model, and legacy Outlook on macOS through AppleScript. It never talks to Exchange, Microsoft 365 or any mail server itself, needs no app registration, API key or admin consent, and reaches exactly what your signed-in Outlook reaches: your mailbox, shared mailboxes, PST files and the organization's address book.
 
 > **Status:** 0.4.x. Mail, calendar, people, tasks and mailbox settings work on both platforms; where one platform's Outlook cannot do something, the tool says so.
@@ -317,4 +320,4 @@ MIT: see [LICENSE](LICENSE).
 
 ## 🙏 Credits
 
-The structure and conventions (catalog mode, the offline bundle, the probe notes) follow [ppt-mcp](https://github.com/ykuwai/ppt-mcp) and [ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) by ykuwai. This project is not affiliated with Microsoft; Outlook is a trademark of Microsoft.
+The structure and conventions (catalog mode, the offline bundle, the probe notes) follow [ppt-mcp](https://github.com/ykuwai/ppt-mcp) and [ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) by [@ykuwai](https://github.com/ykuwai).
