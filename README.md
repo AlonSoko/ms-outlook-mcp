@@ -16,6 +16,10 @@
   <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with 61 tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
+<p align="center">
+  🧩 One of three sister projects for the Office apps: <a href="https://github.com/ykuwai/ppt-mcp">PowerPoint</a> · <a href="https://github.com/ykuwai/ms-word-mcp">Word</a> · <strong>Outlook</strong>
+</p>
+
 ---
 
 > [!WARNING]
@@ -302,6 +306,18 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`, `outlook_update_task` (also marks done), `outlook_delete_task`
 
 </details>
+
+## 🧩 Sister Projects
+
+Outlook MCP is one of three sister projects that give AI agents the Office apps open on your own computer. They are built the same way: each drives the real app that is open on your desktop (over COM on Windows and Apple Events on macOS), works on both platforms, and lists its tools in catalog mode. Use them together for the whole Office suite:
+
+| Project | App | Install | Maintainer |
+|---|---|---|---|
+| [ppt-mcp](https://github.com/ykuwai/ppt-mcp) | PowerPoint | `uvx ppt-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| [ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) | Word | `uvx ms-word-mcp` | [@ykuwai](https://github.com/ykuwai) |
+| **ms-outlook-mcp** (this project) | Outlook | `uvx ms-outlook-mcp` | [@AlonSoko](https://github.com/AlonSoko) |
+
+For example, one agent can read the figures from a Word report, build slides from them in PowerPoint, and leave a draft in Outlook with the deck attached.
 
 ## 🤝 Contributing
 
