@@ -1085,6 +1085,13 @@ class WinBackend:
             return appt
         if not cls.startswith("IPM.Appointment"):
             raise OutlookError(f"That item is not an event ({cls}).")
+        try:
+            gone = self._in_deleted(item.Parent)
+        except Exception:  # noqa: BLE001 - an item without a plain folder parent
+            gone = False
+        if gone:
+            raise OutlookError("That event was deleted (it is in Deleted Items); nothing was "
+                               "done. List the events again for current ids.")
         return item
 
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:

@@ -919,7 +919,8 @@ class MacBackend:
         if isinstance(org, str) and org and ev.attendees.get():
             mine = ev.account.get().email_address.get().casefold() in org.casefold()
             raise OutlookError("This is a meeting: " + ("cancel it from Windows or in Outlook so the attendees are told."
-                                                        if mine else "decline it with outlook_respond_to_meeting instead."))
+                                                        if mine else "decline it with outlook_respond_to_meeting instead (send_response "
+                                                             "false for one that was cancelled: it leaves the calendar)."))
         subject = ev.subject.get()
         ev.delete()
         return {"deleted": True, "subject": subject, "where": "Deleted Items"}
