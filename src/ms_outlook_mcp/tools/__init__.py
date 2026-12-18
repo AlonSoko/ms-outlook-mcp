@@ -56,13 +56,14 @@ class ListFolders(Params):
     store: str | None = Field(None, description="A store or account name from outlook_get_status; all stores if left out. A shared mailbox that Outlook reads live from the server takes a few seconds (about 0.3 s a folder).")
     with_counts: bool = Field(False, description="Also count items and unread items. Slow on shared mailboxes, which are read live from the server.")
     depth: int = Field(10, ge=1, le=50, description="How many folder levels to go down.")
+    refresh: bool = Field(False, description="Walk the folders again now. On Windows the list (without counts) is kept two minutes, since a shared mailbox takes seconds to walk; folders made, renamed or deleted through this server show at once.")
 
 
 @tool("outlook_list_folders", ListFolders)
 def list_folders(p: ListFolders) -> dict[str, Any]:
     """The folders of one store or all of them, as paths ("<store>/Inbox/Projects")
     with their type (mail, calendar, contacts, tasks, notes)."""
-    return {"folders": be.backend().list_folders(p.store, p.with_counts, p.depth)}
+    return {"folders": be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)}
 
 
 # -- messages -----------------------------------------------------------------
@@ -229,6 +230,27 @@ def read_attachment(p: ReadAttachment) -> Any:
         out["truncated"] = True
         out["next_offset"] = end
     return out
+
+
+class SaveMessage(Params):
+    id: str = Field(description="The message id.")
+    directory: str = Field(description="An existing folder on this computer (absolute path).")
+    format: Literal["msg", "eml", "html", "txt", "pdf"] = Field("pdf", description="msg: Outlook for Windows' own (Windows only); eml: the standard mail file (Mac only); html, txt, pdf: the message as printed, with its From, To, Subject lines.")
+    overwrite: bool = Field(False, description="Replace a file of the same name.")
+
+
+@tool("outlook_save_message", SaveMessage, read_only=False)
+def save_message(p: SaveMessage) -> dict[str, Any]:
+    """Save a whole message to a file named after its subject: .msg (Windows)
+    or .eml (Mac) to keep or open again in a mail program, or HTML, text or
+    PDF to read or print. PDF on Windows needs Word. The message is not
+    changed."""
+    import os
+    from ..errors import OutlookError
+    d = os.path.expanduser(p.directory)
+    if not os.path.isabs(d) or not os.path.isdir(d):
+        raise OutlookError(f"{p.directory!r} is not an existing folder (give an absolute path).")
+    return be.backend().save_message(p.id, d, p.format, p.overwrite)
 
 
 # -- writing mail -------------------------------------------------------------------
@@ -1167,6 +1189,32 @@ def create_category(p: CreateCategory) -> dict[str, Any]:
     return be.backend().create_category(p.name, p.color)
 
 
+class UpdateCategory(Params):
+    name: str = Field(min_length=1, max_length=255, description="The category's current name.")
+    new_name: str | None = Field(None, min_length=1, max_length=255)
+    color: Literal[tuple(COLORS)] | None = None  # type: ignore[valid-type]
+
+
+@tool("outlook_update_category", UpdateCategory, read_only=False)
+def update_category(p: UpdateCategory) -> dict[str, Any]:
+    """Rename a category or change its color."""
+    from ..errors import OutlookError
+    if p.new_name is None and p.color is None:
+        raise OutlookError("Nothing to change: give `new_name` or `color`.")
+    return be.backend().update_category(p.name, p.new_name, p.color)
+
+
+class CategoryName(Params):
+    name: str = Field(min_length=1, max_length=255)
+
+
+@tool("outlook_delete_category", CategoryName, read_only=False)
+def delete_category(p: CategoryName) -> dict[str, Any]:
+    """Take a category off Outlook's list. The answer says what happens to
+    messages that have it."""
+    return be.backend().delete_category(p.name)
+
+
 class CreateFolder(Params):
     parent: str = Field(description="The folder to make it in (\"<store>/Inbox\").")
     name: str = Field(min_length=1, max_length=255)
@@ -1282,6 +1330,35 @@ def create_rule(p: CreateRule) -> dict[str, Any]:
     if p.delete and p.move_to:
         raise OutlookError("`delete` and `move_to` both move the message; give one.")
     return be.backend().create_rule(p)
+
+
+class UpdateRule(StoreOnly):
+    name: str = Field(description="The rule's current name.")
+    new_name: str | None = Field(None, min_length=1, max_length=255)
+    senders: list[str] | None = Field(None, description="Replaces the senders condition ([] turns it off).")
+    subject_contains: list[str] | None = Field(None, description="Replaces the words looked for in the subject ([] turns it off).")
+    body_contains: list[str] | None = None
+    sent_to: list[str] | None = None
+    has_attachment: bool | None = None
+    move_to: str | None = Field(None, description="A mail folder path; \"\" stops moving.")
+    copy_to: str | None = Field(None, description="A mail folder path; \"\" stops copying.")
+    categories: list[str] | None = Field(None, description="Replaces the categories added ([] stops adding).")
+    delete: bool | None = None
+    stop: bool | None = None
+    enabled: bool | None = None
+    order: int | None = Field(None, ge=1, description="Its place in the order rules run (1 = first).")
+
+
+@tool("outlook_update_rule", UpdateRule, read_only=False)
+def update_rule(p: UpdateRule) -> dict[str, Any]:
+    """Change a rule: only the parts given; the rest, including conditions and
+    actions this server does not show, stay as they are. A rule left with no
+    condition or no action is refused. Windows only."""
+    from ..errors import OutlookError
+    given = p.model_fields_set - {"name", "store"}
+    if not given:
+        raise OutlookError("Nothing to change.")
+    return be.backend().update_rule(p)
 
 
 class RuleName(StoreOnly):

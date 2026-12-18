@@ -95,8 +95,14 @@ def store_name(store) -> str:
 class WinBackend:
     platform = "windows"
 
+    FOLDER_CACHE_SECONDS = 120
+
     def __init__(self) -> None:
         self._app = None
+        # Per store: (when, [{"path", "id", "type", "mail"}]) for every folder
+        # not hidden. Walking a shared mailbox's tree costs a server trip a
+        # folder, so a walk is kept for FOLDER_CACHE_SECONDS.
+        self._trees: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     def setup_thread(self) -> None:
         import pythoncom
@@ -215,8 +221,46 @@ class WinBackend:
             })
         return out
 
-    def list_folders(self, store: str | None, with_counts: bool, depth: int) -> list[dict[str, Any]]:
+    def _tree(self, s, refresh: bool = False) -> list[dict[str, Any]]:
+        """Every visible folder of store `s`, walked once and kept a while.
+        "mail": the folder and every folder above it hold mail (what a search
+        of the whole store looks in)."""
+        import time
+        key = s.StoreID
+        hit = self._trees.get(key)
+        if hit and not refresh and time.monotonic() - hit[0] < self.FOLDER_CACHE_SECONDS:
+            return hit[1]
+        out: list[dict[str, Any]] = []
+
+        def walk(folder, path: str, mail: bool, level: int) -> None:
+            for f in folder.Folders:
+                hidden, has_subfolders = self._flags(f)
+                if hidden:
+                    continue
+                kind = f.DefaultItemType
+                p = f"{path}/{f.Name}"
+                out.append({"path": p, "id": f.EntryID, "type": kind, "mail": mail and kind == 0})
+                if has_subfolders and level < 50:
+                    walk(f, p, mail and kind == 0, level + 1)
+
+        walk(s.GetRootFolder(), store_name(s), True, 0)
+        self._trees[key] = (time.monotonic(), out)
+        return out
+
+    def forget_folders(self) -> None:
+        self._trees.clear()
+
+    def list_folders(self, store: str | None, with_counts: bool, depth: int,
+                     refresh: bool = False) -> list[dict[str, Any]]:
         stores = [self._store(store)] if store else self._stores()
+        if not with_counts:
+            out = []
+            for s in stores:
+                base = store_name(s).count("/")
+                for e in self._tree(s, refresh):
+                    if e["path"].count("/") - base <= depth:
+                        out.append({"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other")})
+            return out
         out: list[dict[str, Any]] = []
 
         def walk(folder, path: str, level: int) -> None:
@@ -448,15 +492,32 @@ class WinBackend:
                 continue
             yield from self._mail_folders(f, True)
 
+    def _cached_mail_folders(self, start, scope: str) -> list:
+        """The folders a subfolders or store search looks in, from the kept
+        walk; a folder gone since then means a fresh walk."""
+        store = start.Store
+        for attempt in (0, 1):
+            tree = self._tree(store, refresh=attempt == 1)
+            if scope == "store":
+                chosen = [e for e in tree if e["mail"]]
+            else:
+                prefix = path_of(start) + "/"
+                chosen = [e for e in tree if e["path"].startswith(prefix) and e["type"] == 0]
+            try:
+                folders = [self.session().GetFolderFromID(e["id"], store.StoreID) for e in chosen]
+            except Exception:  # noqa: BLE001 - deleted or moved since the walk
+                continue
+            return folders if scope == "store" else [start] + folders
+        return list(self._mail_folders(start, True)) if scope != "store" else \
+            list(self._mail_folders(store.GetRootFolder(), False))
+
     def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
         from ..search import dasl
         start = self._folder(folder)
         if scope == "folder":
             folders = [start]
-        elif scope == "subfolders":
-            folders = list(self._mail_folders(start, True))
         else:
-            folders = list(self._mail_folders(start.Store.GetRootFolder(), False))
+            folders = self._cached_mail_folders(start, scope)
         flt = "@SQL=" + dasl(criteria)
         found: list[dict[str, Any]] = []
         searched = 0
@@ -499,6 +560,48 @@ class WinBackend:
         a.SaveAsFile(path)
         import os
         return {"path": path, "size": os.path.getsize(path)}
+
+    def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]:
+        import os
+        import tempfile
+        from . import target_path
+        if fmt == "eml":
+            raise OutlookError("Outlook for Windows cannot write .eml; save as msg (Outlook's own, "
+                               "which it opens again) or pdf.")
+        m = self._item(id)
+        subject = (m.Subject or "").strip() or "message"
+        path = target_path(directory, f"{subject}.{fmt}", overwrite)
+        if os.path.exists(path):
+            os.remove(path)  # overwrite: SaveAs would ask or fail
+        if fmt != "pdf":
+            m.SaveAs(path, {"msg": 9, "html": 5, "txt": 0}[fmt])  # olMSGUnicode, olHTML, olTXT
+            return {"path": path, "size": os.path.getsize(path), "format": fmt}
+        # PDF: Outlook's own HTML (with its From/To/Subject block) printed by Word.
+        import pythoncom
+        import win32com.client
+        try:
+            word = win32com.client.GetActiveObject("Word.Application")
+            started = False
+        except Exception:  # noqa: BLE001 - Word not running
+            try:
+                word = win32com.client.DispatchEx("Word.Application")
+            except Exception:  # noqa: BLE001
+                raise OutlookError("Saving as PDF needs Word, which is not installed; save as "
+                                   "html or msg instead.") from None
+            started = True
+        with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as tmp:
+            src = os.path.join(tmp, "message.htm")
+            m.SaveAs(src, 5)
+            doc = word.Documents.Open(src, False, True, False, Visible=False)  # ConfirmConversions, ReadOnly, AddToRecent
+            try:
+                doc.ExportAsFixedFormat(path, 17)  # wdExportFormatPDF
+            finally:
+                doc.Close(0)  # wdDoNotSaveChanges
+                if started:
+                    word.Quit(0)
+                del doc, word
+                pythoncom.CoFreeUnusedLibraries()
+        return {"path": path, "size": os.path.getsize(path), "format": fmt}
 
     def message_file_text(self, path: str) -> str:
         """The text of a saved .msg: Outlook opens it without showing it."""
@@ -1692,6 +1795,33 @@ class WinBackend:
         self.session().Categories.Add(name, COLORS.index(color))
         return {"created": name, "color": color}
 
+    def _category(self, name: str):
+        for c in self.session().Categories:
+            if str(c.Name).casefold() == name.casefold():
+                return c
+        raise OutlookError(f"No category named {name!r} (outlook_list_categories lists them).")
+
+    def update_category(self, name, new_name, color) -> dict[str, Any]:
+        from ..tools import COLORS
+        c = self._category(name)
+        if new_name and new_name.casefold() != name.casefold() and \
+                new_name.casefold() in {n.casefold() for n in self._category_names()}:
+            raise OutlookError(f"There is already a category {new_name!r}.")
+        if new_name:
+            c.Name = new_name
+        if color:
+            c.Color = COLORS.index(color)
+        return {"name": c.Name, "color": COLORS[c.Color] if 0 <= c.Color < len(COLORS) else str(c.Color),
+                **({"note": "Messages filed under the old name keep it; Outlook shows it as a "
+                    "category not in the list."} if new_name and new_name != name else {})}
+
+    def delete_category(self, name) -> dict[str, Any]:
+        c = self._category(name)
+        real = c.Name
+        self.session().Categories.Remove(c.CategoryID)
+        return {"deleted": real, "note": "Messages that have it keep the name, without a color, "
+                "as a category not in the list."}
+
     def _special(self, folder) -> bool:
         """Outlook's own folders (Inbox, Sent Items, Calendar...) or a store's root."""
         store = folder.Store
@@ -1712,6 +1842,7 @@ class WinBackend:
         if any(f.Name.casefold() == name.casefold() for f in p.Folders):
             raise OutlookError(f"{path_of(p)!r} already has a folder {name!r}.")
         f = p.Folders.Add(name, OL_FOLDER_INBOX)  # a mail folder
+        self.forget_folders()
         return {"created": path_of(f)}
 
     def rename_folder(self, folder, name) -> dict[str, Any]:
@@ -1720,6 +1851,7 @@ class WinBackend:
             raise OutlookError(f"{path_of(f)!r} is one of Outlook's own folders; it can't be renamed here.")
         old = path_of(f)
         f.Name = name
+        self.forget_folders()
         return {"renamed": old, "now": path_of(f)}
 
     def delete_folder(self, folder) -> dict[str, Any]:
@@ -1731,6 +1863,7 @@ class WinBackend:
                                "permanent, which is left to you in Outlook.")
         path, count = path_of(f), f.Items.Count
         f.Delete()
+        self.forget_folders()
         return {"deleted": path, "items": count, "where": "Deleted Items"}
 
     # -- mailbox settings -------------------------------------------------
@@ -1756,8 +1889,18 @@ class WinBackend:
                 return s
         raise OutlookError(f"No store named {store!r}.")
 
-    @staticmethod
-    def _rule_summary(r) -> dict[str, Any]:
+    def _moves_to_deleted(self, r) -> bool:
+        """Exchange keeps a rule's "delete" as a move to Deleted Items."""
+        try:
+            a = r.Actions.MoveToFolder
+            if not a.Enabled or a.Folder is None:
+                return False
+            bin_ = self._deleted_items(a.Folder.Store)
+            return bin_ is not None and a.Folder.EntryID == bin_.EntryID
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _rule_summary(self, r) -> dict[str, Any]:
         from . import clean
         c, a = r.Conditions, r.Actions
         cond: dict[str, Any] = {}
@@ -1777,7 +1920,9 @@ class WinBackend:
         others = [x.ConditionType for x in c if x.Enabled]
         act: dict[str, Any] = {}
         try:
-            if a.MoveToFolder.Enabled:
+            if self._moves_to_deleted(r):
+                act["delete"] = True
+            elif a.MoveToFolder.Enabled:
                 act["move_to"] = path_of(a.MoveToFolder.Folder)
             if a.CopyToFolder.Enabled:
                 act["copy_to"] = path_of(a.CopyToFolder.Folder)
@@ -1822,54 +1967,12 @@ class WinBackend:
         rules = s.GetRules()
         if any(r.Name.casefold() == p.name.casefold() for r in rules):
             raise OutlookError(f"There is already a rule {p.name!r}.")
-        # Resolve names first on their own: Recipients.ResolveAll inside a rule
-        # opens Outlook's "Check Names" dialog for a name it doesn't know.
-        senders, sent_to, unresolved = [], [], []
-        for people, out in ((p.senders, senders), (p.sent_to, sent_to)):
-            for who in people:
-                r0 = self.session().CreateRecipient(who)
-                if r0.Resolve():
-                    out.append(self._smtp(r0.AddressEntry, r0.Address) or who)
-                else:
-                    unresolved.append(who)
-        if unresolved:
-            raise OutlookError("Outlook cannot find " + ", ".join(repr(u) for u in unresolved)
-                               + " (outlook_find_people looks names up); the rule was not made.")
+        senders, sent_to = self._rule_people(p.senders), self._rule_people(p.sent_to)
         r = rules.Create(p.name, 0)  # olRuleReceive
-        c, a = r.Conditions, r.Actions
-        if senders:
-            for who in senders:
-                c.From.Recipients.Add(who)
-            c.From.Recipients.ResolveAll()
-            c.From.Enabled = True
-        if sent_to:
-            for who in sent_to:
-                c.SentTo.Recipients.Add(who)
-            c.SentTo.Recipients.ResolveAll()
-            c.SentTo.Enabled = True
-        if p.subject_contains:
-            c.Subject.Text = list(p.subject_contains)
-            c.Subject.Enabled = True
-        if p.body_contains:
-            c.Body.Text = list(p.body_contains)
-            c.Body.Enabled = True
-        if p.has_attachment:
-            c.HasAttachment.Enabled = True
-        if move is not None:
-            act = a.MoveToFolder
-            set_ref(act, "Folder", move)
-            act.Enabled = True
-        if copy is not None:
-            act = a.CopyToFolder
-            set_ref(act, "Folder", copy)
-            act.Enabled = True
-        if p.categories:
-            a.AssignToCategory.Categories = list(p.categories)
-            a.AssignToCategory.Enabled = True
-        if p.delete:
-            a.Delete.Enabled = True
-        if p.stop:
-            a.Stop.Enabled = True
+        self._set_rule(r, senders=senders, sent_to=sent_to, subject_contains=p.subject_contains,
+                       body_contains=p.body_contains, has_attachment=p.has_attachment or None,
+                       move=move, copy=copy, categories=p.categories, delete=p.delete or None,
+                       stop=p.stop or None)
         r.Enabled = p.enabled
         try:
             rules.Save(False)
@@ -1884,6 +1987,111 @@ class WinBackend:
             self._rule(s.GetRules(), p.name).Execute(True, s.GetDefaultFolder(OL_FOLDER_INBOX))
             out["ran_on"] = path_of(s.GetDefaultFolder(OL_FOLDER_INBOX))
         return out
+
+    def _rule_people(self, people: list[str] | None) -> list[str] | None:
+        """Addresses for names, resolved one by one: Recipients.ResolveAll inside
+        a rule opens Outlook's "Check Names" dialog for a name it doesn't know."""
+        if people is None:
+            return None
+        out, unresolved = [], []
+        for who in people:
+            r0 = self.session().CreateRecipient(who)
+            if r0.Resolve():
+                out.append(self._smtp(r0.AddressEntry, r0.Address) or who)
+            else:
+                unresolved.append(who)
+        if unresolved:
+            raise OutlookError("Outlook cannot find " + ", ".join(repr(u) for u in unresolved)
+                               + " (outlook_find_people looks names up); the rule was not changed.")
+        return out
+
+    @staticmethod
+    def _set_rule(r, *, senders=None, sent_to=None, subject_contains=None, body_contains=None,
+                  has_attachment=None, move=None, clear_move=False, copy=None, clear_copy=False,
+                  categories=None, delete=None, stop=None) -> None:
+        """Set the parts given (None leaves a part as it is; an empty list or
+        False turns it off)."""
+        c, a = r.Conditions, r.Actions
+        for cond, people in ((c.From, senders), (c.SentTo, sent_to)):
+            if people is None:
+                continue
+            while cond.Recipients.Count:
+                cond.Recipients.Remove(1)
+            for who in people:
+                cond.Recipients.Add(who)
+            if people:
+                cond.Recipients.ResolveAll()
+            cond.Enabled = bool(people)
+        for cond, words in ((c.Subject, subject_contains), (c.Body, body_contains)):
+            if words is None:
+                continue
+            if words:
+                cond.Text = list(words)
+            cond.Enabled = bool(words)
+        if has_attachment is not None:
+            c.HasAttachment.Enabled = has_attachment
+        for act, folder, clear in ((a.MoveToFolder, move, clear_move), (a.CopyToFolder, copy, clear_copy)):
+            if folder is not None:
+                set_ref(act, "Folder", folder)
+                act.Enabled = True
+            elif clear:
+                act.Enabled = False
+        if categories is not None:
+            if categories:
+                a.AssignToCategory.Categories = list(categories)
+            a.AssignToCategory.Enabled = bool(categories)
+        if delete is not None:
+            a.Delete.Enabled = delete
+        if stop is not None:
+            a.Stop.Enabled = stop
+
+    def update_rule(self, p) -> dict[str, Any]:
+        s = self._rules_store(p.store)
+        rules = s.GetRules()
+        r = self._rule(rules, p.name)
+        if p.new_name and p.new_name.casefold() != r.Name.casefold() and \
+                any(x.Name.casefold() == p.new_name.casefold() for x in rules):
+            raise OutlookError(f"There is already a rule {p.new_name!r}.")
+        if p.categories:
+            self._check_categories(p.categories)
+        move = self._mail_folder(p.move_to) if p.move_to else None
+        copy = self._mail_folder(p.copy_to) if p.copy_to else None
+        self._set_rule(r, senders=self._rule_people(p.senders), sent_to=self._rule_people(p.sent_to),
+                       subject_contains=p.subject_contains, body_contains=p.body_contains,
+                       has_attachment=p.has_attachment, move=move, clear_move=p.move_to == "",
+                       copy=copy, clear_copy=p.copy_to == "", categories=p.categories,
+                       delete=p.delete, stop=p.stop)
+        if p.delete is False and self._moves_to_deleted(r):
+            r.Actions.MoveToFolder.Enabled = False
+        if p.delete and self._moves_to_deleted(r):
+            pass  # already deletes
+        elif p.delete and p.move_to is None and r.Actions.MoveToFolder.Enabled:
+            raise OutlookError("The rule moves messages to a folder; `delete` would move them "
+                               "too. Give move_to \"\" with it. Nothing was changed.")
+        if p.enabled is not None:
+            r.Enabled = p.enabled
+        if p.order is not None:
+            r.ExecutionOrder = min(p.order, rules.Count)
+        if p.new_name:
+            r.Name = p.new_name
+        c, a = r.Conditions, r.Actions
+        if not any(x.Enabled for x in c):
+            raise OutlookError("The rule would have no condition left, so it would act on every "
+                               "message; nothing was changed.")
+        stop_type = a.Stop.ActionType
+        if not any(x.Enabled and x.ActionType != stop_type for x in a):
+            raise OutlookError("The rule would have no action left (only \"stop\"); nothing was "
+                               "changed. To stop it, turn it off with enabled false or delete it.")
+        if a.Delete.Enabled and a.MoveToFolder.Enabled and not self._moves_to_deleted(r):
+            raise OutlookError("`delete` and `move_to` both move the message; keep one. Nothing "
+                               "was changed.")
+        name = r.Name
+        try:
+            rules.Save(False)
+        except Exception as exc:  # noqa: BLE001
+            raise OutlookError("Outlook refused the change, so nothing was changed: "
+                               f"{getattr(exc, 'excepinfo', [None, None, exc])[2]}") from None
+        return self._rule_summary(self._rule(s.GetRules(), name))
 
     def enable_rule(self, store, name, enabled) -> dict[str, Any]:
         s = self._rules_store(store)

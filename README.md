@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 57 tools. Probe results are in docs/PROBES.md.
+Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 61 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -86,7 +86,9 @@ by itself instead.
 Tools so far:
 
 - `outlook_get_status`: which Outlook, its accounts and stores
-- `outlook_list_folders`: folder paths and types, counts on request
+- `outlook_list_folders`: folder paths and types, counts on request; on
+  Windows the list is kept two minutes (`refresh` walks again), since a shared
+  mailbox takes seconds to walk
 - `outlook_list_messages`: a folder's messages, newest first, paged
 - `outlook_get_message`: one message in full (addresses, body, attachments,
   meeting details); reading does not mark it read
@@ -95,6 +97,9 @@ Tools so far:
 - `outlook_search_messages`: by text, subject, sender, dates, unread,
   attachments, category; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer
+- `outlook_save_message`: a whole message to a file: .msg (Windows), .eml
+  (Mac), or HTML, text or PDF with its From/To/Subject lines (PDF through Word
+  on Windows, through macOS's own text engine on the Mac)
 - `outlook_read_attachment`: one attachment read in place, nothing saved: the
   text of a PDF, Word, Excel, PowerPoint, mail (.eml; .msg and attached
   Outlook items on Windows), HTML, RTF or text file, in parts when it is long;
@@ -147,15 +152,18 @@ Tools so far:
   what is already there (that would be permanent). Move and delete take
   `dry_run` to list what each id is without changing anything, and need
   `confirmed_count` for more than 10 messages at once (see Settings)
-- `outlook_list_categories`, `outlook_create_category`
+- `outlook_list_categories`, `outlook_create_category`,
+  `outlook_update_category`, `outlook_delete_category`: on the Mac a rename
+  or deletion reaches the messages too; on Windows messages keep the old name
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`:
   mail folders you made; Outlook's own folders are refused
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on
   or off, schedule, replies inside and outside; classic Outlook on Windows
   gives scripts no working way to them, so there they say so
-- `outlook_list_rules`, `outlook_create_rule`, `outlook_enable_rule`,
-  `outlook_delete_rule` (Windows): incoming-mail rules (from, subject, body,
-  sent to, attachment -> move, copy, categories, delete, stop)
+- `outlook_list_rules`, `outlook_create_rule`, `outlook_update_rule`,
+  `outlook_enable_rule`, `outlook_delete_rule` (Windows): incoming-mail rules
+  (from, subject, body, sent to, attachment -> move, copy, categories,
+  delete, stop); an update changes only the parts given and keeps the rest
 - `outlook_list_signatures`, `outlook_get_signature`, `outlook_create_signature`
 - `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`,
   `outlook_update_task` (also marks done), `outlook_delete_task`

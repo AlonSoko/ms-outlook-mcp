@@ -32,7 +32,7 @@ class FakeBackend:
         self.threads.add(threading.get_ident())
         return {"platform": "fake", "stores": [{"name": "Mine", "kind": "mailbox"}]}
 
-    def list_folders(self, store, with_counts, depth):
+    def list_folders(self, store, with_counts, depth, refresh=False):
         self.calls.append(("folders", store, with_counts, depth))
         return [{"path": "Mine/Inbox", "type": "mail"}]
 

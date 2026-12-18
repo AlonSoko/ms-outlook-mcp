@@ -66,6 +66,31 @@ def is_new_outlook() -> bool:
     return r.stdout.strip() == "1"
 
 
+# HTML to a paginated A4 PDF with macOS's own text engine (AppKit through
+# JavaScript for Automation): no extra packages, no other app.
+HTML_TO_PDF = r"""
+ObjC.import('AppKit');
+function run(argv) {
+  const data = $.NSData.dataWithContentsOfFile(argv[0]);
+  const opts = $({ NSDocumentType: $.NSHTMLTextDocumentType, NSCharacterEncoding: $(4) });
+  const text = $.NSAttributedString.alloc.initWithHTMLOptionsDocumentAttributes(data, opts, null);
+  if (!text || text.isNil()) throw new Error('could not read the HTML');
+  const info = $.NSPrintInfo.sharedPrintInfo.copy;
+  info.paperSize = $.NSMakeSize(595, 842);
+  info.topMargin = 50; info.bottomMargin = 50; info.leftMargin = 50; info.rightMargin = 50;
+  info.horizontalPagination = $.NSFitPagination; info.verticallyCentered = false;
+  info.dictionary.setObjectForKey($.NSPrintSaveJob, $.NSPrintJobDisposition);
+  info.dictionary.setObjectForKey($.NSURL.fileURLWithPath(argv[1]), $.NSPrintJobSavingURL);
+  const view = $.NSTextView.alloc.initWithFrame($.NSMakeRect(0, 0, 495, 742));
+  view.textStorage.setAttributedString(text);
+  const op = $.NSPrintOperation.printOperationWithViewPrintInfo(view, info);
+  op.showsPrintPanel = false; op.showsProgressPanel = false;
+  if (!op.runOperation) throw new Error('printing failed');
+  return 'ok';
+}
+"""
+
+
 class MacBackend:
     platform = "macos"
 
@@ -160,7 +185,8 @@ class MacBackend:
             "stores": [{"name": a["name"], "kind": a["kind"] + " account"} for a in accounts],
         }
 
-    def list_folders(self, store: str | None, with_counts: bool, depth: int) -> list[dict[str, Any]]:
+    def list_folders(self, store: str | None, with_counts: bool, depth: int,
+                     refresh: bool = False) -> list[dict[str, Any]]:
         import appscript
         accts = [self._account(store)] if store else [a for _, a in self._accounts()]
         out: list[dict[str, Any]] = []
@@ -445,6 +471,48 @@ class MacBackend:
     def message_file_text(self, path: str) -> str:
         raise OutlookError("Outlook for Mac cannot open .msg files (a Windows Outlook format). "
                            "Save it with outlook_save_attachment instead.")
+
+    def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]:
+        import os
+        import subprocess
+        import tempfile
+        from . import printable_html, printable_text, target_path
+        if fmt == "msg":
+            raise OutlookError(".msg is Outlook for Windows' format; on the Mac save as eml.")
+        m = self._message(id)
+        subject = m.subject.get()
+        subject = subject if isinstance(subject, str) and subject.strip() else "message"
+        path = target_path(directory, f"{subject}.{fmt}", overwrite)
+        if fmt == "eml":
+            source = m.source.get()
+            if not isinstance(source, str) or not source.strip():
+                raise OutlookError("Outlook has no source for this message (a draft not saved to "
+                                   "the server yet?); save it as html or pdf.")
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(source.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n"))
+        elif fmt == "txt":
+            info = self.get_message(id, "text", 10_000_000)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(printable_text(info, info.get("body")))
+        else:
+            info = self.get_message(id, "html", 10_000_000)
+            page = printable_html(info, info.get("body"))
+            if fmt == "html":
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(page)
+            else:
+                with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as tmp:
+                    src, script = os.path.join(tmp, "message.html"), os.path.join(tmp, "pdf.js")
+                    with open(src, "w", encoding="utf-8") as f:
+                        f.write(page)
+                    with open(script, "w", encoding="utf-8") as f:
+                        f.write(HTML_TO_PDF)
+                    done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", script, src, path],
+                                          capture_output=True, timeout=60)
+                    if done.returncode != 0 or not os.path.exists(path):
+                        raise OutlookError("macOS could not make the PDF: "
+                                           + done.stderr.decode(errors="replace").strip()[-300:])
+        return {"path": path, "size": os.path.getsize(path), "format": fmt}
 
     # -- writing mail -----------------------------------------------------
     def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:
@@ -1378,6 +1446,33 @@ class MacBackend:
         self.app().make(new=k.category, with_properties=props)
         return {"created": name, "color": color}
 
+    def _category(self, name: str):
+        for c in self.app().categories.get():
+            n = c.name.get()
+            if n.casefold() == name.casefold():
+                return c, n
+        raise OutlookError(f"No category named {name!r} (outlook_list_categories lists them).")
+
+    def update_category(self, name, new_name, color) -> dict[str, Any]:
+        c, real = self._category(name)
+        if new_name and new_name.casefold() != real.casefold() and \
+                new_name.casefold() in {n.casefold() for n in self.app().categories.name.get()}:
+            raise OutlookError(f"There is already a category {new_name!r}.")
+        if new_name:
+            c.name.set(new_name)
+        if color:
+            rgb = MAC_COLORS.get(color)
+            if rgb:
+                c.color.set([v * 257 for v in rgb])
+        return {"name": c.name.get(), "color": color or "unchanged",
+                "note": "Messages that have it carry the new name and color."}
+
+    def delete_category(self, name) -> dict[str, Any]:
+        c, real = self._category(name)
+        c.delete()
+        return {"deleted": real, "note": "Taken off every message that had it (on the Mac "
+                "categories are shared by every account)."}
+
     def _check_not_special(self, acct, f, what: str) -> None:
         fid = f.id.get()
         for name, sf in self._special_folders(acct).items():
@@ -1488,6 +1583,9 @@ class MacBackend:
         raise OutlookError(self.NO_RULES)
 
     def enable_rule(self, store, name, enabled) -> dict[str, Any]:
+        raise OutlookError(self.NO_RULES)
+
+    def update_rule(self, p) -> dict[str, Any]:
         raise OutlookError(self.NO_RULES)
 
     def delete_rule(self, store, name) -> dict[str, Any]:

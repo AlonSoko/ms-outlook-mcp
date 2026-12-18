@@ -416,3 +416,29 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - Mac: the dictionary has `is occurrence`, `recurrence id` and `master`, but
   only for occurrences already changed in Outlook (exceptions); a plain
   occurrence can't be reached, so ids with "@" are refused there.
+
+## Found while adding the small items (2026-12-18)
+
+- Categories. Mac: renaming a category renames it on every message that has
+  it, and deleting takes it off them (categories are app-wide). Windows:
+  messages keep the old name either way, shown as a category not in the list.
+  The Mac's `categories` is a property of the application: reach one through
+  `categories.get()`, not by index.
+- Rules (Windows, Exchange): a rule's "delete" is kept by the server as "move
+  to Deleted Items" plus "stop processing more rules". The server shows it as
+  delete again and treats `delete: false` as dropping that move. An update
+  that leaves only "stop" is refused, like create.
+- Saving a message. Windows: `MailItem.SaveAs` writes .msg (olMSGUnicode),
+  HTML and text with Outlook's From/To/Subject block; PDF = that HTML opened
+  in Word (hidden, read-only) and `ExportAsFixedFormat`. Mac: .eml is the
+  message's `source`; `cupsfilter` cannot turn HTML into PDF, so the PDF comes
+  from AppKit (NSAttributedString from HTML, NSPrintOperation to a file)
+  through JavaScript for Automation. Its HTML import puts table cells on lines
+  of their own, so the header block is plain lines.
+- Folder walks. Listing the 24 folders of the shared mailbox takes 7-10 s
+  (a server trip a folder); a whole-store search spent about half its 4 s on
+  the walk. Kept two minutes per store: a repeated listing 0.03 s, a store
+  search 2.3 s.
+- Proposing a new time has no method in Outlook's scripting on either
+  platform, so it was left out; forwarding an invitation as an attendee was
+  left out too (it needs a second Windows account to test).

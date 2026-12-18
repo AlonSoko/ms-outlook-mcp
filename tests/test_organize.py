@@ -165,3 +165,26 @@ def test_threshold_setting(box, monkeypatch):
     monkeypatch.setenv("OUTLOOK_MCP_CONFIRM_OVER", "lots")
     with pytest.raises(OutlookError, match="whole number"):
         call("outlook_delete_messages", {"ids": ["1"]})
+
+
+def test_small_tools_check_their_arguments(rec, tmp_path):
+    with pytest.raises(OutlookError, match="Nothing to change"):
+        call("outlook_update_category", {"name": "x"})
+    with pytest.raises(OutlookError, match="Nothing to change"):
+        call("outlook_update_rule", {"name": "x"})
+    with pytest.raises(OutlookError, match="not an existing folder"):
+        call("outlook_save_message", {"id": "1", "directory": str(tmp_path / "nope")})
+    call("outlook_update_rule", {"name": "x", "delete": False})
+    call("outlook_save_message", {"id": "1", "directory": str(tmp_path), "format": "txt"})
+    assert rec.calls[-1] == ("save_message", "1", str(tmp_path), "txt", False)
+
+
+def test_printed_header():
+    from ms_outlook_mcp.backend import printable_html, printable_text
+    m = {"from": {"name": "Ana", "email": "ana@x.com"}, "sent": "2026-12-18T09:00:00",
+         "to": [{"name": None, "email": "ben@x.com"}], "cc": [], "subject": "a < b",
+         "attachments": [{"name": "r.pdf"}, {"name": "logo.png", "inline": True}]}
+    assert printable_text(m, "Hi") == ("From: Ana <ana@x.com>\nSent: 2026-12-18 09:00:00\nTo: ben@x.com\n"
+                                       "Subject: a < b\nAttachments: r.pdf\n\nHi")
+    page = printable_html(m, "<html><head><style>p{x:1}</style></head><body><p>Hi</p></body></html>")
+    assert "<b>Subject:</b> a &lt; b" in page and "<style>p{x:1}</style>" in page and page.endswith("<p>Hi</p></body></html>")
