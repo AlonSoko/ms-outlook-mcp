@@ -173,3 +173,15 @@ def test_unexpected_errors_keep_outlooks_words():
     assert unexpected(ComError()) == ("Outlook reported: Network problems are preventing "
                                       "connection to Microsoft Exchange.")
     assert unexpected(KeyError("x")) == "Outlook reported: KeyError: 'x'"
+
+
+@pytest.mark.parametrize("mode", ["catalog", "all"])
+def test_the_handshake_names_the_package_version(mode):
+    from ms_outlook_mcp import __version__
+
+    server = build(mode)
+    lowlevel = getattr(server, "_lowlevel_server", None) or server._mcp_server
+    options = lowlevel.create_initialization_options()
+    assert options.server_name == "outlook"
+    assert __version__
+    assert options.server_version == __version__

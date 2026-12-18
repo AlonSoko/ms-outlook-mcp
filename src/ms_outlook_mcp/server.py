@@ -160,6 +160,9 @@ def build(mode: str | None = None) -> Server:
     if mode not in ("catalog", "all"):
         raise SystemExit(f"OUTLOOK_MCP_TOOLS must be 'catalog' or 'all', not {mode!r}.")
     server = Server("outlook", instructions=INSTRUCTIONS)
+    # The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
+    # argument, so it is set where both lines keep it: on the low-level server.
+    (getattr(server, "_lowlevel_server", None) or server._mcp_server).version = __version__
 
     if mode == "all":
         for t in TOOLS.values():
