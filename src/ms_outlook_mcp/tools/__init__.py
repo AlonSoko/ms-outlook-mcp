@@ -566,6 +566,143 @@ def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     return be.backend().get_free_busy(p.people, p.start, p.end, p.interval_minutes)
 
 
+Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+class FindTime(Params):
+    people: list[str] = Field(min_length=1, max_length=20, description="Who must be free: addresses or names. Include the user's own address to check their calendar too.")
+    optional: list[str] = Field(default_factory=list, max_length=20, description="Who should be free if possible: times they are free rank first.")
+    rooms: list[str] = Field(default_factory=list, max_length=20, description="Rooms to choose from (addresses or names): a time needs one of them free.")
+    duration_minutes: int = Field(30, ge=5, le=600)
+    start: dt.datetime = Field(description="Look from this local time (ISO 8601; a date alone means its morning).")
+    end: dt.datetime = Field(description="Up to this local time.")
+    day_start: dt.time = Field(dt.time(9, 0), description="The working day's start, local time.")
+    day_end: dt.time = Field(dt.time(17, 0), description="The working day's end.")
+    days: list[Day] = Field(["mon", "tue", "wed", "thu", "fri"], description="Working days (Sunday to Thursday in Israel, for example).")
+    step_minutes: int = Field(30, ge=5, le=120, description="Times start on this grid (30: on the hour and half hour).")
+    tentative_is_free: bool = Field(False, description="Count tentative time as free.")
+    max_per_day: int = Field(3, ge=1, le=20, description="At most this many suggestions a day, spread over the day.")
+    limit: int = Field(10, ge=1, le=50)
+
+
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def _local(t: dt.datetime) -> dt.datetime:
+    return t if t.tzinfo is None else t.astimezone().replace(tzinfo=None)
+
+
+@tool("outlook_find_time", FindTime)
+def find_time(p: FindTime) -> dict[str, Any]:
+    """Suggest meeting times: when everyone in `people` is free for
+    `duration_minutes` within working hours, with one of `rooms` free if rooms
+    are given. Times when the `optional` people are free too come first, then
+    the earliest. Built on outlook_get_free_busy; someone whose calendar
+    Outlook cannot see is listed under `unknown` and left out of the check.
+    Then create the event with outlook_create_event."""
+    from ..errors import OutlookError
+    start, end = _local(p.start), _local(p.end)
+    if start >= end:
+        raise OutlookError("`start` must be before `end`.")
+    if (end - start).days > 31:
+        raise OutlookError("Look at most a month ahead at a time.")
+    if p.day_start >= p.day_end:
+        raise OutlookError("`day_start` must be before `day_end`.")
+    if p.duration_minutes > (dt.datetime.combine(dt.date.min, p.day_end)
+                             - dt.datetime.combine(dt.date.min, p.day_start)).seconds // 60:
+        raise OutlookError("The meeting is longer than the working day.")
+    now = dt.datetime.now().replace(second=0, microsecond=0)
+    start = max(start, now)
+    if start >= end:
+        raise OutlookError("The time to look in is already over.")
+    everyone = list(dict.fromkeys(p.people + p.optional + p.rooms))
+    fb = be.backend().get_free_busy(everyone, start, end, 15)
+    found = {who: entry for who, entry in zip(everyone, fb["people"])}
+    # "working elsewhere" is working time, just not at the office: free to meet.
+    blocking = {"busy", "out_of_office", "unknown"} | (set() if p.tentative_is_free else {"tentative"})
+
+    def busy(who: str) -> list[tuple[dt.datetime, dt.datetime]] | None:
+        e = found.get(who)
+        if e is None or "error" in e:
+            return None
+        return [(dt.datetime.fromisoformat(b["start"]), dt.datetime.fromisoformat(b["end"]))
+                for b in e["busy"] if b["status"] in blocking]
+
+    def name(who: str) -> str:
+        e = found.get(who) or {}
+        return e.get("who") or who
+
+    cal = {w: busy(w) for w in everyone}
+    unknown = [{"who": name(w), "error": found.get(w, {}).get("error", "no answer")}
+               for w in everyone if cal[w] is None]
+
+    def free(who: str, s: dt.datetime, e: dt.datetime) -> bool:
+        return all(be_ <= s or bs >= e for bs, be_ in cal[who] or [])
+
+    need = [w for w in p.people if cal[w] is not None]
+    want = [w for w in p.optional if cal[w] is not None]
+    rooms = [w for w in p.rooms if cal[w] is not None]
+    if p.rooms and not rooms:
+        raise OutlookError("Outlook cannot see any of the rooms' calendars: "
+                           + "; ".join(f"{u['who']}: {u['error']}" for u in unknown))
+    length = dt.timedelta(minutes=p.duration_minutes)
+    step = dt.timedelta(minutes=p.step_minutes)
+    candidates = []
+    day = start.date()
+    while day <= end.date():
+        if DAYS[day.weekday()] in p.days:
+            t = dt.datetime.combine(day, p.day_start)
+            close = dt.datetime.combine(day, p.day_end)
+            while t + length <= min(close, end):
+                if t >= start and all(free(w, t, t + length) for w in need):
+                    free_rooms = [name(r) for r in rooms if free(r, t, t + length)]
+                    if not rooms or free_rooms:
+                        missing = [name(w) for w in want if not free(w, t, t + length)]
+                        candidates.append((t, missing, free_rooms))
+                t += step
+        day += dt.timedelta(days=1)
+    # Per day, up to max_per_day times spread over the day, those with the
+    # fewest optional people missing first; then fewer missing, then earlier.
+    by_day: dict[dt.date, list] = {}
+    for c in candidates:
+        by_day.setdefault(c[0].date(), []).append(c)
+    chosen = []
+    for options in by_day.values():
+        day_picks: list = []
+        for tier in sorted({len(c[1]) for c in options}):
+            room = p.max_per_day - len(day_picks)
+            if room <= 0:
+                break
+            apart: list = []
+            for c in options:  # in time order
+                if len(c[1]) != tier:
+                    continue
+                if any(abs(c[0] - d[0]) < length for d in day_picks + apart):
+                    continue
+                apart.append(c)
+            k = min(room, len(apart))
+            if k:
+                idx = sorted({round(i * (len(apart) - 1) / (k - 1)) for i in range(k)}) if k > 1 else [0]
+                day_picks += [apart[i] for i in idx]
+        chosen += day_picks
+    chosen.sort(key=lambda c: (len(c[1]), c[0]))
+    chosen = chosen[:p.limit]
+    out: dict[str, Any] = {
+        "duration_minutes": p.duration_minutes,
+        "suggestions": [{"start": t.isoformat(timespec="minutes"),
+                         "end": (t + length).isoformat(timespec="minutes"),
+                         **({"optional_busy": missing} if want else {}),
+                         **({"rooms_free": free_rooms} if rooms else {})}
+                        for t, missing, free_rooms in chosen],
+    }
+    if unknown:
+        out["unknown"] = unknown
+    if not chosen:
+        out["note"] = ("No time fits. Try a longer range, a shorter meeting, other working "
+                       "hours or days, or tentative_is_free.")
+    return out
+
+
 @tool("outlook_list_rooms", NoParams)
 def list_rooms(p: NoParams) -> dict[str, Any]:
     """The meeting rooms in the address book (Exchange's room list). Windows only."""

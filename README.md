@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 55 tools. Probe results are in docs/PROBES.md.
+Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 56 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -124,6 +124,10 @@ Tools so far:
 - `outlook_respond_to_meeting`: accept, tentative or decline, by the event or
   the invitation; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
+- `outlook_find_time`: meeting times that suit everyone: required and
+  optional people, a choice of rooms, working hours and days (set them for a
+  Sunday-to-Thursday week), tentative time counted as busy or free; a few
+  suggestions a day, spread over it
 - `outlook_list_rooms` (Windows): the address book's room list
 - `outlook_find_people`, `outlook_get_person`: the organization's address book
   and your contacts; a person's job title, department, phones, manager and

@@ -80,7 +80,8 @@ them from Outlook.
 
 Events: outlook_list_events for a range, outlook_create_event, then
 outlook_send_meeting to invite (sending, so it needs the setting above).
-outlook_get_free_busy and outlook_list_rooms find a time and a room.
+outlook_find_time suggests times when everyone (and a room) is free;
+outlook_get_free_busy shows each calendar, outlook_list_rooms the rooms.
 outlook_find_people searches the address book. Rules, out-of-office and
 signatures are under outlook_list_rules, outlook_get_auto_reply and
 outlook_list_signatures. Some things only one platform can do: the tool's
