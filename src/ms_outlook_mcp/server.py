@@ -71,6 +71,10 @@ them from Outlook.
    new draft for each round.
 6. outlook_send_draft sends only when sending is allowed; otherwise tell the
    user the draft is in Drafts for them to check and send.
+7. Moving or deleting many messages: run outlook_move_messages or
+   outlook_delete_messages with dry_run first, show the user what would go,
+   and only with their yes call again with confirmed_count. More than 10 at
+   once is refused without it.
 
 ## Calendar, people, settings
 

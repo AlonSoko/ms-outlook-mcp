@@ -744,6 +744,63 @@ def delete_task(p: ItemId) -> dict[str, Any]:
 
 Ids = Field(min_length=1, max_length=100, description="Message ids (from list/search), up to 100.")
 
+# Moving or deleting more than this many messages in one call needs
+# confirmed_count: a wrong id list should not empty a folder unnoticed.
+CONFIRM_ENV = "OUTLOOK_MCP_CONFIRM_OVER"
+CONFIRM_DEFAULT = 10
+DryRun = Field(False, description="List what each id is (subject, sender, folder) and change nothing.")
+ConfirmedCount = Field(None, description="Needed when there are more ids than the confirmation "
+                       "threshold (10 unless the server sets another): the number of ids, after "
+                       "the user has seen the list from dry_run and agreed.")
+
+
+def confirm_over() -> int:
+    import os
+    from ..errors import OutlookError
+    raw = os.environ.get(CONFIRM_ENV, "").strip()
+    if not raw:
+        return CONFIRM_DEFAULT
+    try:
+        n = int(raw)
+    except ValueError:
+        n = -1
+    if n < 0:
+        raise OutlookError(f"{CONFIRM_ENV} must be a whole number (0 or more), not {raw!r}.")
+    return n
+
+
+def _unique(ids: list[str]) -> list[str]:
+    return list(dict.fromkeys(ids))
+
+
+def _preview(ids: list[str], action: str) -> dict[str, Any]:
+    """What each id is, for a dry run: nothing changes."""
+    def one(i):
+        m = be.backend().get_message(i, "none", 0)
+        sender = m.get("from") or {}
+        return {"subject": m.get("subject"), "from": sender.get("email") or sender.get("name"),
+                "received": m.get("received"), "folder": m.get("folder")}
+    out = be.each(ids, one)
+    out["dry_run"] = True
+    out["would"] = action
+    del out["done"]
+    out["count"] = len(ids)
+    if len(ids) > confirm_over():
+        out["to_go_ahead"] = (f"Show the user this list and ask; if they agree, call again "
+                              f"without dry_run and with confirmed_count {len(ids)}.")
+    return out
+
+
+def _check_count(ids: list[str], confirmed: int | None, action: str) -> None:
+    from ..errors import OutlookError
+    limit = confirm_over()
+    if len(ids) > limit and confirmed != len(ids):
+        got = "" if confirmed is None else f" (confirmed_count is {confirmed})"
+        raise OutlookError(
+            f"This would {action} {len(ids)} messages{got}, more than {limit} at once, so it "
+            "needs the user's agreement. Call it with dry_run true, show the user the list, and "
+            f"if they agree call again with confirmed_count {len(ids)}. Nothing was changed.")
+
 
 class MarkRead(Params):
     ids: list[str] = Ids
@@ -794,24 +851,41 @@ def set_categories(p: SetCategories) -> dict[str, Any]:
 class MoveMessages(Params):
     ids: list[str] = Ids
     folder: str = Field(description="The mail folder to move them to (\"<store>/Inbox/Projects\").")
+    dry_run: bool = DryRun
+    confirmed_count: int | None = ConfirmedCount
 
 
 @tool("outlook_move_messages", MoveMessages, read_only=False)
 def move_messages(p: MoveMessages) -> dict[str, Any]:
     """Move messages to another mail folder. Moving gives a message a new id: the
-    answer pairs each old id with its new one."""
-    return be.backend().move_messages(p.ids, p.folder)
+    answer pairs each old id with its new one. More than 10 messages at once
+    (unless the server sets another number) need the user's agreement: run it
+    with dry_run first, show the user the list, then pass confirmed_count."""
+    ids = _unique(p.ids)
+    if p.dry_run:
+        return {**_preview(ids, f"move to {p.folder}"), "folder": p.folder}
+    _check_count(ids, p.confirmed_count, "move")
+    return be.backend().move_messages(ids, p.folder)
 
 
 class DeleteMessages(Params):
     ids: list[str] = Ids
+    dry_run: bool = DryRun
+    confirmed_count: int | None = ConfirmedCount
 
 
 @tool("outlook_delete_messages", DeleteMessages, read_only=False)
 def delete_messages(p: DeleteMessages) -> dict[str, Any]:
     """Move messages to Deleted Items. Messages already there are refused:
-    deleting them would be permanent, which is left to the user in Outlook."""
-    return be.backend().delete_messages(p.ids)
+    deleting them would be permanent, which is left to the user in Outlook.
+    More than 10 messages at once (unless the server sets another number) need
+    the user's agreement: run it with dry_run first, show the user the list,
+    then pass confirmed_count."""
+    ids = _unique(p.ids)
+    if p.dry_run:
+        return _preview(ids, "move to Deleted Items")
+    _check_count(ids, p.confirmed_count, "delete")
+    return be.backend().delete_messages(ids)
 
 
 @tool("outlook_list_categories", NoParams)

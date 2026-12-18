@@ -92,3 +92,76 @@ def test_folder_names_and_colors(rec):
     with pytest.raises(ValidationError):
         call("outlook_create_category", {"name": "x", "color": "pink"})
     assert rec.calls == []
+
+
+class Mailbox:
+    """Messages by id; records what was moved or deleted."""
+
+    def __init__(self):
+        self.changed = []
+
+    def setup_thread(self):
+        pass
+
+    def teardown_thread(self):
+        pass
+
+    def get_message(self, id, body, max_chars):
+        if id == "gone":
+            raise OutlookError("No message with that id.")
+        return {"subject": f"s{id}", "from": {"name": "Ana", "email": "ana@example.com"},
+                "received": "2026-12-18T09:00:00", "folder": "Inbox", "body": "x"}
+
+    def move_messages(self, ids, folder):
+        self.changed.append(("move", ids, folder))
+        return {"done": len(ids)}
+
+    def delete_messages(self, ids):
+        self.changed.append(("delete", ids))
+        return {"done": len(ids)}
+
+
+@pytest.fixture
+def box(monkeypatch):
+    monkeypatch.delenv("OUTLOOK_MCP_CONFIRM_OVER", raising=False)
+    b = Mailbox()
+    be.use(b, Worker(budget=2, queue_wait=2))
+    yield b
+    be.worker().stop()
+
+
+def test_dry_run_lists_and_changes_nothing(box):
+    out = call("outlook_delete_messages", {"ids": ["1", "gone", "1"], "dry_run": True})
+    assert out["count"] == 2 and out["would"] == "move to Deleted Items" and box.changed == []
+    assert out["results"] == [{"id": "1", "subject": "s1", "from": "ana@example.com",
+                               "received": "2026-12-18T09:00:00", "folder": "Inbox"}]
+    assert out["failed"][0]["id"] == "gone" and "to_go_ahead" not in out
+    many = call("outlook_move_messages", {"ids": [str(i) for i in range(11)], "folder": "Inbox/Old",
+                                          "dry_run": True})
+    assert "confirmed_count 11" in many["to_go_ahead"] and many["folder"] == "Inbox/Old"
+
+
+def test_more_than_ten_need_the_count(box):
+    ten = [str(i) for i in range(10)]
+    call("outlook_delete_messages", {"ids": ten + ["0"]})          # duplicates do not count
+    assert box.changed == [("delete", ten)]
+    eleven = ten + ["10"]
+    for tool, extra in (("outlook_delete_messages", {}), ("outlook_move_messages", {"folder": "X"})):
+        with pytest.raises(OutlookError, match="Nothing was changed") as e:
+            call(tool, {"ids": eleven, **extra})
+        assert "confirmed_count 11" in str(e.value)
+        with pytest.raises(OutlookError, match=r"\(confirmed_count is 12\)"):
+            call(tool, {"ids": eleven, "confirmed_count": 12, **extra})
+        call(tool, {"ids": eleven, "confirmed_count": 11, **extra})
+    assert box.changed[1:] == [("delete", eleven), ("move", eleven, "X")]
+
+
+def test_threshold_setting(box, monkeypatch):
+    monkeypatch.setenv("OUTLOOK_MCP_CONFIRM_OVER", "0")
+    with pytest.raises(OutlookError, match="more than 0 at once"):
+        call("outlook_delete_messages", {"ids": ["1"]})
+    monkeypatch.setenv("OUTLOOK_MCP_CONFIRM_OVER", "100")
+    call("outlook_delete_messages", {"ids": [str(i) for i in range(100)]})
+    monkeypatch.setenv("OUTLOOK_MCP_CONFIRM_OVER", "lots")
+    with pytest.raises(OutlookError, match="whole number"):
+        call("outlook_delete_messages", {"ids": ["1"]})

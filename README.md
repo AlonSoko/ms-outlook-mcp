@@ -31,6 +31,9 @@ Environment variables for the server:
   updates, cancellations and answers. Off by default: the server then only
   makes drafts and saves meetings, and the user sends them from Outlook.
 - `OUTLOOK_MCP_TOOLS=all`: list every tool instead of the three catalog tools.
+- `OUTLOOK_MCP_CONFIRM_OVER=10`: how many messages one move or delete may take
+  before it needs `confirmed_count` (the number of ids, given after the user
+  has seen the `dry_run` list and agreed). 0 asks every time.
 
 ## Outlook's security prompts
 
@@ -130,7 +133,9 @@ Tools so far:
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`,
   `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a
   call, answered per message; delete only moves to Deleted Items and refuses
-  what is already there (that would be permanent)
+  what is already there (that would be permanent). Move and delete take
+  `dry_run` to list what each id is without changing anything, and need
+  `confirmed_count` for more than 10 messages at once (see Settings)
 - `outlook_list_categories`, `outlook_create_category`
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`:
   mail folders you made; Outlook's own folders are refused
