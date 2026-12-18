@@ -19,10 +19,14 @@ uv tool install ms-outlook-mcp                # or from GitHub: uv tool install 
 claude mcp add outlook -- ms-outlook-mcp      # Claude Code; other clients: command "ms-outlook-mcp"
 ```
 
-For Windows machines without internet access, each release has an offline
-bundle (portable Python with everything installed),
-`ms-outlook-mcp-offline-win-x64.tar.gz`: extract it, run `check.cmd`, and
-point the client at `run-ms-outlook-mcp.cmd`. Its README.txt has the steps.
+For machines without internet access, each
+[release](https://github.com/AlonSoko/ms-outlook-mcp/releases) has offline
+bundles (a portable Python with everything installed) for Windows x64,
+Windows on ARM and macOS on Apple silicon:
+`ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Extract it,
+run `check.cmd` (Windows) or `check.command` (Mac), and point the client at
+`run-ms-outlook-mcp.cmd` or `run-ms-outlook-mcp.sh`. Its README.txt has the
+steps.
 
 ## Settings
 
