@@ -1,0 +1,51 @@
+"""Check the offline bundle: Python, the platform's bridge to Outlook, the
+server and its tools, and whether Outlook can be reached. Run by check.cmd
+(Windows) or check.command (macOS); needs no network."""
+import os
+import sysconfig
+import sys
+
+problems = []
+
+
+def step(label, run, required=True):
+    try:
+        print(f"ok    {label}: {run()}")
+    except Exception as e:  # noqa: BLE001 - report every step, then fail once
+        if required:
+            problems.append(label)
+            print(f"FAIL  {label}: {type(e).__name__}: {e}")
+        else:
+            print(f"note  {label}: {e}")
+
+
+step("Python", lambda: f"{sys.version.split()[0]} ({sysconfig.get_platform()}) at {sys.executable}")
+if sys.platform == "win32":
+    step("pywin32", lambda: __import__("win32com.client").__name__ + " imports")
+else:
+    step("appscript", lambda: __import__("appscript").__name__ + " imports")
+
+import @MODULE@  # noqa: E402
+from @MODULE@ import server  # noqa: E402
+from @MODULE@.tools import SEND_ENV, TOOLS, call, sending_allowed  # noqa: E402
+
+step("server", lambda: f"@NAME@ {@MODULE@.__version__}, {len(TOOLS)} tools")
+step("tool list", lambda: (
+    "every tool listed (OUTLOOK_MCP_TOOLS=all)"
+    if os.environ.get("OUTLOOK_MCP_TOOLS", "").strip().lower() == "all"
+    else "catalog mode (the default): outlook_describe, outlook_run, outlook_run_steps"))
+step("server builds", lambda: type(server.build()).__name__ + " ready")
+step("sending", lambda: f"allowed ({SEND_ENV}=1)" if sending_allowed()
+     else f"off: drafts only, the user sends them ({SEND_ENV}=1 allows it)")
+
+
+def outlook():
+    st = call("outlook_get_status", {})
+    return f"{st['outlook']}, {len(st['stores'])} store(s)"
+
+
+step("Outlook", outlook, required=False)
+
+print()
+print("All good." if not problems else f"{len(problems)} problem(s): {', '.join(problems)}")
+sys.exit(1 if problems else 0)

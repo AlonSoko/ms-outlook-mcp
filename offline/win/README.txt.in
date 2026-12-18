@@ -1,0 +1,90 @@
+@NAME@ @VERSION@, offline bundle for Windows @ARCH@
+@RULE@
+
+An MCP server that drives classic Outlook on this computer: mail, the
+calendar, people, tasks and mailbox settings. It never talks to a mail server
+itself; it does what the signed-in Outlook can do.
+
+Everything the server needs is in this folder: Python 3.12 for Windows
+@ARCH@, its packages and the server. Nothing is downloaded.@ARCHNOTE@
+
+Catalog mode is the default: three tools are listed (outlook_describe,
+outlook_run, outlook_run_steps) and the other @TOOLS@ are reached through them.
+OUTLOOK_MCP_TOOLS=all lists every tool.
+
+
+Install
+-------
+
+1. Extract the archive to a folder of your own, for example
+   C:\Tools\@NAME@-offline. Any folder works; run-@NAME@.cmd finds
+   the rest from where it is.
+
+2. Open "Outlook (classic)" and run check.cmd. It checks Python, the server
+   and its tools, then reaches Outlook, and ends with "All good." (With
+   Outlook closed the last line says so; that is not a failure.)
+
+3. Add the server to your MCP client.
+
+   Claude Code:
+
+     claude mcp add outlook -- cmd /c C:\Tools\@NAME@-offline\run-@NAME@.cmd
+
+   A client configured by JSON (mcp.json, claude_desktop_config.json):
+
+     {
+       "mcpServers": {
+         "outlook": {
+           "command": "cmd",
+           "args": ["/c", "C:\\Tools\\@NAME@-offline\\run-@NAME@.cmd"]
+         }
+       }
+     }
+
+4. Restart the client. Keep classic Outlook open: the server works in the
+   Outlook you have open and never starts one itself (a hidden Outlook can
+   wait on a sign-in no one sees).
+
+The Word and PowerPoint offline bundles can be installed beside it; the
+servers do not share files.
+
+
+Settings
+--------
+
+Set them in the client's environment for the server (the "env" of its
+entry), or in Windows before starting the client.
+
+  OUTLOOK_MCP_ALLOW_SEND=1   let the server send: mail, meeting invitations,
+                             updates, cancellations and answers to them.
+                             Off by default: the server makes drafts and
+                             saves meetings, and you send them from Outlook.
+  OUTLOOK_MCP_TOOLS=all      list every tool instead of the catalog's three
+@CONFIRM@
+
+What it does
+------------
+
+README.md in this folder is the project's own README for this version: every
+tool and what each platform can do.
+
+Out-of-office replies cannot be read or set from classic Outlook's
+scripting: the tools say so; use File > Automatic Replies.
+
+
+If something goes wrong
+-----------------------
+
+  "Classic Outlook is not running"   open "Outlook (classic)", not the new
+                                     Outlook app.
+  "Outlook did not answer within     a dialog is open in Outlook (a sign-in,
+   60 s"                             a security prompt, a message box):
+                                     answer it, then try again.
+  "A program is trying to access     Outlook's own guard. Pick "Allow access
+   e-mail address information..."   for" up to 10 minutes. It appears only
+                                     when Trust Center > Programmatic Access
+                                     doesn't show the antivirus as "Valid";
+                                     to stop it for good, ask IT.
+  A shared mailbox is slow           Outlook reads it live from the server,
+                                     about 0.3 s a folder. Its folder list
+                                     is kept two minutes after a walk.

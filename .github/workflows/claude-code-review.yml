@@ -1,0 +1,121 @@
+name: Code review
+
+# An AI code review of every pull request, once, when it is opened or made
+# ready (not on every push). For another review after changes, comment
+# "@claude review this pull request" (claude.yml).
+#
+# Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN (from `claude
+# setup-token`). Pull requests from this repository's own branches also use
+# the Claude GitHub app; a fork's pull request is reviewed without it.
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+  # A pull request from a fork gets neither the secrets nor an OIDC token on
+  # pull_request, so its review runs here instead, as this repository, in the
+  # review-fork job below.
+  pull_request_target:
+    types: [opened, ready_for_review, reopened]
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Write, not read: the review's only output is a comment, and with read
+      # access the run does the work and is denied at the end, which looks the
+      # same as a clean review.
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Review
+        id: review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+
+      # The review hands back its findings as the session's final text and
+      # posts nothing itself, so this step posts that text.
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
+            echo "::error::The review did not run, so there is nothing to post. The step above, Review, says why."
+            exit 1
+          fi
+          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
+          if [ ! -s review.md ]; then
+            echo "::error::The review ended without any text to post."
+            exit 1
+          fi
+          { echo "## Code review"; echo; cat review.md; } > body.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md
+
+  review-fork:
+    # A fork's pull request, by someone who has had one merged here before; a
+    # first-time contributor's waits for a maintainer to mention @claude.
+    # This runs with the repository's secrets, so it follows the action's
+    # guidance for pull_request_target: the workspace is the base branch, the
+    # action pins the pull request's head, nothing from the fork is run, and
+    # the review may only read the pull request.
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      !github.event.pull_request.draft &&
+      contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
+               github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Review
+        id: review
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The author has no write access, which the action requires unless
+          # told otherwise; this job's condition is the gate. With it the
+          # action uses the workflow's own short-lived token.
+          allowed_non_write_users: '*'
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          allow_fork_prs: "true"
+          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          claude_args: >-
+            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
+
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
+            echo "::error::The review did not run, so there is nothing to post. The step above, Review, says why."
+            exit 1
+          fi
+          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
+          if [ ! -s review.md ]; then
+            echo "::error::The review ended without any text to post."
+            exit 1
+          fi
+          { echo "## Code review"; echo; cat review.md; } > body.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md

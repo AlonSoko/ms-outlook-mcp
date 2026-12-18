@@ -1,0 +1,93 @@
+@NAME@ @VERSION@, offline bundle for macOS (Apple silicon)
+@RULE@
+
+An MCP server that drives legacy Outlook on this Mac: mail, the calendar,
+people and tasks. It never talks to a mail server itself; it does what the
+signed-in Outlook can do. New Outlook for Mac cannot be scripted, so Outlook
+must be in legacy mode (Outlook > Legacy Outlook, or turn off "New Outlook"
+in the Help menu).
+
+Everything the server needs is in this folder: Python 3.12 for Apple silicon
+(arm64), its packages and the server. Nothing is downloaded.
+
+Catalog mode is the default: three tools are listed (outlook_describe,
+outlook_run, outlook_run_steps) and the other @TOOLS@ are reached through them.
+OUTLOOK_MCP_TOOLS=all lists every tool.
+
+
+Install
+-------
+
+1. Extract the archive to a folder of your own, for example
+   ~/Tools/@NAME@-offline. Any folder works; run-@NAME@.sh finds the rest
+   from where it is.
+
+   A browser marks what it downloads as "from the internet", and macOS then
+   refuses to run the Python inside. Clear the mark once, in Terminal:
+
+     xattr -dr com.apple.quarantine ~/Tools/@NAME@-offline
+
+2. Open Outlook (legacy) and run the check, in Terminal:
+
+     ~/Tools/@NAME@-offline/check.command
+
+   (or double-click check.command in Finder). It checks Python, the server
+   and its tools, then reaches Outlook, and ends with "All good." With
+   Outlook closed the last line says so; that is not a failure.
+
+   The first time, macOS asks whether the app that started it (Terminal
+   here, your MCP client later) may control "Microsoft Outlook": choose
+   Allow. Without that answer every call fails with "Not authorized to send
+   Apple events"; to fix it later, turn the app on under System Settings >
+   Privacy & Security > Automation > Microsoft Outlook.
+
+3. Add the server to your MCP client.
+
+   Claude Code:
+
+     claude mcp add outlook -- ~/Tools/@NAME@-offline/run-@NAME@.sh
+
+   A client configured by JSON (mcp.json, claude_desktop_config.json), with
+   the full path:
+
+     {
+       "mcpServers": {
+         "outlook": {
+           "command": "/Users/<you>/Tools/@NAME@-offline/run-@NAME@.sh"
+         }
+       }
+     }
+
+4. Restart the client. Keep Outlook open: the server works in the Outlook
+   you have open and never starts one itself.
+
+
+Settings
+--------
+
+Set them in the client's environment for the server (the "env" of its
+entry).
+
+  OUTLOOK_MCP_ALLOW_SEND=1   let the server send mail and answers to
+                             invitations. Off by default: the server makes
+                             drafts, and you send them from Outlook.
+  OUTLOOK_MCP_TOOLS=all      list every tool instead of the catalog's three
+@CONFIRM@
+
+What it does
+------------
+
+README.md in this folder is the project's own README for this version: every
+tool and what each platform can do. Some things only Windows can do (sending meeting invitations, rules): the tools say so when they refuse.
+
+
+If something goes wrong
+-----------------------
+
+  "Outlook is not running"           open Outlook; the server never starts
+                                     it itself.
+  "Outlook is in New Outlook mode"   switch to legacy Outlook (see above).
+  "Not authorized to send Apple      allow the app under System Settings >
+   events"                           Privacy & Security > Automation.
+  "cannot be opened because the      the folder still has the download
+   developer cannot be verified"     mark: run the xattr line in step 1.

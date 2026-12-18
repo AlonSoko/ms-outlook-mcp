@@ -1,44 +1,99 @@
-name: Publish to PyPI
+name: Publish
 
-# A version tag (v1.2.3) publishes that version. Run by hand, it publishes the
-# tag given (an earlier version), or the branch it is run on.
+# A version tag (v1.2.3) releases that version: the tests on Windows and
+# macOS, the three offline bundles built and started on their platforms, the
+# package on PyPI, then a GitHub release with the bundles attached.
+#
+# The release's notes are the tag's message when the tag is annotated
+# (git tag -a v1.2.3 -F notes.md); for a plain tag GitHub writes them from the
+# merged pull requests. A list of the bundles follows either way.
+#
+# Run by hand with a tag, it does the same for an earlier version: PyPI keeps
+# what it already has, and a release that exists gets the bundles replaced
+# and its notes left as they are.
+#
+# The file name matters: PyPI's trusted publisher for this project names
+# publish.yml and the pypi environment.
 on:
   push:
     tags:
-      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - "v[0-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Tag to publish, such as v0.1.0 (default: the branch run on)"
+      tag:
+        description: "Tag to release, such as v0.4.2"
         type: string
-        default: ""
+        required: true
+      pypi:
+        description: "Publish to PyPI too (a version already there is skipped)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
+  version:
+    name: The tag names the package's version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "::error::$TAG is not a version tag such as v1.2.3"; exit 1 ;; esac
+          git fetch --quiet --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG" \
+            || { echo "::error::There is no tag $TAG."; exit 1; }
+          version=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          package=$(grep -m1 '^__version__ = ' src/ms_outlook_mcp/__init__.py | cut -d'"' -f2)
+          if [ "v$version" != "$TAG" ] || [ "$package" != "$version" ]; then
+            echo "::error::Tag $TAG, pyproject.toml $version, __init__.py $package: all three must agree."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   test:
     name: Tests
+    needs: version
     uses: ./.github/workflows/test.yml
     with:
-      ref: ${{ inputs.ref }}
+      ref: ${{ needs.version.outputs.tag }}
+
+  bundles:
+    name: Offline bundles
+    needs: version
+    uses: ./.github/workflows/bundles.yml
+    with:
+      ref: ${{ needs.version.outputs.tag }}
 
   build:
-    name: Build distribution packages
-    needs: test
+    name: Build the package
+    needs: [version, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.version.outputs.tag }}
       - uses: astral-sh/setup-uv@v5
-      - run: uv python install
+      - run: uv python install 3.12
       - run: uv build
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
 
-  publish:
+  pypi:
     name: Publish to PyPI
-    needs: build
+    needs: [build, bundles]
+    if: github.event_name == 'push' || inputs.pypi
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -51,3 +106,59 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  release:
+    name: GitHub release
+    needs: [version, build, bundles, pypi]
+    # Also when PyPI was left out on purpose (pypi: false), never after a
+    # failure.
+    if: >-
+      always() && needs.build.result == 'success' && needs.bundles.result == 'success' &&
+      (needs.pypi.result == 'success' || needs.pypi.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-bundles
+          path: out
+      - name: Create or update the release
+        run: |
+          git fetch --quiet --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          name=$(grep -m1 '^name = ' pyproject.toml | cut -d'"' -f2)
+          {
+            echo
+            echo "**Offline bundles**: a portable Python 3.12 with everything installed, so nothing is downloaded. Each has a README.txt with the steps."
+            echo
+            echo "- \`$name-offline-win-x64.tar.gz\`: Windows x64, classic Outlook"
+            echo "- \`$name-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
+            echo "- \`$name-offline-macos-arm64.tar.gz\`: macOS on Apple silicon, legacy Outlook"
+            echo
+            echo "\`SHA256SUMS.txt\` has their checksums."
+          } > bundles.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "The release $TAG exists: replacing its bundles, keeping its notes."
+            gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
+            exit 0
+          fi
+
+          if [ "$(git cat-file -t "$TAG")" = tag ]; then
+            git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----/,$d' > notes.md
+            cat bundles.md >> notes.md
+            gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag \
+              --title "$name $VERSION" --notes-file notes.md
+          else
+            gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag \
+              --title "$name $VERSION" --generate-notes --notes-file bundles.md
+          fi

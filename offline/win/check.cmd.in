@@ -1,0 +1,7 @@
+@echo off
+rem Checks the bundle without a network. Outlook may be closed.
+setlocal
+set "HERE=%~dp0"
+"%HERE%python\python.exe" -I "%HERE%check.py"
+echo.
+pause
