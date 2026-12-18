@@ -332,7 +332,7 @@ uv run pytest
 
 Every pull request runs the tests on Windows (with mcp 2.x and 1.x) and macOS, and gets an AI code review. A pull request that changes the packaging also builds the offline bundles and starts each on its own platform.
 
-To release, set the version in `pyproject.toml` and `src/ms_outlook_mcp/__init__.py`, merge, and push a tag: `git tag -a v1.2.3 -m "What changed" && git push origin v1.2.3`. The tag's message becomes the release notes. The tests run again, then the package goes to PyPI and a GitHub release gets the three offline bundles. `uv run --python 3.12 offline/build.py <win-x64|win-arm64|macos-arm64>` builds a bundle locally.
+To release, set the version in `pyproject.toml` and `src/ms_outlook_mcp/__init__.py`, merge, and push a tag: `git tag -a v1.2.3 -m "What changed" && git push origin v1.2.3`. The tag's message becomes the release notes. The tests run again, then the package goes to PyPI and a GitHub release gets the three offline bundles. `uv run --no-project --python 3.12 offline/build.py <win-x64|win-arm64|macos-arm64>` builds a bundle locally.
 
 ## 📄 License
 
