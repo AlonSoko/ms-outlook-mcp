@@ -941,11 +941,22 @@ class WinBackend:
         out = {"sent": True, "subject": m.Subject, "to": [r.Name for r in people if r.Type == 1],
                "cc": [r.Name for r in people if r.Type == 2], "bcc": [r.Name for r in people if r.Type == 3]}
         out.update(self._send_options(m))
+        self._settle(m)
         m.Send()
         out["note"] = "Handed to Outlook; it leaves the Outbox at the next send/receive."
         if "send_at" in out:
             out["note"] = f"Handed to Outlook; delivery is delayed until {out['send_at']} (local time)."
         return out
+
+    @staticmethod
+    def _settle(m) -> None:
+        """A draft whose (never shown) inspector was made, for Outlook's fonts or
+        signature, is refused by Send ("The parameter is incorrect") until an
+        inspector is closed with save; a saved draft gets no new signature."""
+        try:
+            m.GetInspector.Close(0)  # olSave
+        except Exception:  # noqa: BLE001 - Send reports any real problem
+            pass
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)

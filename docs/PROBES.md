@@ -442,3 +442,9 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - Proposing a new time has no method in Outlook's scripting on either
   platform, so it was left out; forwarding an invitation as an attendee was
   left out too (it needs a second Windows account to test).
+- Sending (Windows, found 2026-12-18): since 0.3.0 a draft gets Outlook's
+  fonts by creating its inspector (never shown). `MailItem.Send` then fails
+  with "The parameter is incorrect", even from a new process, until an
+  inspector of the draft is closed with save. send_draft now does that first;
+  a saved draft gets no second signature. Checked: new, signature, HTML,
+  updated, reply, forward, list row, read receipt, meeting send and cancel.
