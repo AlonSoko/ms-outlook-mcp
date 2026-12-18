@@ -703,9 +703,14 @@ class MacBackend:
         return {"calendar": f"{acct.name.get()}/{cal.name.get()}", "count": min(len(events), limit),
                 "more": len(events) > limit, "events": events[:limit],
                 "note": "On the Mac a recurring event is listed once, at its first time; ask "
-                        "outlook_get_event for its pattern."}
+                        "outlook_get_event for its pattern. A change or deletion through its id "
+                        "applies to the whole series."}
 
     def _event(self, id: str):
+        if "@" in id:
+            raise OutlookError("One occurrence of a series can only be reached on Windows: Outlook "
+                               "for Mac offers its scripts the whole series only. Change that "
+                               "occurrence in Outlook.")
         try:
             n = int(id)
         except ValueError:

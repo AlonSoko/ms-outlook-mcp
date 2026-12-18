@@ -402,3 +402,17 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   also needs the HTML body to point at it (`cid:<id>`).
 - Pictures go back as MCP image content from outlook_run; outlook_run_steps
   answers in one JSON document, so there it gives a note instead.
+
+## Found while adding single occurrences (2026-12-18)
+
+- Windows: occurrences listed with `IncludeRecurrences` all carry the series'
+  EntryID, so an id from the list used to reach the whole series. An
+  occurrence's id is now `<EntryID>@<first planned start>`, and
+  `GetRecurrencePattern().GetOccurrence(<that time>)` finds it again, also
+  after it was moved. A moved occurrence (RecurrenceState 3) gets its first
+  planned start from the series' `Exceptions` (`OriginalDate`).
+- An occurrence's `Parent` is its series, not the calendar folder.
+- Deleting an occurrence does not put anything in Deleted Items.
+- Mac: the dictionary has `is occurrence`, `recurrence id` and `master`, but
+  only for occurrences already changed in Outlook (exceptions); a plain
+  occurrence can't be reached, so ids with "@" are refused there.

@@ -420,7 +420,9 @@ class ListEvents(Params):
 @tool("outlook_list_events", ListEvents)
 def list_events(p: ListEvents) -> dict[str, Any]:
     """Events between two times, each occurrence of a recurring event on its own,
-    in order: subject, times, place, whether it is a meeting, your answer."""
+    in order: subject, times, place, whether it is a meeting, your answer. On
+    Windows an occurrence's id ("<series_id>@<time>") reaches that occurrence
+    alone; its `series_id` reaches the whole series."""
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -495,9 +497,10 @@ class UpdateEvent(EventFields):
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
 def update_event(p: UpdateEvent) -> dict[str, Any]:
-    """Change an event you own (the fields given; the rest stay). For a meeting
-    already sent, the change is saved but attendees hear of it only after
-    outlook_send_meeting."""
+    """Change an event you own (the fields given; the rest stay). An
+    occurrence's id changes that occurrence only (Windows); the series_id
+    changes every one. For a meeting already sent, the change is saved but
+    attendees hear of it only after outlook_send_meeting."""
     from ..errors import OutlookError
     if p.start and p.end and p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -528,7 +531,10 @@ def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
 def delete_event(p: EventId) -> dict[str, Any]:
     """Delete an appointment, or a meeting whose invitations were never sent
     (it goes to Deleted Items). A sent meeting is refused: cancel it with
-    outlook_cancel_meeting, or decline one you were invited to."""
+    outlook_cancel_meeting, or decline one you were invited to. An
+    occurrence's id deletes that occurrence only (Windows): it does not go
+    to Deleted Items, so confirm with the user first. A series_id deletes the
+    whole series."""
     return be.backend().delete_event(p.id)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import sys
 
 import pytest
 
@@ -125,3 +126,10 @@ def test_windows_times_go_in_as_wall_clock():
     assert com_time(dt.date(2026, 12, 18)) == dt.datetime(2026, 12, 18, tzinfo=utc)
     aware = dt.datetime(2026, 12, 18, 5, 0, tzinfo=utc)
     assert com_time(aware) == aware.astimezone().replace(tzinfo=utc)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac backend needs appscript")
+def test_mac_refuses_one_occurrence():
+    from ms_outlook_mcp.backend.mac import MacBackend
+    with pytest.raises(OutlookError, match="only be reached on Windows"):
+        MacBackend()._event("31@2026-12-21T10:00")

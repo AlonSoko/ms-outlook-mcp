@@ -118,7 +118,10 @@ Tools so far:
   if they shared it
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`:
   appointments, and on Windows meetings with attendees, rooms and recurrence;
-  a meeting is saved, not sent
+  a meeting is saved, not sent. On Windows each occurrence listed has its own
+  id (`<series_id>@<time>`): with it, a change or deletion touches that
+  occurrence only; with `series_id`, the whole series. Outlook for Mac gives
+  scripts the whole series only
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the
   invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline, by the event or

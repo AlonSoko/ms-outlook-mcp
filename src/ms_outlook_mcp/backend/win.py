@@ -875,10 +875,35 @@ class WinBackend:
         return ns.GetDefaultFolder(OL_FOLDER_CALENDAR)
 
     @staticmethod
-    def _event_row(a) -> dict[str, Any]:
+    def _original_start(a):
+        """When an occurrence of a series was first planned to start: its own
+        start, unless it was moved (an exception), then the series knows."""
+        if a.RecurrenceState == 3:  # olApptException
+            rp = a.GetRecurrencePattern()
+            for i in range(1, rp.Exceptions.Count + 1):
+                ex = rp.Exceptions.Item(i)
+                if not ex.Deleted and ex.AppointmentItem.Start == a.Start:
+                    return ex.OriginalDate
+        return a.Start
+
+    @staticmethod
+    def _event_folder(a):
+        """The calendar an event is in; an occurrence's parent is its series."""
+        return a.Parent.Parent if a.RecurrenceState in (2, 3) else a.Parent
+
+    @classmethod
+    def _event_id(cls, a) -> str:
+        """An occurrence of a series: the series' id, "@" and the occurrence's
+        first planned start; anything else: its own id."""
+        if a.RecurrenceState in (2, 3):  # olApptOccurrence, olApptException
+            return f"{a.EntryID}@{iso(cls._original_start(a))[:16]}"
+        return a.EntryID
+
+    @classmethod
+    def _event_row(cls, a) -> dict[str, Any]:
         status = a.MeetingStatus
-        return {
-            "id": a.EntryID,
+        row = {
+            "id": cls._event_id(a),
             "subject": a.Subject,
             "start": iso(a.Start), "end": iso(a.End),
             "all_day": bool(a.AllDayEvent),
@@ -891,6 +916,11 @@ class WinBackend:
             "cancelled": status in (5, 7),
             "categories": [c.strip() for c in (a.Categories or "").split(",") if c.strip()],
         }
+        if a.RecurrenceState in (2, 3):
+            row["series_id"] = a.EntryID
+            if a.RecurrenceState == 3:
+                row["changed_occurrence"] = True
+        return row
 
     def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]:
         from ..search import utc
@@ -909,6 +939,28 @@ class WinBackend:
         return {"calendar": path_of(f), "count": len(events), "more": a is not None, "events": events}
 
     def _appointment(self, id: str):
+        if "@" in id:  # one occurrence of a series (from outlook_list_events)
+            series, _, when = id.partition("@")
+            try:
+                at = dt.datetime.fromisoformat(when)
+            except ValueError:
+                raise OutlookError(f"{id!r} is not an event id.") from None
+            master = self._appointment(series)
+            if not master.IsRecurring:
+                raise OutlookError("That event is not a recurring series.")
+            rp = master.GetRecurrencePattern()
+            try:
+                return rp.GetOccurrence(com_time(at))
+            except Exception:  # noqa: BLE001 - COM: none planned then, or it was moved
+                pass
+            for i in range(1, rp.Exceptions.Count + 1):  # a moved occurrence
+                ex = rp.Exceptions.Item(i)
+                if iso(ex.OriginalDate)[:16] == when[:16]:
+                    if ex.Deleted:
+                        break
+                    return ex.AppointmentItem
+            raise OutlookError(f"The series has no occurrence planned for {when} (it may have "
+                               "been deleted). List the events again for current ids.")
         item = self._item(id)
         cls = str(item.MessageClass)
         if cls.startswith("IPM.Schedule.Meeting"):
@@ -925,8 +977,9 @@ class WinBackend:
         from . import cut
         a = self._appointment(id)
         out = self._event_row(a)
-        out["id"] = id
-        out["calendar"] = path_of(a.Parent)
+        if "@" not in id:
+            out["id"] = id  # as given: a meeting message id stays one
+        out["calendar"] = path_of(self._event_folder(a))
         attendees = []
         for r in a.Recipients:
             person = self._person(r)
@@ -994,7 +1047,7 @@ class WinBackend:
     def _event_result(self, a, note: str | None = None) -> dict[str, Any]:
         unresolved = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
         out = self._event_row(a)
-        out["calendar"] = path_of(a.Parent)
+        out["calendar"] = path_of(self._event_folder(a))
         out["attendees"] = [r.Name for r in a.Recipients]
         if unresolved:
             out["unresolved"] = unresolved
@@ -1096,6 +1149,12 @@ class WinBackend:
             raise OutlookError("You were invited to this meeting: decline it with "
                                "outlook_respond_to_meeting instead.")
         subject = a.Subject
+        if a.RecurrenceState in (2, 3):
+            start = iso(a.Start)
+            a.Delete()
+            return {"deleted": True, "subject": subject, "occurrence": start,
+                    "note": "Only this occurrence; the rest of the series stays. It does not go to "
+                            "Deleted Items: to bring it back, change the series in Outlook."}
         a.Delete()
         return {"deleted": True, "subject": subject, "where": "Deleted Items"}
 
