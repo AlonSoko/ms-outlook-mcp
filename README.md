@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.4.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 61 tools. Probe results are in docs/PROBES.md.
+Status: 0.4.1: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 61 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -111,7 +111,9 @@ Tools so far:
   and `preview` shows the first three without making them
 - `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
   (Windows also: delayed delivery `send_at`, read and delivery receipts,
-  sensitivity, on new drafts and with `outlook_update_draft`)
+  sensitivity, on new drafts and with `outlook_update_draft`). A read receipt
+  is only asked for: whether one comes back is up to the reader's Outlook
+  (legacy Outlook for Mac sends none, and Exchange does not send one for it)
   A `signature` (a name, or "default" on Windows) goes below your text;
   paragraphs that start in Hebrew or Arabic are set right to left; drafts
   use Outlook's own fonts
