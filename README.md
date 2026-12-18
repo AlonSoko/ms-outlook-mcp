@@ -15,7 +15,7 @@ Status: 0.4.2: mail (reading, searching, writing, organizing), the calendar, peo
 Python 3.10 or later and [uv](https://docs.astral.sh/uv/):
 
 ```
-uv tool install git+https://github.com/AlonSoko/ms-outlook-mcp
+uv tool install ms-outlook-mcp                # or from GitHub: uv tool install git+https://github.com/AlonSoko/ms-outlook-mcp
 claude mcp add outlook -- ms-outlook-mcp      # Claude Code; other clients: command "ms-outlook-mcp"
 ```
 
