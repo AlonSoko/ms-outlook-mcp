@@ -1,6 +1,8 @@
 """Build an offline bundle of the server for one platform.
 
-    python offline/build.py <win-x64|win-arm64|macos-arm64> [--src DIR] [--out DIR]
+    uv run --python 3.12 offline/build.py <win-x64|win-arm64|macos-arm64> [--src DIR] [--out DIR]
+
+(any Python 3.11 or later runs it; it reads pyproject.toml with tomllib).
 
 A bundle is a folder, packed as <name>-offline-<platform>.tar.gz, that holds a
 portable CPython 3.12 for that platform (the python-build-standalone build uv
@@ -122,7 +124,9 @@ def main():
             if entry.name not in ("python", "python3", f"python{PYTHON}"):
                 entry.unlink() if not entry.is_dir() or entry.is_symlink() else shutil.rmtree(entry)
 
-    run("uv", "pip", "install", "--quiet", "--target", site, "--python-platform", triple,
+    # Nothing is built from source: a bundle is made for another platform than
+    # the one building it, so a package without a wheel fails here by name.
+    run("uv", "pip", "install", "--quiet", "--no-build", "--target", site, "--python-platform", triple,
         "--python-version", PYTHON, "-r", requirements, wheel)
     # Launchers made by the install and the record of where the wheel came
     # from carry this machine's paths; the bundle runs through python -I.
@@ -132,6 +136,7 @@ def main():
 
     values = {
         "@NAME@": name, "@MODULE@": module, "@VERSION@": version, "@TOOLS@": tools,
+        "@PLATFORM@": args.platform,
         "@ARCH@": arch, "@ARCHNOTE@": ARM_NOTE if arch == "ARM64" else "",
         "@CONFIRM@": CONFIRM if version_tuple(version) >= (0, 4, 0) else "",
     }

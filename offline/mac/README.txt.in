@@ -18,12 +18,16 @@ OUTLOOK_MCP_TOOLS=all lists every tool.
 Install
 -------
 
-1. Extract the archive to a folder of your own, for example
-   ~/Tools/@NAME@-offline. Any folder works; run-@NAME@.sh finds the rest
-   from where it is.
+1. Extract the archive into a folder of your own, for example ~/Tools. It
+   holds one folder, @NAME@-offline, so this makes ~/Tools/@NAME@-offline.
+   In Terminal, in the folder with the archive:
+
+     mkdir -p ~/Tools && tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C ~/Tools
+
+   Any folder works; run-@NAME@.sh finds the rest from where it is.
 
    A browser marks what it downloads as "from the internet", and macOS then
-   refuses to run the Python inside. Clear the mark once, in Terminal:
+   refuses to run the Python inside. Clear the mark once:
 
      xattr -dr com.apple.quarantine ~/Tools/@NAME@-offline
 

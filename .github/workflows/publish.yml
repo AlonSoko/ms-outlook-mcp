@@ -153,12 +153,22 @@ jobs:
             exit 0
           fi
 
+          # Release versions only (v1.2.3, not v1.2.3-rc1), in version order.
+          tags=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' \
+                 | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          # Latest only if no tag names a later version, so making a release
+          # for an old tag leaves the newest one marked Latest.
+          newest=$(echo "$tags" | tail -1)
+          latest=$([ "$newest" = "$TAG" ] && echo true || echo false)
+
           if [ "$(git cat-file -t "$TAG")" = tag ]; then
             git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----/,$d' > notes.md
-            cat bundles.md >> notes.md
-            gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag \
-              --title "$name $VERSION" --notes-file notes.md
           else
-            gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag \
-              --title "$name $VERSION" --generate-notes --notes-file bundles.md
+            # GitHub's notes, from what changed since the tag before this one.
+            previous=$(echo "$tags" | grep -x -B1 -F "$TAG" | grep -v -x -F "$TAG" || true)
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" \
+              ${previous:+-f previous_tag_name="$previous"} --jq .body > notes.md
           fi
+          cat bundles.md >> notes.md
+          gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag --latest="$latest" \
+            --title "$name $VERSION" --notes-file notes.md

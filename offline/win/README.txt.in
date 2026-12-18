@@ -16,9 +16,15 @@ OUTLOOK_MCP_TOOLS=all lists every tool.
 Install
 -------
 
-1. Extract the archive to a folder of your own, for example
-   C:\Tools\@NAME@-offline. Any folder works; run-@NAME@.cmd finds
-   the rest from where it is.
+1. Extract the archive into a folder of your own, for example C:\Tools. It
+   holds one folder, @NAME@-offline, so this makes
+   C:\Tools\@NAME@-offline. In a Command Prompt, in the folder with the
+   archive:
+
+     mkdir C:\Tools
+     tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
+
+   Any folder works; run-@NAME@.cmd finds the rest from where it is.
 
 2. Open "Outlook (classic)" and run check.cmd. It checks Python, the server
    and its tools, then reaches Outlook, and ends with "All good." (With
