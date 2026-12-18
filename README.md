@@ -1,4 +1,4 @@
-# ms-outlook-mcp (working name)
+# ms-outlook-mcp
 
 An MCP server that drives the Outlook program on the user's computer:
 
@@ -15,13 +15,14 @@ Status: 0.4.2: mail (reading, searching, writing, organizing), the calendar, peo
 Python 3.10 or later and [uv](https://docs.astral.sh/uv/):
 
 ```
-uv tool install /path/to/ms-outlook-mcp      # or the wheel from `uv build`
+uv tool install git+https://github.com/AlonSoko/ms-outlook-mcp
 claude mcp add outlook -- ms-outlook-mcp      # Claude Code; other clients: command "ms-outlook-mcp"
 ```
 
-For Windows machines without internet access there is an offline bundle
-(portable Python with everything installed): extract it, run `check.cmd`, and
-point the client at `run-outlook-mcp.cmd`. Its README.txt has the steps.
+For Windows machines without internet access, each release has an offline
+bundle (portable Python with everything installed),
+`ms-outlook-mcp-offline-win-x64.tar.gz`: extract it, run `check.cmd`, and
+point the client at `run-ms-outlook-mcp.cmd`. Its README.txt has the steps.
 
 ## Settings
 
@@ -173,3 +174,10 @@ Tools so far:
 On the Mac, legacy Outlook's scripting cannot send invitations, so making,
 changing or cancelling meetings with attendees is Windows only; the Mac answers
 invitations, keeps its own appointments and reads free/busy.
+
+## Credits and licence
+
+The structure and conventions (catalog mode, the offline bundle, the probe
+notes) follow [ppt-mcp](https://github.com/ykuwai/ppt-mcp) and
+[ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) by ykuwai. This project
+is not affiliated with Microsoft. MIT licence: see [LICENSE](LICENSE).

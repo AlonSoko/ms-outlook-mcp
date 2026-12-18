@@ -302,7 +302,7 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   Mac).
 - **Offline bundle** (Windows x64): the Word bundle's portable Python 3.12 +
   `uv pip install --target` for Windows; check and a 13-call MCP session
-  through `run-outlook-mcp.cmd` passed in the VM.
+  through `run-ms-outlook-mcp.cmd` passed in the VM.
 
 ## Found while adding outlook_update_draft (0.2.0, 2026-12-18)
 
