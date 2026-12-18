@@ -276,7 +276,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 ## 📚 Todas as ferramentas
 
 <details>
-<summary>As 61 ferramentas, com os limites de cada plataforma</summary>
+<summary>As <!--tools-->61<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
 
 - `outlook_get_status`: qual Outlook, as contas e os repositórios dele
 - `outlook_list_folders`: caminhos e tipos das pastas, contagens se pedidas; no Windows a lista é guardada por dois minutos (`refresh` percorre de novo), já que percorrer uma caixa de correio compartilhada leva segundos
