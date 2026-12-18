@@ -3,6 +3,10 @@
 </h1>
 
 <p align="center">
+  <strong>English (en)</strong> · <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/i18n/README.ja.md">日本語 (ja)</a> · <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/i18n/README.zh-CN.md">简体中文 (zh-CN)</a> · <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/i18n/README.es.md">Español (es)</a> · <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/i18n/README.pt-BR.md">Português (pt-BR)</a> · <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/i18n/README.he.md">עברית (he)</a>
+</p>
+
+<p align="center">
   <a href="https://pypi.org/project/ms-outlook-mcp/"><img src="https://img.shields.io/pypi/v/ms-outlook-mcp.svg" alt="PyPI"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
@@ -13,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with 61 tools for mail, calendar, people, tasks and settings.</strong>
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->61<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
 <p align="center">
@@ -328,7 +332,7 @@ uv sync
 uv run pytest
 ```
 
-`uv run ms-outlook-mcp --check` shows what the server sees in your Outlook. What was measured on real Outlook, platform by platform, is in [docs/PROBES.md](docs/PROBES.md).
+`uv run ms-outlook-mcp --check` shows what the server sees in your Outlook. What was measured on real Outlook, platform by platform, is in [docs/PROBES.md](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/docs/PROBES.md).
 
 Every pull request runs the tests on Windows (with mcp 2.x and 1.x) and macOS, and gets an AI code review. A pull request that changes the packaging also builds the offline bundles and starts each on its own platform.
 
@@ -336,7 +340,7 @@ To release, set the version in `pyproject.toml` and `src/ms_outlook_mcp/__init__
 
 ## 📄 License
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/LICENSE).
 
 ## 🙏 Credits
 
