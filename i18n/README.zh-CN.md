@@ -276,7 +276,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 ## 📚 全部工具
 
 <details>
-<summary>全部 61 个工具及其平台限制</summary>
+<summary>全部 <!--tools-->61<!--/tools--> 个工具及其平台限制</summary>
 
 - `outlook_get_status`：哪个 Outlook、其中的账户和存储
 - `outlook_list_folders`：文件夹路径和类型，可按需给出计数；在 Windows 上列表会保留两分钟（`refresh` 重新遍历），因为遍历一个共享邮箱需要几秒钟

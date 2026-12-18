@@ -276,7 +276,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 ## 📚 全ツール一覧
 
 <details>
-<summary>全 61 ツールとプラットフォームごとの制限</summary>
+<summary>全 <!--tools-->61<!--/tools--> ツールとプラットフォームごとの制限</summary>
 
 - `outlook_get_status`: どの Outlook か、そのアカウントとストア
 - `outlook_list_folders`: フォルダーのパスと種類、求めに応じて件数。共有メールボックスをたどるには数秒かかるため、Windows では一覧を 2 分間保持します（`refresh` でたどり直します）

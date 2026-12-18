@@ -276,7 +276,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 ## 📚 Every Tool
 
 <details>
-<summary>All 61 tools, with their platform limits</summary>
+<summary>All <!--tools-->61<!--/tools--> tools, with their platform limits</summary>
 
 - `outlook_get_status`: which Outlook, its accounts and stores
 - `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk

@@ -276,7 +276,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 ## 📚 Todas las herramientas
 
 <details>
-<summary>Las 61 herramientas, con sus límites por plataforma</summary>
+<summary>Las <!--tools-->61<!--/tools--> herramientas, con sus límites por plataforma</summary>
 
 - `outlook_get_status`: qué Outlook es, sus cuentas y sus almacenes
 - `outlook_list_folders`: rutas y tipos de carpetas, recuentos si se piden; en Windows la lista se conserva dos minutos (`refresh` la vuelve a recorrer), ya que recorrer un buzón compartido tarda segundos

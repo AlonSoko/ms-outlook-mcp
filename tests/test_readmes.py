@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+# Links into the repository are whole URLs to main, so they also work on PyPI,
+# which shows only the English README. A copy read on a branch or at an older
+# tag therefore links to main's files.
 BLOB = "https://github.com/AlonSoko/ms-outlook-mcp/blob/main/"
 
 # Every README, English first. The others are translations of it. The
@@ -51,15 +54,22 @@ def test_each_has_the_same_language_bar(lang):
         else:
             assert f'href="{BLOB}{path}"' in body, f"{READMES[lang]} does not link {path}"
             assert f"({other})</a>" in body, f"{READMES[lang]} does not give {other}'s code"
+    bar = body.split("\n\n", 3)[:3]
+    bar = next((p for p in bar if "(en)" in p), "")
+    assert re.findall(r"\(([\w-]+)\)</(?:a|strong)>", bar) == list(READMES), (
+        f"{READMES[lang]} does not open with the languages in order")
 
 
 def _levels(body):
-    return [len(m) for m in re.findall(r"^(#+) ", outside_code(body), re.MULTILINE)]
+    """Each heading's level and its leading emoji, which every language keeps."""
+    return [(len(hashes), rest.split(" ")[0] if not rest[:1].isalnum() else "")
+            for hashes, rest in re.findall(r"^(#+) (.*)$", outside_code(body), re.MULTILINE)]
 
 
 @pytest.mark.parametrize("lang", TRANSLATIONS)
 def test_each_has_the_same_headings_in_the_same_order(lang):
-    """The same sections at the same levels, one after another as in English."""
+    """The same sections at the same levels, one after another as in English:
+    the emoji that starts a heading tells them apart across languages."""
     assert _levels(text(lang)) == _levels(text("en"))
 
 
@@ -143,7 +153,12 @@ def test_each_shows_the_same_demo_video():
 
 @pytest.mark.parametrize("lang", sorted(READMES))
 def test_each_gives_the_real_number_of_tools(lang):
-    """The tagline's count, the number in the opening that every README has."""
+    """Every tool count is written between markers, and each is the real one:
+    the tagline's and the one over the tool table."""
     from ms_outlook_mcp.tools import TOOLS
 
-    assert f"<!--tools-->{len(TOOLS)}<!--/tools-->" in text(lang)
+    counts = re.findall(r"<!--tools-->(\d+)<!--/tools-->", text(lang))
+    assert len(counts) == 2, f"{READMES[lang]} has {len(counts)} marked tool counts, not 2"
+    assert counts == [str(len(TOOLS))] * 2
+    unmarked = re.findall(rf"(?<!-->)\b{len(TOOLS)}\b(?!<!--)", outside_code(text(lang)))
+    assert not unmarked, f"{READMES[lang]} gives the tool count without markers"
