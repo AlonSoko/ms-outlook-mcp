@@ -1,0 +1,103 @@
+"""outlook_create_drafts without Outlook: placeholders, lists, checks."""
+
+from __future__ import annotations
+
+import zipfile
+
+import pytest
+
+from ms_outlook_mcp import backend as be
+from ms_outlook_mcp.backend.worker import Worker
+from ms_outlook_mcp.errors import OutlookError
+from ms_outlook_mcp.tools import call
+
+
+class Drafts:
+    def __init__(self):
+        self.made = []
+
+    def setup_thread(self):
+        pass
+
+    def teardown_thread(self):
+        pass
+
+    def create_draft(self, p):
+        if "fail" in p.to[0]:
+            raise RuntimeError("boom")
+        self.made.append(p)
+        return {"id": str(len(self.made)), "unresolved": []}
+
+
+@pytest.fixture
+def box():
+    b = Drafts()
+    be.use(b, Worker(budget=2, queue_wait=2))
+    yield b
+    be.worker().stop()
+
+
+ROWS = [{"to": "ana@x.com", "Name": "Ana", "Amount": "120"},
+        {"to": "ben@x.com; dan@x.com", "Name": "Ben & Co", "Amount": "90"}]
+
+
+def test_fills_each_draft(box):
+    out = call("outlook_create_drafts", {"subject": "Invoice for {{name}}", "rows": ROWS,
+                                          "body": "Hi {{ Name }},\n\nYou owe {{AMOUNT}}.", "cc": ["boss@x.com"]})
+    assert out["made"] == 2 and [d["id"] for d in out["drafts"]] == ["1", "2"]
+    a, b = box.made
+    assert a.subject == "Invoice for Ana" and a.body == "Hi Ana,\n\nYou owe 120." and a.cc == ["boss@x.com"]
+    assert b.to == ["ben@x.com", "dan@x.com"] and b.body.startswith("Hi Ben & Co,")
+
+
+def test_html_values_are_escaped(box):
+    call("outlook_create_drafts", {"subject": "{{Name}}", "body": "<p>{{Name}}</p>", "body_format": "html", "rows": ROWS})
+    assert box.made[1].body == "<p>Ben &amp; Co</p>" and box.made[1].subject == "Ben & Co"
+
+
+def test_preview_makes_nothing(box):
+    out = call("outlook_create_drafts", {"subject": "x", "body": "{{Name}}", "rows": ROWS * 2, "preview": True})
+    assert box.made == [] and len(out["preview"]) == 3 and out["rows"] == 4
+    assert out["preview"][0] == {"row": 1, "to": ["ana@x.com"], "subject": "x", "body": "Ana"}
+
+
+def test_everything_is_checked_first(box, tmp_path):
+    for args, words in (
+        ({"body": "{{Nmae}}"}, r"No column for \{\{nmae\}\}.*Amount, Name, to"),
+        ({"body": "x", "to_column": "email"}, "No column 'email'"),
+        ({"body": "x", "rows": ROWS + [{"to": "", "Name": "C"}]}, "row 3: no recipient"),
+        ({"body": "x", "rows": [{"to": "a@x", "attachments": "/no/such.pdf"}]}, "row 1: '/no/such.pdf'"),
+        ({"body": "x", "rows": []}, "one of them"),
+    ):
+        with pytest.raises(OutlookError, match=words):
+            call("outlook_create_drafts", {"subject": "s", "rows": ROWS, **args})
+    assert box.made == []
+
+
+def test_empty_values_and_failed_rows(box):
+    rows = [{"to": "a@x", "Name": ""}, {"to": "fail@x", "Name": "F"}, {"to": "c@x", "Name": "C"}]
+    out = call("outlook_create_drafts", {"subject": "s", "body": "Hi {{Name}}", "rows": rows})
+    assert out["empty_values"] == [{"row": 1, "empty": ["name"]}]
+    assert out["made"] == 2 and out["failed"] == [{"row": 2, "error": "Outlook reported: RuntimeError: boom"}]
+
+
+def test_csv_and_excel_lists(box, tmp_path):
+    (tmp_path / "l.csv").write_text("Email;First name\nana@x.com;Ana\n;\nben@x.com;Ben\n", encoding="utf-8")
+    out = call("outlook_create_drafts", {"subject": "s", "body": "Hi {{first name}}", "to_column": "Email",
+                                          "list_file": str(tmp_path / "l.csv")})
+    assert out["made"] == 2 and [d.body for d in box.made] == ["Hi Ana", "Hi Ben"]
+    S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    with zipfile.ZipFile(tmp_path / "l.xlsx", "w") as z:
+        z.writestr("xl/workbook.xml", f'<workbook {S} {R}><sheets><sheet name="A" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml", f'<worksheet {S}><sheetData>'
+                   '<row r="1"><c r="A1" t="inlineStr"><is><t>to</t></is></c><c r="B1" t="inlineStr"><is><t>n</t></is></c></row>'
+                   '<row r="2"><c r="A2" t="inlineStr"><is><t>d@x</t></is></c><c r="B2"><v>7</v></c></row>'
+                   '</sheetData></worksheet>')
+    out = call("outlook_create_drafts", {"subject": "{{n}}", "body": "x", "list_file": str(tmp_path / "l.xlsx")})
+    assert out["made"] == 1 and box.made[-1].subject == "7" and box.made[-1].to == ["d@x"]
+    (tmp_path / "l.pdf").write_text("x")
+    with pytest.raises(OutlookError, match="CSV file or an Excel"):
+        call("outlook_create_drafts", {"subject": "s", "body": "x", "list_file": str(tmp_path / "l.pdf")})

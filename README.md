@@ -8,7 +8,7 @@ An MCP server that drives the Outlook program on the user's computer:
 It never talks to Exchange, Microsoft 365 or any mail server itself. What it
 can reach is what the signed-in Outlook can reach.
 
-Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 56 tools. Probe results are in docs/PROBES.md.
+Status: 0.3.0: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 57 tools. Probe results are in docs/PROBES.md.
 
 ## Installing
 
@@ -100,6 +100,10 @@ Tools so far:
   Outlook items on Windows), HTML, RTF or text file, in parts when it is long;
   a picture (PNG, JPEG, GIF, WebP up to 3.7 MB) comes back as a picture.
   Scanned PDFs have no text to read, and old .doc/.xls/.ppt files are refused
+- `outlook_create_drafts`: mail merge: one draft per row of a list (rows, a
+  CSV file or an Excel workbook), `{{column}}` placeholders in the subject and
+  text, per-row attachments; every row is checked before any draft is made,
+  and `preview` shows the first three without making them
 - `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
   (Windows also: delayed delivery `send_at`, read and delivery receipts,
   sensitivity, on new drafts and with `outlook_update_draft`)

@@ -65,6 +65,8 @@ them from Outlook.
    set right to left by themselves) or HTML. Ask for the user's signature
    with `signature` ("default", or a name from outlook_list_signatures)
    rather than typing one.
+   The same message to many people, each with their own details: put them
+   in a list and use outlook_create_drafts (preview first).
 5. When the user asks for changes, change the same draft with
    outlook_update_draft: `edits` for a few words (the quoted original, the
    signature and the formatting stay), `body` to rewrite it all. Do not make a

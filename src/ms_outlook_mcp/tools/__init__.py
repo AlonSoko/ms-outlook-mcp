@@ -290,6 +290,119 @@ def create_draft(p: CreateDraft) -> dict[str, Any]:
     return be.backend().create_draft(p)
 
 
+class CreateDrafts(SendOptions):
+    subject: str = Field(description="The subject; {{column}} is replaced by that column's value in each row.")
+    body: str = Field(description="The text, with {{column}} placeholders (column names as in the list, any case).")
+    body_format: BodyFormat = "text"
+    rows: list[dict[str, str]] = Field(default_factory=list, max_length=100, description="One draft per row: {\"to\": address, column: value...}. Or give `list_file`.")
+    list_file: str | None = Field(None, description="Absolute path of a CSV file or an Excel workbook (first sheet), column names in the first row, one draft per row; up to 100 rows.")
+    to_column: str = Field("to", description="The column holding each draft's recipient (addresses, several separated by ';').")
+    cc: list[str] = Field(default_factory=list, description="Copied on every draft.")
+    attachments: list[str] = Field(default_factory=list, description="Files on every draft (absolute paths). A column named \"attachments\" adds files per row (';' between paths).")
+    importance: Literal["low", "normal", "high"] = "normal"
+    account: str | None = Field(None, description="The account to send from; Outlook's default if left out.")
+    signature: str | None = Field(None, description=SIGNATURE_HELP)
+    preview: bool = Field(False, description="Show the first three drafts as they would be, and check every row, without making any.")
+
+
+PLACEHOLDER = __import__("re").compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+@tool("outlook_create_drafts", CreateDrafts, read_only=False)
+def create_drafts(p: CreateDrafts) -> dict[str, Any]:
+    """Mail merge: one draft per row of a list (given as rows, or a CSV or
+    Excel file), the subject and text filled in from the row's columns with
+    {{column}} placeholders. Every row is checked before any draft is made:
+    a placeholder with no column, or a row with no recipient, stops it all.
+    Nothing is sent. Run with preview first and show the user a draft or two."""
+    import html
+    from .. import extract
+    from ..errors import OutlookError
+    if bool(p.rows) == bool(p.list_file):
+        raise OutlookError("Give the list as `rows` or as `list_file`, one of them.")
+    if p.list_file:
+        _check_files([p.list_file])
+        rows = extract.table(p.list_file)
+        if len(rows) > 100:
+            raise OutlookError(f"The list has {len(rows)} rows; at most 100 at a time. Split it.")
+    else:
+        rows = p.rows
+    if not rows:
+        raise OutlookError("The list has no rows below the column names.")
+    columns = {k.strip().casefold(): k for r in rows for k in r}
+    used = {m.strip().casefold() for m in PLACEHOLDER.findall(p.subject + "\n" + p.body)}
+    unknown = sorted(u for u in used if u not in columns)
+    if unknown:
+        raise OutlookError("No column for " + ", ".join("{{" + u + "}}" for u in unknown)
+                           + ". The columns are: " + ", ".join(sorted(columns.values())) + ". Nothing was made.")
+    to_key = p.to_column.strip().casefold()
+    if to_key not in columns:
+        raise OutlookError(f"No column {p.to_column!r} for the recipients. The columns are: "
+                           + ", ".join(sorted(columns.values())) + ". Nothing was made.")
+    _check_files(p.attachments)
+    _check_options(p)
+
+    def value(row: dict[str, str], key: str) -> str:
+        for k, v in row.items():
+            if k.strip().casefold() == key:
+                return (v or "").strip()
+        return ""
+
+    def fill(text: str, row: dict[str, str], escape: bool) -> str:
+        def one(m):
+            v = value(row, m.group(1).strip().casefold())
+            return html.escape(v) if escape else v
+        return PLACEHOLDER.sub(one, text)
+
+    drafts, problems, empty = [], [], []
+    for n, row in enumerate(rows, 1):
+        to = [a.strip() for a in value(row, to_key).replace(",", ";").split(";") if a.strip()]
+        files = [f.strip() for f in value(row, "attachments").split(";") if f.strip()]
+        if not to:
+            problems.append(f"row {n}: no recipient")
+        try:
+            _check_files(files)
+        except OutlookError as exc:
+            problems.append(f"row {n}: {exc}")
+        blank = sorted(u for u in used if not value(row, u))
+        if blank:
+            empty.append({"row": n, "empty": blank})
+        drafts.append({"row": n, "to": to, "attachments": files,
+                       "subject": fill(p.subject, row, False),
+                       "body": fill(p.body, row, p.body_format == "html")})
+    if problems:
+        raise OutlookError("Nothing was made: " + "; ".join(problems))
+    out: dict[str, Any] = {"rows": len(drafts)}
+    if empty:
+        out["empty_values"] = empty
+    if p.preview:
+        out["preview"] = [{k: d[k] for k in ("row", "to", "subject", "body")} for d in drafts[:3]]
+        out["note"] = "Nothing was made. Call again without preview to make the drafts."
+        return out
+    made, failed = [], []
+    for d in drafts:
+        params = CreateDraft(to=d["to"], cc=p.cc, subject=d["subject"], body=d["body"],
+                             body_format=p.body_format, attachments=p.attachments + d["attachments"],
+                             importance=p.importance, account=p.account, signature=p.signature,
+                             send_at=p.send_at, read_receipt=p.read_receipt,
+                             delivery_receipt=p.delivery_receipt, sensitivity=p.sensitivity)
+        try:
+            r = be.backend().create_draft(params)
+            made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
+                         **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
+        except OutlookError as exc:
+            failed.append({"row": d["row"], "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 - one row's COM/AppleScript error; go on
+            from ..server import unexpected
+            failed.append({"row": d["row"], "error": unexpected(exc)})
+    out["made"] = len(made)
+    out["drafts"] = made
+    if failed:
+        out["failed"] = failed
+    out["note"] = "Saved in Drafts, NOT sent."
+    return out
+
+
 class Respond(Params):
     id: str = Field(description="The message to reply to or forward.")
     signature: str | None = Field(None, description=SIGNATURE_HELP)

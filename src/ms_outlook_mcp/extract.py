@@ -198,7 +198,8 @@ def _docx(path: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _xlsx(path: str) -> dict[str, Any]:
+def _sheets(path: str) -> list[tuple[str, list[list[str]]]]:
+    """Each sheet's name and its rows of cells (columns kept in place)."""
     with _open_zip(path) as z:
         wb = _xml(z, "xl/workbook.xml")
         if wb is None:
@@ -208,10 +209,8 @@ def _xlsx(path: str) -> dict[str, Any]:
         for si in (ss if ss is not None else []):
             shared.append("".join(t.text or "" for t in si.iter(S + "t")))
         rels = _rels(z, "xl/workbook.xml")
-        parts, names = [], []
+        out = []
         for sheet in wb.iter(S + "sheet"):
-            name = sheet.get("name")
-            names.append(name)
             target = rels.get(sheet.get(R + "id"))
             root = _xml(z, target) if target else None
             rows = []
@@ -221,10 +220,44 @@ def _xlsx(path: str) -> dict[str, Any]:
                     col = _column(c.get("r", ""))
                     cells[col if col is not None else len(cells)] = _cell(c, shared)
                 if any(cells.values()):
-                    width = max(cells) + 1
-                    rows.append("\t".join(cells.get(i, "") for i in range(width)).rstrip("\t"))
-            parts.append(f"--- sheet {name} ---\n" + "\n".join(rows))
-    return {"kind": "excel", "sheets": names, "text": "\n\n".join(parts)}
+                    rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
+            out.append((sheet.get("name"), rows))
+    return out
+
+
+def _xlsx(path: str) -> dict[str, Any]:
+    sheets = _sheets(path)
+    parts = [f"--- sheet {name} ---\n" + "\n".join("\t".join(r).rstrip("\t") for r in rows)
+             for name, rows in sheets]
+    return {"kind": "excel", "sheets": [n for n, _ in sheets], "text": "\n\n".join(parts)}
+
+
+def table(path: str) -> list[dict[str, str]]:
+    """Rows of a CSV file or of an Excel workbook's first sheet, as
+    {column: value}, the first row giving the column names."""
+    import csv
+    import io
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xlsm"):
+        sheets = _sheets(path)
+        rows = sheets[0][1] if sheets else []
+    elif ext in (".csv", ".tsv", ".txt"):
+        text = _decode(_bytes(path))
+        try:
+            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+        except csv.Error:
+            dialect = csv.excel_tab if ext == ".tsv" else csv.excel
+        rows = [r for r in csv.reader(io.StringIO(text), dialect) if any(c.strip() for c in r)]
+    else:
+        raise OutlookError("The list must be a CSV file or an Excel workbook (.xlsx), with the "
+                           "column names in the first row.")
+    if not rows:
+        raise OutlookError("The list is empty.")
+    head = [h.strip() for h in rows[0]]
+    if not any(head):
+        raise OutlookError("The first row of the list must name the columns.")
+    return [{h: (r[i].strip() if i < len(r) else "") for i, h in enumerate(head) if h}
+            for r in rows[1:]]
 
 
 def _column(ref: str) -> int | None:
