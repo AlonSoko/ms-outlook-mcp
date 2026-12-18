@@ -1,187 +1,320 @@
-# ms-outlook-mcp
+<h1 align="center">
+  <img src="https://raw.githubusercontent.com/AlonSoko/ms-outlook-mcp/main/assets/outlook-mcp-logo-letter.svg" alt="Outlook MCP (ms-outlook-mcp)" width="400">
+</h1>
 
-An MCP server that drives the Outlook program on the user's computer:
+<p align="center">
+  <a href="https://pypi.org/project/ms-outlook-mcp/"><img src="https://img.shields.io/pypi/v/ms-outlook-mcp.svg" alt="PyPI"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
+  <a href="https://github.com/AlonSoko/ms-outlook-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-outlook-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-outlook-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
+  <a href="https://github.com/AlonSoko/ms-outlook-mcp/stargazers"><img src="https://img.shields.io/github/stars/AlonSoko/ms-outlook-mcp?style=flat" alt="GitHub stars"></a>
+  <a href="https://github.com/AlonSoko/ms-outlook-mcp/releases"><img src="https://img.shields.io/github/downloads/AlonSoko/ms-outlook-mcp/total?label=offline%20bundles" alt="Offline bundle downloads"></a>
+</p>
 
-- Windows: classic Outlook through its COM object model.
-- macOS: legacy Outlook through AppleScript. New Outlook cannot be scripted.
+<p align="center">
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with 61 tools for mail, calendar, people, tasks and settings.</strong>
+</p>
 
-It never talks to Exchange, Microsoft 365 or any mail server itself. What it
-can reach is what the signed-in Outlook can reach.
+---
 
-Status: 0.4.2: mail (reading, searching, writing, organizing), the calendar, people, tasks and mailbox settings; 61 tools. Probe results are in docs/PROBES.md.
+An MCP (Model Context Protocol) server that gives AI agents the Outlook program open on your computer: classic Outlook on Windows through its COM object model, and legacy Outlook on macOS through AppleScript. It never talks to Exchange, Microsoft 365 or any mail server itself, needs no app registration, API key or admin consent, and reaches exactly what your signed-in Outlook reaches: your mailbox, shared mailboxes, PST files and the organization's address book.
 
-## Installing
+> **Status:** 0.4.x. Mail, calendar, people, tasks and mailbox settings work on both platforms; where one platform's Outlook cannot do something, the tool says so.
 
-Python 3.10 or later and [uv](https://docs.astral.sh/uv/):
+## 🎬 Demo
 
+Claude Code on a Mac, driving the Outlook window on the left (2x speed). One prompt: summarize the unread mail and the attached report, draft the replies, put the meetings on the calendar, then make an invitation for each guest in a spreadsheet with Outlook's mail merge. Nothing is sent: it all ends up in Drafts and on the calendar.
+
+https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
+
+## ✨ Key Features
+
+- **Drafts by default** — The server writes drafts and never sends a thing unless you start it with `OUTLOOK_MCP_ALLOW_SEND=1`. You read and send from Outlook
+- **Reads like a person** — Reading never marks a message read. A whole thread comes back oldest first from every folder, each message with only the text it added
+- **Attachments read in place** — PDF, Word, Excel, PowerPoint, mail, HTML and text attachments are read without saving them; pictures come back as pictures
+- **Writes like you** — Your signature below the text, Outlook's own fonts, and Hebrew or Arabic paragraphs set right to left by themselves. A draft is changed a few words at a time, keeping the quoted original
+- **Mail merge** — One personal draft per row of a list, a CSV file or an Excel workbook, with a preview before any draft is made
+- **Calendar that schedules** — Free/busy for people and rooms, and meeting times that suit everyone, inside working hours you set (a Sunday-to-Thursday week too)
+- **Safe bulk changes** — Moving or deleting many messages shows what would go first, and needs the count confirmed above 10. Nothing is ever deleted for good
+- **Works offline** — Every release has a bundle with its own Python for machines without internet access
+
+## 📋 Requirements
+
+- Windows 10 or 11 with **classic Outlook** ("Outlook (classic)"), or macOS with **legacy Outlook** (Outlook > Legacy Outlook). The new Outlook app on either platform cannot be scripted
+- Outlook open and signed in: the server attaches to it and never starts it
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (or Python 3.10 or later)
+
+On macOS the first call raises the system's automation prompt: allow the app the server runs under to control Microsoft Outlook. See [Outlook's security prompts](#-outlooks-security-prompts).
+
+## 🚀 Getting Started
+
+Standard config — works in Claude Desktop, Cursor, `.mcp.json`, and most other MCP clients:
+
+```json
+{
+  "mcpServers": {
+    "outlook": {
+      "command": "uvx",
+      "args": ["ms-outlook-mcp"]
+    }
+  }
+}
 ```
-uv tool install ms-outlook-mcp                # or from GitHub: uv tool install git+https://github.com/AlonSoko/ms-outlook-mcp
-claude mcp add outlook -- ms-outlook-mcp      # Claude Code; other clients: command "ms-outlook-mcp"
+
+To let the server send mail, add `"env": {"OUTLOOK_MCP_ALLOW_SEND": "1"}` next to `args`.
+
+### Claude Code
+
+**User-scoped** (available in all projects)
+```bash
+claude mcp add --scope user outlook uvx ms-outlook-mcp
 ```
 
-For machines without internet access, each
-[release](https://github.com/AlonSoko/ms-outlook-mcp/releases) has offline
-bundles (a portable Python with everything installed) for Windows x64,
-Windows on ARM and macOS on Apple silicon:
-`ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Extract it,
-run `check.cmd` (Windows) or `check.command` (Mac), and point the client at
-`run-ms-outlook-mcp.cmd` or `run-ms-outlook-mcp.sh`. Its README.txt has the
-steps.
+**Project-scoped** (stored in `.mcp.json`, shared with your team)
+```bash
+claude mcp add --scope project outlook uvx ms-outlook-mcp
+```
 
-## Settings
+### Cursor
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=ms-outlook-mcp&config=eyJ0eXBlIjoic3RkaW8iLCJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJtcy1vdXRsb29rLW1jcCJdfQ==)
+
+Or add manually to `~/.cursor/mcp.json` using the standard config above.
+
+### Claude Desktop
+
+Edit `claude_desktop_config.json` using the standard config above. It is at `%APPDATA%\Claude\` on Windows and `~/Library/Application Support/Claude/` on macOS.
+
+### Codex
+
+Edit `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.ms-outlook-mcp]
+command = "uvx"
+args = ["ms-outlook-mcp"]
+```
+
+### VS Code
+
+```bash
+code --add-mcp '{"name":"outlook","command":"uvx","args":["ms-outlook-mcp"]}'
+```
+
+### Installed as a tool
+
+```bash
+uv tool install ms-outlook-mcp
+```
+
+Then point the client at the command `ms-outlook-mcp`. `ms-outlook-mcp --check` prints which Outlook it found, its accounts and stores, or why it cannot reach Outlook.
+
+### Offline bundles
+
+For machines without internet access, each [release](https://github.com/AlonSoko/ms-outlook-mcp/releases) has a bundle with a portable Python and everything installed, for Windows x64, Windows on ARM and macOS on Apple silicon: `ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Extract it, run `check.cmd` (Windows) or `check.command` (Mac), and point the client at `run-ms-outlook-mcp.cmd` or `run-ms-outlook-mcp.sh`. Its README.txt has the steps.
+
+### From source
+
+```bash
+git clone https://github.com/AlonSoko/ms-outlook-mcp.git
+cd ms-outlook-mcp
+uv sync
+```
+
+```json
+{
+  "mcpServers": {
+    "outlook": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/ms-outlook-mcp", "run", "ms-outlook-mcp"]
+    }
+  }
+}
+```
+
+## 🛠️ Tools
+
+| Area | Tools |
+|---|---|
+| Accounts and folders | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
+| Reading mail | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| Attachments and files | `read_attachment`, `save_attachment`, `save_message` |
+| Writing mail | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts` (mail merge) |
+| Organizing | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, categories |
+| Calendar | `list_events`, `get_event`, `create_event`, `update_event`, `delete_event`, `send_meeting`, `cancel_meeting`, `respond_to_meeting` |
+| Scheduling | `get_free_busy`, `find_time`, `list_rooms` |
+| People | `find_people`, `get_person`, contacts (list, get, create, update, delete) |
+| Tasks | `list_tasks`, `get_task`, `create_task`, `update_task`, `delete_task` |
+| Settings | out-of-office, rules, signatures |
+
+Every tool's name starts with `outlook_`. The full list, with what each one does and its platform limits, is in [Every Tool](#-every-tool) below.
+
+## 💡 Example Prompts
+
+Just describe what you want in plain language.
+
+**Triage**
+
+> *"Go through my unread mail: summarize each message, read the attached report, and draft replies where one is needed."*
+
+**A thread**
+
+> *"Find the thread about the office move and tell me what was decided and what is still open."*
+
+**Scheduling**
+
+> *"Find an hour next week when Ana, Chen and I are all free, with a room for four, and put it on my calendar."*
+
+**Mail merge**
+
+> *"Make an invitation draft for each guest in guests.xlsx to our workshop at their session time. Show me the first three before you make them."*
+
+**Tidy up**
+
+> *"Move every newsletter older than a month from my Inbox to Archive. Show me the list first."*
+
+**Away**
+
+> *"Turn on my out-of-office from Sunday to Thursday next week, and say Chen covers for me."*
+
+## 🔍 Features in Detail
+
+### 📬 Accounts and stores
+
+`outlook_get_status` names the accounts and stores: mailboxes, shared mailboxes and local files. A store is the first part of every folder path, such as `Team Support/Inbox`; a path without one means the default store, so `Inbox` works. On the Mac, name the account: the default one may be another mailbox than you expect.
+
+### ✍️ Drafts, changed in place
+
+`outlook_create_draft`, `outlook_reply` and `outlook_forward` take plain text (blank lines between paragraphs) or HTML. `signature` puts yours below the text ("default", or a name from `outlook_list_signatures`). When you ask for changes, `outlook_update_draft` changes the same draft: `edits` for a few words (the quoted original, the signature and the formatting stay), `body` to rewrite it all. On Windows, drafts can also carry delayed delivery, read and delivery receipts and sensitivity.
+
+### 🧵 Conversations
+
+`outlook_get_conversation` brings a whole thread together from every folder, Inbox and Sent alike, oldest first, and cuts each message down to the text it added. It is what an agent needs to summarize or answer a thread without reading every quote again.
+
+### 📎 Attachments
+
+`outlook_read_attachment` reads an attachment where it is: the text of a PDF, Word, Excel, PowerPoint, mail (.eml; .msg and attached Outlook items on Windows), HTML, RTF or text file, in parts when it is long. A picture (PNG, JPEG, GIF, WebP up to 3.7 MB) comes back as a picture the model can see. Scanned PDFs have no text to read, and old .doc/.xls/.ppt files are refused.
+
+### 📨 Mail merge
+
+`outlook_create_drafts` makes one draft per row of a list (rows, a CSV file or an Excel workbook), with `{{column}}` placeholders in the subject and text and per-row attachments. Every row is checked before any draft is made, and `preview` shows the first three without making them.
+
+### 🗓️ Calendar and scheduling
+
+Events in a range (each occurrence on its own on Windows), a shared mailbox's calendar or a colleague's, attendees' answers. `outlook_find_time` suggests times when everyone is free, with required and optional people, a choice of rooms, working hours and days, and tentative time counted as busy or free. On Windows, meetings are created, sent, updated and cancelled, and one occurrence of a series can be changed on its own.
+
+### 🧹 Bulk changes, safely
+
+Mark read, flag, categorize, move and delete take up to 100 messages a call and answer per message. Move and delete take `dry_run` to list what each id is without changing anything, and more than 10 at once need `confirmed_count`, the number the user agreed to after seeing the list. Delete moves to Deleted Items and refuses what is already there, since that would be permanent.
+
+## ⚙️ Settings
 
 Environment variables for the server:
 
-- `OUTLOOK_MCP_ALLOW_SEND=1`: let the server send mail, meeting invitations,
-  updates, cancellations and answers. Off by default: the server then only
-  makes drafts and saves meetings, and the user sends them from Outlook.
-- `OUTLOOK_MCP_TOOLS=all`: list every tool instead of the three catalog tools.
-- `OUTLOOK_MCP_CONFIRM_OVER=10`: how many messages one move or delete may take
-  before it needs `confirmed_count` (the number of ids, given after the user
-  has seen the `dry_run` list and agreed). 0 asks every time.
+| Variable | What it does |
+|---|---|
+| `OUTLOOK_MCP_ALLOW_SEND=1` | Lets the server send mail, meeting invitations, updates, cancellations and answers. Off by default: the server then makes drafts and saves meetings, and you send them from Outlook. |
+| `OUTLOOK_MCP_TOOLS=all` | Lists every tool by itself instead of the three catalog tools. |
+| `OUTLOOK_MCP_CONFIRM_OVER=10` | How many messages one move or delete may take before it needs `confirmed_count`. 0 asks every time. |
 
-## Outlook's security prompts
+### The tool list: catalog mode
 
-Outlook guards its scripting against programs it doesn't trust. A prompt it
-shows blocks the call until someone answers it, so a call that runs into one
-waits and, after 60 s, fails with "Outlook did not answer". Answer the prompt
-in Outlook and try again.
+A client sends the description of every tool it lists with every request. By default the server lists three tools, and the model reaches the rest through them:
 
-**Windows (classic Outlook).** Outlook asks "A program is trying to access
-e-mail address information stored in Outlook" (or "...to send e-mail on your
-behalf") when a program reads addresses, the address book, or sends. It
-does this only when it doesn't consider the computer protected: see
-File > Options > Trust Center > Trust Center Settings > Programmatic Access.
+| Tool | What it does |
+|---|---|
+| `outlook_describe` | With no names, the list of all the tools, one line each. With names, their full description and arguments. |
+| `outlook_run` | Runs one tool: `{"tool": "outlook_list_messages", "params": {...}}`. |
+| `outlook_run_steps` | Runs several in order, in one call. |
 
-- **Antivirus status "Valid"** (the usual case with current Microsoft Defender
-  or a managed antivirus): no prompts. The test machine never showed one.
+The tools themselves are the same. What catalog mode gives up is per-tool control in the client: approving or blocking a tool by name applies to the three tools above rather than to each one. A client that relies on that sets `OUTLOOK_MCP_TOOLS=all`.
+
+### 🔒 Security
+
+The server runs on your computer with your permissions and talks to one local client over stdio; it opens no port and makes no network request of its own. Everything goes through the Outlook you have open.
+
+An AI using these tools can read your mail, calendar and contacts, and write drafts in your name. Text inside a message, an attachment or a web page can try to steer the AI, so check what it does with mail from people you don't know, keep sending off unless you need it, and approve its tool calls where that matters.
+
+## 🛡️ Outlook's security prompts
+
+Outlook guards its scripting against programs it doesn't trust. A prompt it shows blocks the call until someone answers it, so a call that runs into one waits and, after 60 s, fails with "Outlook did not answer". Answer the prompt in Outlook and try again.
+
+**Windows (classic Outlook).** Outlook asks "A program is trying to access e-mail address information stored in Outlook" (or "...to send e-mail on your behalf") when a program reads addresses, the address book, or sends. It does this only when it doesn't consider the computer protected: see File > Options > Trust Center > Trust Center Settings > Programmatic Access.
+
+- **Antivirus status "Valid"** (the usual case with current Microsoft Defender or a managed antivirus): no prompts.
 - **Otherwise** you can answer "Allow access for" up to 10 minutes each time.
-- To stop the prompts for good, Programmatic Access can be set to "Never warn
-  me about suspicious activity" (the option is editable only when Outlook runs
-  as administrator), or IT can set it by Group Policy (Microsoft's article
-  "Programmatic access security settings in Outlook"). On a work computer,
-  that is IT's decision: ask them rather than editing the registry.
+- To stop the prompts for good, Programmatic Access can be set to "Never warn me about suspicious activity" (editable only when Outlook runs as administrator), or IT can set it by Group Policy (Microsoft's article "Programmatic access security settings in Outlook"). On a work computer, that is IT's decision: ask them rather than editing the registry.
 
 **macOS (legacy Outlook).**
 
-- The first time the server runs, macOS asks whether the app it runs under
-  (the terminal or the MCP client) may control "Microsoft Outlook". Allow it;
-  it can be changed later in System Settings > Privacy & Security > Automation.
-- The first scripted send makes Outlook ask "A script is attempting to send a
-  message...". Answer it once with "Don't show this again" ticked.
+- The first time the server runs, macOS asks whether the app it runs under (the terminal or the MCP client) may control "Microsoft Outlook". Allow it; it can be changed later in System Settings > Privacy & Security > Automation.
+- The first scripted send makes Outlook ask "A script is attempting to send a message...". Answer it once with "Don't show this again" ticked.
 
-## Running it (development)
+## 🍎 Windows and macOS
 
-```
-uv sync
-uv run ms-outlook-mcp --check     # status as JSON, or why Outlook can't be reached
-uv run ms-outlook-mcp             # the MCP server, over stdio
-```
+The tools, their arguments and their answers are the same on both platforms. Legacy Outlook for Mac gives scripts less than classic Outlook on Windows, so these are Windows only, and the tool says so on the Mac:
 
-Open Outlook first: the server attaches to it and never starts it.
+- Making, changing or cancelling meetings with attendees (the Mac answers invitations, keeps its own appointments and reads free/busy)
+- One occurrence of a series on its own (the Mac changes the whole series)
+- Rules, the room list, and a person's job title, phones, manager and reports
+- Delayed delivery, receipts and sensitivity on drafts
 
-- Windows: "Outlook (classic)", not the new Outlook app.
-- macOS: legacy Outlook (Outlook > Legacy Outlook). The first message a script
-  sends makes Outlook ask whether to allow it; answer once.
+Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so there the tools say so. On the Mac, categories and signatures belong to the app, not to one account.
 
-Tools are offered through `outlook_describe`, `outlook_run` and
-`outlook_run_steps` (catalog mode). `OUTLOOK_MCP_TOOLS=all` registers each tool
-by itself instead.
+## 📚 Every Tool
 
-Tools so far:
+<details>
+<summary>All 61 tools, with their platform limits</summary>
 
 - `outlook_get_status`: which Outlook, its accounts and stores
-- `outlook_list_folders`: folder paths and types, counts on request; on
-  Windows the list is kept two minutes (`refresh` walks again), since a shared
-  mailbox takes seconds to walk
+- `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk
 - `outlook_list_messages`: a folder's messages, newest first, paged
-- `outlook_get_message`: one message in full (addresses, body, attachments,
-  meeting details); reading does not mark it read
-- `outlook_get_conversation`: a message's whole thread from every folder,
-  oldest first, each message with only the text it added (quotes cut off)
-- `outlook_search_messages`: by text, subject, sender, dates, unread,
-  attachments, category; in a folder, its subfolders or a whole store
+- `outlook_get_message`: one message in full (addresses, body, attachments, meeting details); reading does not mark it read
+- `outlook_get_conversation`: a message's whole thread from every folder, oldest first, each message with only the text it added
+- `outlook_search_messages`: by text, subject, sender, dates, unread, attachments, category; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer
-- `outlook_save_message`: a whole message to a file: .msg (Windows), .eml
-  (Mac), or HTML, text or PDF with its From/To/Subject lines (PDF through Word
-  on Windows, through macOS's own text engine on the Mac)
-- `outlook_read_attachment`: one attachment read in place, nothing saved: the
-  text of a PDF, Word, Excel, PowerPoint, mail (.eml; .msg and attached
-  Outlook items on Windows), HTML, RTF or text file, in parts when it is long;
-  a picture (PNG, JPEG, GIF, WebP up to 3.7 MB) comes back as a picture.
-  Scanned PDFs have no text to read, and old .doc/.xls/.ppt files are refused
-- `outlook_create_drafts`: mail merge: one draft per row of a list (rows, a
-  CSV file or an Excel workbook), `{{column}}` placeholders in the subject and
-  text, per-row attachments; every row is checked before any draft is made,
-  and `preview` shows the first three without making them
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: make drafts only
-  (Windows also: delayed delivery `send_at`, read and delivery receipts,
-  sensitivity, on new drafts and with `outlook_update_draft`). A read receipt
-  is only asked for: whether one comes back is up to the reader's Outlook
-  (legacy Outlook for Mac sends none, and Exchange does not send one for it)
-  A `signature` (a name, or "default" on Windows) goes below your text;
-  paragraphs that start in Hebrew or Arabic are set right to left; drafts
-  use Outlook's own fonts
-- `outlook_update_draft`: changes an unsent draft: subject, recipients,
-  importance, attachments, and the body, a few words at a time (`edits`, which
-  keep the quoted original, the signature and the formatting) or whole
-- `outlook_send_draft`: sends a draft, and only when the server runs with
-  `OUTLOOK_MCP_ALLOW_SEND=1`; otherwise the user sends it from Outlook
+- `outlook_save_message`: a whole message to a file: .msg (Windows), .eml (Mac), or HTML, text or PDF with its From/To/Subject lines
+- `outlook_read_attachment`: one attachment read in place, nothing saved
+- `outlook_create_drafts`: mail merge, one draft per row of a list, CSV file or Excel workbook
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: drafts only (Windows also: delayed delivery `send_at`, read and delivery receipts, sensitivity). A read receipt is only asked for: whether one comes back is up to the reader's Outlook
+- `outlook_update_draft`: changes an unsent draft: subject, recipients, importance, attachments, and the body, a few words at a time or whole
+- `outlook_send_draft`: sends a draft, only with `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
-- `outlook_list_events`, `outlook_get_event`: a calendar's events in a time
-  range (each occurrence on its own on Windows) and one event in full, with the
-  attendees' answers; a shared mailbox's calendar, or (Windows) a colleague's
-  if they shared it
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`:
-  appointments, and on Windows meetings with attendees, rooms and recurrence;
-  a meeting is saved, not sent. On Windows each occurrence listed has its own
-  id (`<series_id>@<time>`): with it, a change or deletion touches that
-  occurrence only; with `series_id`, the whole series. Outlook for Mac gives
-  scripts the whole series only
-- `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the
-  invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
-- `outlook_respond_to_meeting`: accept, tentative or decline, by the event or
-  the invitation; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
+- `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`)
+- `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
+- `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
-- `outlook_find_time`: meeting times that suit everyone: required and
-  optional people, a choice of rooms, working hours and days (set them for a
-  Sunday-to-Thursday week), tentative time counted as busy or free; a few
-  suggestions a day, spread over it
+- `outlook_find_time`: meeting times that suit everyone
 - `outlook_list_rooms` (Windows): the address book's room list
-- `outlook_find_people`, `outlook_get_person`: the organization's address book
-  and your contacts; a person's job title, department, phones, manager and
-  reports (Windows), a group's members (both)
-- `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`,
-  `outlook_update_contact`, `outlook_delete_contact`: your own contacts
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`,
-  `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a
-  call, answered per message; delete only moves to Deleted Items and refuses
-  what is already there (that would be permanent). Move and delete take
-  `dry_run` to list what each id is without changing anything, and need
-  `confirmed_count` for more than 10 messages at once (see Settings)
-- `outlook_list_categories`, `outlook_create_category`,
-  `outlook_update_category`, `outlook_delete_category`: on the Mac a rename
-  or deletion reaches the messages too; on Windows messages keep the old name
-- `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`:
-  mail folders you made; Outlook's own folders are refused
-- `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on
-  or off, schedule, replies inside and outside; classic Outlook on Windows
-  gives scripts no working way to them, so there they say so
-- `outlook_list_rules`, `outlook_create_rule`, `outlook_update_rule`,
-  `outlook_enable_rule`, `outlook_delete_rule` (Windows): incoming-mail rules
-  (from, subject, body, sent to, attachment -> move, copy, categories,
-  delete, stop); an update changes only the parts given and keeps the rest
+- `outlook_find_people`, `outlook_get_person`: the organization's address book and your contacts; a person's details (Windows), a group's members (both)
+- `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: your own contacts
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a call, answered per message
+- `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: on the Mac a rename or deletion reaches the messages too; on Windows messages keep the old name
+- `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: mail folders you made; Outlook's own folders are refused
+- `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on or off, schedule, replies inside and outside
+- `outlook_list_rules`, `outlook_create_rule`, `outlook_update_rule`, `outlook_enable_rule`, `outlook_delete_rule` (Windows): incoming-mail rules
 - `outlook_list_signatures`, `outlook_get_signature`, `outlook_create_signature`
-- `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`,
-  `outlook_update_task` (also marks done), `outlook_delete_task`
+- `outlook_list_tasks`, `outlook_get_task`, `outlook_create_task`, `outlook_update_task` (also marks done), `outlook_delete_task`
 
-On the Mac, legacy Outlook's scripting cannot send invitations, so making,
-changing or cancelling meetings with attendees is Windows only; the Mac answers
-invitations, keeps its own appointments and reads free/busy.
+</details>
 
-## Credits and licence
+## 🤝 Contributing
 
-The structure and conventions (catalog mode, the offline bundle, the probe
-notes) follow [ppt-mcp](https://github.com/ykuwai/ppt-mcp) and
-[ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) by ykuwai. This project
-is not affiliated with Microsoft. MIT licence: see [LICENSE](LICENSE).
+Issues and pull requests are welcome. Tests run without Outlook:
+
+```bash
+uv sync
+uv run pytest
+```
+
+`uv run ms-outlook-mcp --check` shows what the server sees in your Outlook. What was measured on real Outlook, platform by platform, is in [docs/PROBES.md](docs/PROBES.md).
+
+## 📄 License
+
+MIT: see [LICENSE](LICENSE).
+
+## 🙏 Credits
+
+The structure and conventions (catalog mode, the offline bundle, the probe notes) follow [ppt-mcp](https://github.com/ykuwai/ppt-mcp) and [ms-word-mcp](https://github.com/ykuwai/ms-word-mcp) by ykuwai. This project is not affiliated with Microsoft; Outlook is a trademark of Microsoft.
