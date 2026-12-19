@@ -226,7 +226,7 @@ uv sync
 | 变量 | 作用 |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | 允许服务器发送邮件、会议邀请、更新、取消和答复。默认关闭：此时服务器只生成草稿和保存会议，由你在 Outlook 中发送。 |
-| `OUTLOOK_MCP_TOOLS=all` | 单独列出每个工具，而不是三个目录工具。 |
+| `OUTLOOK_TOOL_MODE=full` | 单独列出每个工具，而不是三个目录工具。 |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | 一次移动或删除最多可处理多少封邮件，超过后需要 `confirmed_count`。设为 0 则每次都询问。 |
 
 ### 工具列表：目录模式
@@ -239,7 +239,7 @@ uv sync
 | `outlook_run` | 运行一个工具：`{"tool": "outlook_list_messages", "params": {...}}`。 |
 | `outlook_run_steps` | 在一次调用中按顺序运行多个工具。 |
 
-工具本身完全相同。目录模式放弃的是在客户端中按工具控制的能力：按名称批准或禁止某个工具，只作用于上面这三个工具，而不是每个工具。依赖这种控制的客户端可设置 `OUTLOOK_MCP_TOOLS=all`。
+工具本身完全相同。目录模式放弃的是在客户端中按工具控制的能力：按名称批准或禁止某个工具，只作用于上面这三个工具，而不是每个工具。依赖这种控制的客户端可设置 `OUTLOOK_TOOL_MODE=full`。
 
 ### 🔒 安全
 

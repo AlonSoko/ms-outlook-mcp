@@ -4,10 +4,11 @@ Classic Outlook on Windows through COM, legacy Outlook on macOS through Apple
 Events. It never talks to a mail server itself: it reaches what the signed-in
 Outlook reaches.
 
-Two ways to offer the tools (OUTLOOK_MCP_TOOLS):
+Two ways to offer the tools (OUTLOOK_TOOL_MODE, as ppt-mcp's PPT_TOOL_MODE and
+ms-word-mcp's WORD_TOOL_MODE):
 - "catalog" (default): three tools, outlook_describe, outlook_run and
   outlook_run_steps, which reach every tool. Keeps the client's tool list short.
-- "all": every tool registered as itself.
+- "full": every tool registered as itself.
 """
 
 from __future__ import annotations
@@ -155,16 +156,38 @@ def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
     return out
 
 
+MODE_ENV = "OUTLOOK_TOOL_MODE"
+# The setting's name and its "all" value before 0.5.0. A configuration written
+# for them keeps working, with a warning that names the new spelling.
+OLD_MODE_ENV = "OUTLOOK_MCP_TOOLS"
+
+
+def tool_mode(mode: str | None = None) -> str:
+    """'catalog' or 'full', from the argument or the environment."""
+    name = MODE_ENV
+    if mode is None:
+        mode = os.environ.get(MODE_ENV)
+        if mode is None and os.environ.get(OLD_MODE_ENV) is not None:
+            name, mode = OLD_MODE_ENV, os.environ[OLD_MODE_ENV]
+    given = mode = (mode or "catalog").strip().lower()
+    if mode == "all":
+        mode = "full"
+    if mode not in ("catalog", "full"):
+        raise SystemExit(f"{name} must be 'catalog' or 'full', not {given!r}.")
+    if (name, given) != (MODE_ENV, mode):
+        logger.warning("%s=%s is now %s=%s; the old spelling still works for now.",
+                       name, given, MODE_ENV, mode)
+    return mode
+
+
 def build(mode: str | None = None) -> Server:
-    mode = (mode or os.environ.get("OUTLOOK_MCP_TOOLS") or "catalog").strip().lower()
-    if mode not in ("catalog", "all"):
-        raise SystemExit(f"OUTLOOK_MCP_TOOLS must be 'catalog' or 'all', not {mode!r}.")
+    mode = tool_mode(mode)
     server = Server("outlook", instructions=INSTRUCTIONS)
     # The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
     # argument, so it is set where both lines keep it: on the low-level server.
     (getattr(server, "_lowlevel_server", None) or server._mcp_server).version = __version__
 
-    if mode == "all":
+    if mode == "full":
         for t in TOOLS.values():
             server.add_tool(_direct(t.name, t.params), name=t.name, description=t.description,
                             annotations=ToolAnnotations(readOnlyHint=t.read_only))

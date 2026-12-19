@@ -226,7 +226,7 @@ Environment variables for the server:
 | Variable | What it does |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Lets the server send mail, meeting invitations, updates, cancellations and answers. Off by default: the server then makes drafts and saves meetings, and you send them from Outlook. |
-| `OUTLOOK_MCP_TOOLS=all` | Lists every tool by itself instead of the three catalog tools. |
+| `OUTLOOK_TOOL_MODE=full` | Lists every tool by itself instead of the three catalog tools. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | How many messages one move or delete may take before it needs `confirmed_count`. 0 asks every time. |
 
 ### The tool list: catalog mode
@@ -239,7 +239,7 @@ A client sends the description of every tool it lists with every request. By def
 | `outlook_run` | Runs one tool: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Runs several in order, in one call. |
 
-The tools themselves are the same. What catalog mode gives up is per-tool control in the client: approving or blocking a tool by name applies to the three tools above rather than to each one. A client that relies on that sets `OUTLOOK_MCP_TOOLS=all`.
+The tools themselves are the same. What catalog mode gives up is per-tool control in the client: approving or blocking a tool by name applies to the three tools above rather than to each one. A client that relies on that sets `OUTLOOK_TOOL_MODE=full`.
 
 ### 🔒 Security
 

@@ -12,7 +12,7 @@ Everything the server needs is in this folder: Python 3.12 for Apple silicon
 
 Catalog mode is the default: three tools are listed (outlook_describe,
 outlook_run, outlook_run_steps) and the other @TOOLS@ are reached through them.
-OUTLOOK_MCP_TOOLS=all lists every tool.
+OUTLOOK_TOOL_MODE=full lists every tool.
 
 
 Install
@@ -76,7 +76,7 @@ entry).
   OUTLOOK_MCP_ALLOW_SEND=1   let the server send mail and answers to
                              invitations. Off by default: the server makes
                              drafts, and you send them from Outlook.
-  OUTLOOK_MCP_TOOLS=all      list every tool instead of the catalog's three
+  OUTLOOK_TOOL_MODE=full     list every tool instead of the catalog's three
 @CONFIRM@
 
 What it does

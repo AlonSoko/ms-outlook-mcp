@@ -226,7 +226,7 @@ Variables d'environnement du serveur :
 | Variable | Rôle |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Autorise le serveur à envoyer du courrier, des invitations à des réunions, des mises à jour, des annulations et des réponses. Désactivé par défaut : le serveur crée alors des brouillons et enregistre les réunions, et c'est vous qui les envoyez depuis Outlook. |
-| `OUTLOOK_MCP_TOOLS=all` | Liste chaque outil individuellement au lieu des trois outils du catalogue. |
+| `OUTLOOK_TOOL_MODE=full` | Liste chaque outil individuellement au lieu des trois outils du catalogue. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Nombre de messages qu'un déplacement ou une suppression peut traiter avant d'exiger `confirmed_count`. 0 demande à chaque fois. |
 
 ### La liste des outils : mode catalogue
@@ -239,7 +239,7 @@ Un client envoie, avec chaque requête, la description de chaque outil qu'il lis
 | `outlook_run` | Exécute un outil : `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | En exécute plusieurs dans l'ordre, en un seul appel. |
 
-Les outils eux-mêmes sont identiques. Ce que le mode catalogue sacrifie, c'est le contrôle outil par outil dans le client : approuver ou bloquer un outil par son nom s'applique aux trois outils ci-dessus plutôt qu'à chacun. Un client qui en dépend définit `OUTLOOK_MCP_TOOLS=all`.
+Les outils eux-mêmes sont identiques. Ce que le mode catalogue sacrifie, c'est le contrôle outil par outil dans le client : approuver ou bloquer un outil par son nom s'applique aux trois outils ci-dessus plutôt qu'à chacun. Un client qui en dépend définit `OUTLOOK_TOOL_MODE=full`.
 
 ### 🔒 Sécurité
 

@@ -31,8 +31,8 @@ from @MODULE@.tools import SEND_ENV, TOOLS, call, sending_allowed  # noqa: E402
 
 step("server", lambda: f"@NAME@ {@MODULE@.__version__}, {len(TOOLS)} tools")
 step("tool list", lambda: (
-    "every tool listed (OUTLOOK_MCP_TOOLS=all)"
-    if os.environ.get("OUTLOOK_MCP_TOOLS", "").strip().lower() == "all"
+    "every tool listed (OUTLOOK_TOOL_MODE=full)"
+    if server.tool_mode() == "full"
     else "catalog mode (the default): outlook_describe, outlook_run, outlook_run_steps"))
 step("server builds", lambda: type(server.build()).__name__ + " ready")
 step("sending", lambda: f"allowed ({SEND_ENV}=1)" if sending_allowed()

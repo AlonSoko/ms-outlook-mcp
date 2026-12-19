@@ -226,7 +226,7 @@ uv sync
 | 變數 | 作用 |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | 容許伺服器寄郵件、會議邀請、更新、取消同回覆。預設係關：咁伺服器只會整草稿同儲存會議，由你自己喺 Outlook 寄出。 |
-| `OUTLOOK_MCP_TOOLS=all` | 逐個工具獨立列出，而唔係用三個目錄工具。 |
+| `OUTLOOK_TOOL_MODE=full` | 逐個工具獨立列出，而唔係用三個目錄工具。 |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | 一次搬或者刪除最多可以處理幾多封郵件，超過就要 `confirmed_count`。設做 0 就次次都問。 |
 
 ### 工具清單：目錄模式
@@ -239,7 +239,7 @@ uv sync
 | `outlook_run` | 執行一個工具：`{"tool": "outlook_list_messages", "params": {...}}`。 |
 | `outlook_run_steps` | 一次呼叫入面按次序執行幾個工具。 |
 
-啲工具本身完全一樣。目錄模式犧牲咗嘅，係喺用戶端逐個工具控制嘅能力：按名批准或者封鎖某個工具，只會作用喺上面三個工具，而唔係每個工具。靠呢種控制嘅用戶端可以設定 `OUTLOOK_MCP_TOOLS=all`。
+啲工具本身完全一樣。目錄模式犧牲咗嘅，係喺用戶端逐個工具控制嘅能力：按名批准或者封鎖某個工具，只會作用喺上面三個工具，而唔係每個工具。靠呢種控制嘅用戶端可以設定 `OUTLOOK_TOOL_MODE=full`。
 
 ### 🔒 安全
 

@@ -139,9 +139,45 @@ def test_catalog_mode_offers_three_tools_and_reaches_all():
     assert set(detail["arguments"]) == {"folder", "limit", "offset", "unread_only"}
 
 
-def test_all_mode_registers_every_tool():
-    names = {t.name for t in asyncio.run(build("all").list_tools())}
+def test_full_mode_registers_every_tool():
+    names = {t.name for t in asyncio.run(build("full").list_tools())}
     assert names == set(TOOLS)
+
+
+def test_the_tool_mode_comes_from_outlook_tool_mode(monkeypatch):
+    from ms_outlook_mcp.server import tool_mode
+
+    monkeypatch.delenv("OUTLOOK_MCP_TOOLS", raising=False)
+    monkeypatch.delenv("OUTLOOK_TOOL_MODE", raising=False)
+    assert tool_mode() == "catalog"
+    monkeypatch.setenv("OUTLOOK_TOOL_MODE", " Full ")
+    assert tool_mode() == "full"
+    monkeypatch.setenv("OUTLOOK_TOOL_MODE", "everything")
+    with pytest.raises(SystemExit, match="OUTLOOK_TOOL_MODE must be 'catalog' or 'full'"):
+        tool_mode()
+
+
+def test_the_old_setting_still_works_with_a_warning(monkeypatch, caplog):
+    """OUTLOOK_MCP_TOOLS=all was the spelling up to 0.4.x."""
+    from ms_outlook_mcp.server import tool_mode
+
+    monkeypatch.delenv("OUTLOOK_TOOL_MODE", raising=False)
+    monkeypatch.setenv("OUTLOOK_MCP_TOOLS", "all")
+    with caplog.at_level("WARNING", logger="ms-outlook-mcp"):
+        assert tool_mode() == "full"
+    assert "OUTLOOK_MCP_TOOLS=all is now OUTLOOK_TOOL_MODE=full" in caplog.text
+    monkeypatch.setenv("OUTLOOK_MCP_TOOLS", "catalog")
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="ms-outlook-mcp"):
+        assert tool_mode() == "catalog"
+    assert "OUTLOOK_MCP_TOOLS=catalog is now OUTLOOK_TOOL_MODE=catalog" in caplog.text
+    monkeypatch.setenv("OUTLOOK_MCP_TOOLS", "nope")
+    with pytest.raises(SystemExit, match="OUTLOOK_MCP_TOOLS must be"):
+        tool_mode()
+    monkeypatch.setenv("OUTLOOK_MCP_TOOLS", "all")
+    # The new name wins when both are set.
+    monkeypatch.setenv("OUTLOOK_TOOL_MODE", "catalog")
+    assert tool_mode() == "catalog"
 
 
 def test_run_returns_results_and_readable_errors(fake):
@@ -175,7 +211,7 @@ def test_unexpected_errors_keep_outlooks_words():
     assert unexpected(KeyError("x")) == "Outlook reported: KeyError: 'x'"
 
 
-@pytest.mark.parametrize("mode", ["catalog", "all"])
+@pytest.mark.parametrize("mode", ["catalog", "full"])
 def test_the_handshake_names_the_package_version(mode):
     from ms_outlook_mcp import __version__
 
