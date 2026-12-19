@@ -226,7 +226,7 @@ Variabili d'ambiente del server:
 | Variabile | Cosa fa |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Consente al server di inviare posta, inviti a riunioni, aggiornamenti, annullamenti e risposte. Disattivata per impostazione predefinita: il server allora crea bozze e salva le riunioni, e sei tu a inviarle da Outlook. |
-| `OUTLOOK_MCP_TOOLS=all` | Elenca ogni strumento singolarmente invece dei tre strumenti del catalogo. |
+| `OUTLOOK_TOOL_MODE=full` | Elenca ogni strumento singolarmente invece dei tre strumenti del catalogo. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Quanti messaggi può coinvolgere un singolo spostamento o eliminazione prima di richiedere `confirmed_count`. 0 chiede conferma ogni volta. |
 
 ### L'elenco degli strumenti: modalità catalogo
@@ -239,7 +239,7 @@ Un client invia la descrizione di ogni strumento che elenca a ogni richiesta. Pe
 | `outlook_run` | Esegue uno strumento: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Ne esegue diversi in ordine, in una sola chiamata. |
 
-Gli strumenti in sé sono gli stessi. Ciò a cui la modalità catalogo rinuncia è il controllo per singolo strumento nel client: approvare o bloccare uno strumento per nome vale per i tre strumenti qui sopra anziché per ciascuno. Un client che si basa su questo imposta `OUTLOOK_MCP_TOOLS=all`.
+Gli strumenti in sé sono gli stessi. Ciò a cui la modalità catalogo rinuncia è il controllo per singolo strumento nel client: approvare o bloccare uno strumento per nome vale per i tre strumenti qui sopra anziché per ciascuno. Un client che si basa su questo imposta `OUTLOOK_TOOL_MODE=full`.
 
 ### 🔒 Sicurezza
 

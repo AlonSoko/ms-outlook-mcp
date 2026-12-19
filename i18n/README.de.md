@@ -226,7 +226,7 @@ Umgebungsvariablen für den Server:
 | Variable | Wirkung |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Erlaubt dem Server, E-Mails, Besprechungseinladungen, Aktualisierungen, Absagen und Antworten zu senden. Standardmäßig aus: Der Server erstellt dann Entwürfe und speichert Besprechungen, und Sie senden sie aus Outlook. |
-| `OUTLOOK_MCP_TOOLS=all` | Listet jedes Tool einzeln statt der drei Katalog-Tools. |
+| `OUTLOOK_TOOL_MODE=full` | Listet jedes Tool einzeln statt der drei Katalog-Tools. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Wie viele Nachrichten ein Verschieben oder Löschen umfassen darf, bevor es `confirmed_count` braucht. 0 fragt jedes Mal. |
 
 ### Die Tool-Liste: Katalogmodus
@@ -239,7 +239,7 @@ Ein Client sendet mit jeder Anfrage die Beschreibung jedes Tools, das er auflist
 | `outlook_run` | Führt ein Tool aus: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Führt mehrere nacheinander in einem Aufruf aus. |
 
-Die Tools selbst sind dieselben. Was der Katalogmodus aufgibt, ist die Steuerung pro Tool im Client: Ein Tool per Name freizugeben oder zu sperren, gilt für die drei Tools oben statt für jedes einzelne. Ein Client, der darauf angewiesen ist, setzt `OUTLOOK_MCP_TOOLS=all`.
+Die Tools selbst sind dieselben. Was der Katalogmodus aufgibt, ist die Steuerung pro Tool im Client: Ein Tool per Name freizugeben oder zu sperren, gilt für die drei Tools oben statt für jedes einzelne. Ein Client, der darauf angewiesen ist, setzt `OUTLOOK_TOOL_MODE=full`.
 
 ### 🔒 Sicherheit
 

@@ -226,7 +226,7 @@ Variables de entorno del servidor:
 | Variable | Qué hace |
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Permite que el servidor envíe correo, invitaciones a reuniones, actualizaciones, cancelaciones y respuestas. Desactivado de forma predeterminada: el servidor entonces crea borradores y guarda las reuniones, y tú las envías desde Outlook. |
-| `OUTLOOK_MCP_TOOLS=all` | Lista cada herramienta por separado en lugar de las tres herramientas del catálogo. |
+| `OUTLOOK_TOOL_MODE=full` | Lista cada herramienta por separado en lugar de las tres herramientas del catálogo. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Cuántos mensajes puede abarcar un movimiento o una eliminación antes de necesitar `confirmed_count`. 0 pregunta siempre. |
 
 ### La lista de herramientas: modo catálogo
@@ -239,7 +239,7 @@ Un cliente envía la descripción de cada herramienta que lista con cada petici�
 | `outlook_run` | Ejecuta una herramienta: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Ejecuta varias en orden, en una sola llamada. |
 
-Las herramientas en sí son las mismas. Lo que se pierde en modo catálogo es el control por herramienta en el cliente: aprobar o bloquear una herramienta por su nombre se aplica a las tres herramientas de arriba y no a cada una. Un cliente que depende de eso define `OUTLOOK_MCP_TOOLS=all`.
+Las herramientas en sí son las mismas. Lo que se pierde en modo catálogo es el control por herramienta en el cliente: aprobar o bloquear una herramienta por su nombre se aplica a las tres herramientas de arriba y no a cada una. Un cliente que depende de eso define `OUTLOOK_TOOL_MODE=full`.
 
 ### 🔒 Seguridad
 
