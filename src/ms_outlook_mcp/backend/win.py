@@ -1125,7 +1125,7 @@ class WinBackend:
                                "changed. outlook_find_people looks people up; leave "
                                "address_book_only out to invite an outside address.")
 
-    def _attendee(self, r) -> dict[str, Any]:
+    def _attendee(self, r, members: bool = True) -> dict[str, Any]:
         """One attendee: name, address, required/optional/room, and what is
         behind the address: a mailbox, room or group in the address book (a
         group with its member count), a contact, or an outside address Outlook
@@ -1139,7 +1139,7 @@ class WinBackend:
         else:
             e = r.AddressEntry
             out["kind"] = self._kind(e)
-            if out["kind"] == "group":
+            if out["kind"] == "group" and members:
                 try:
                     dl = e.GetExchangeDistributionList()
                     members = dl.GetExchangeDistributionListMembers() if dl is not None else e.Members
@@ -1220,14 +1220,16 @@ class WinBackend:
             r = a.Recipients.Add(parse_recipient(text)[1])
             r.Type = kind
 
-    def _event_result(self, a, note: str | None = None) -> dict[str, Any]:
+    def _event_result(self, a, note: str | None = None, invited: bool = False) -> dict[str, Any]:
+        """`invited`: this call invited people, so their groups are counted and
+        outside addresses get a note; otherwise only what each attendee is."""
         unresolved = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
         out = self._event_row(a)
         out["calendar"] = path_of(self._event_folder(a))
         from . import OUTSIDE_NOTE
-        out["attendees"] = [self._attendee(r) for r in a.Recipients]
+        out["attendees"] = [self._attendee(r, members=invited) for r in a.Recipients]
         outside = [x["email"] or x["name"] for x in out["attendees"] if x["kind"] == "outside address"]
-        if outside:
+        if outside and invited:
             out["outside_addresses_note"] = OUTSIDE_NOTE.format(who=", ".join(outside))
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
         if out["categories"]:
@@ -1258,7 +1260,7 @@ class WinBackend:
             self._recur(a, p.recurrence, p.start)
         a.Save()
         out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
-                                 if meeting else None)
+                                 if meeting else None, invited=meeting)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
         return out
@@ -1306,8 +1308,6 @@ class WinBackend:
             a.Save()
             return self._event_result(a, INVITED_NOTE)
         self._own(p.id, a)  # yours (0, 1); anything else is refused
-        if p.address_book_only:
-            self._check_in_address_book(p.add_attendees)
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
@@ -1325,6 +1325,8 @@ class WinBackend:
             if not idx:
                 raise OutlookError(f"{who!r} is not an attendee; nothing was changed.")
             gone.append(idx[0])
+        if p.address_book_only:
+            self._check_in_address_book(adding)
         self._apply_fields(a, p)
         if adding:
             a.MeetingStatus = 1
@@ -1334,7 +1336,7 @@ class WinBackend:
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
-        return self._event_result(a, note)
+        return self._event_result(a, note, invited=bool(adding))
 
     def send_meeting(self, id: str) -> dict[str, Any]:
         a = self._own(id)

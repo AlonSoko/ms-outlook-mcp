@@ -173,7 +173,7 @@ def win_backend(appt, applied):
     b._appointment = lambda id: appt
     b._check_categories = lambda names: list(names)
     b._apply_fields = lambda a, p: applied.append(p)
-    b._event_result = lambda a, note=None: {"note": note}
+    b._event_result = lambda a, note=None, invited=False: {"note": note}
     return b
 
 
@@ -300,3 +300,57 @@ def test_reach_counts_people_rooms_groups_and_outside_addresses():
                    "groups": [{"name": "Team", "email": "team@example.com", "members": 9}],
                    "outside_addresses": ["x@example.org"]}
     assert reach([]) == {"people": 0, "rooms": 0}
+
+
+class FakeEntry:
+    def __init__(self, user_type, kind_name="Ben", typ="EX", members=None):
+        self.AddressEntryUserType, self.Type, self.Name = user_type, typ, kind_name
+        self._members = members
+
+    def GetExchangeDistributionList(self):
+        if self._members is None:
+            return None
+        n = self._members
+        return type("DL", (), {"GetExchangeDistributionListMembers": lambda _s: type("M", (), {"Count": n})()})()
+
+
+class FakeRecipient:
+    def __init__(self, entry, resolved=True, typ=1, name="Ben", email="ben@example.com"):
+        self.AddressEntry, self.Resolved, self.Type, self.Name, self._email = entry, resolved, typ, name, email
+
+    def Resolve(self):
+        return self.Resolved
+
+
+def win_people():
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+    b._person = lambda r: {"name": r.Name, "email": r._email}
+    b._kind = staticmethod(lambda e: "group" if e.AddressEntryUserType == 1 else "person")
+    return b
+
+
+def test_windows_attendee_kinds():
+    b = win_people()
+    assert b._attendee(FakeRecipient(FakeEntry(0)))["kind"] == "person"
+    assert b._attendee(FakeRecipient(FakeEntry(30, typ="SMTP"), email="x@example.org"))["kind"] == "outside address"
+    nobody = b._attendee(FakeRecipient(None, resolved=False, name="Nobody", email=""))
+    assert nobody["kind"] == "unresolved" and nobody["email"] is None
+    group = b._attendee(FakeRecipient(FakeEntry(1, members=9), name="Team"))
+    assert group["kind"] == "group" and group["members"] == 9
+    assert "members" not in b._attendee(FakeRecipient(FakeEntry(1, members=9)), members=False)
+
+
+def test_windows_address_book_only_refuses_before_any_change():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied, added = FakeAppointment(1), [], []
+    b = win_backend(appt, applied)
+    b._add_attendees = lambda a, people, kind: added.append(people)
+    outside = FakeRecipient(FakeEntry(30, typ="SMTP"))
+    b.session = lambda: type("S", (), {"CreateRecipient": lambda _s, text: outside})()
+    with pytest.raises(OutlookError, match="Not in the address book: 'x@example.org' \\(outside address\\); nothing was changed"):
+        b.update_event(UpdateEvent(id="1", location="Room 2", add_attendees=["x@example.org"], address_book_only=True))
+    assert not applied and not added and not appt.saved
+    # added and removed in one call: nothing to check, nothing refused
+    b.update_event(UpdateEvent(id="1", add_attendees=["x@example.org"], remove_attendees=["x@example.org"], address_book_only=True))
+    assert added == [] and appt.saved
