@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook geöffnet und angemeldet: Der Server verbindet sich damit und startet es nie selbst
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (oder Python 3.10 oder neuer)
 
-Unter macOS löst der erste Aufruf die Automatisierungsabfrage des Systems aus: Erlauben Sie der App, unter der der Server läuft, Microsoft Outlook zu steuern. Siehe [Outlooks Sicherheitsabfragen](#-outlooks-sicherheitsabfragen).
+Unter macOS löst der erste Aufruf die Automatisierungsabfrage des Systems aus: Erlauben Sie der App, unter der der Server läuft, Microsoft Outlook zu steuern. Siehe [Outlooks Sicherheitsabfragen](#️-outlooks-sicherheitsabfragen).
 
 ## 🚀 Erste Schritte
 

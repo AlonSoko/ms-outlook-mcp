@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook ouvert et connecté : le serveur s'y attache et ne le lance jamais
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou Python 3.10 ou ultérieur)
 
-Sous macOS, le premier appel déclenche la demande d'autorisation d'automatisation du système : autorisez l'application sous laquelle tourne le serveur à contrôler Microsoft Outlook. Voir [Alertes de sécurité d'Outlook](#-alertes-de-sécurité-doutlook).
+Sous macOS, le premier appel déclenche la demande d'autorisation d'automatisation du système : autorisez l'application sous laquelle tourne le serveur à contrôler Microsoft Outlook. Voir [Alertes de sécurité d'Outlook](#️-alertes-de-sécurité-doutlook).
 
 ## 🚀 Prise en main
 

@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook aperto e con l'accesso eseguito: il server vi si collega e non lo avvia mai
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (oppure Python 3.10 o successivo)
 
-Su macOS la prima chiamata fa comparire la richiesta di automazione del sistema: consenti all'app con cui viene eseguito il server di controllare Microsoft Outlook. Vedi [Avvisi di sicurezza di Outlook](#-avvisi-di-sicurezza-di-outlook).
+Su macOS la prima chiamata fa comparire la richiesta di automazione del sistema: consenti all'app con cui viene eseguito il server di controllare Microsoft Outlook. Vedi [Avvisi di sicurezza di Outlook](#️-avvisi-di-sicurezza-di-outlook).
 
 ## 🚀 Per iniziare
 

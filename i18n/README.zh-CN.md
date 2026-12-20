@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook 已打开并登录：服务器会连接到它，但从不启动它
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（或 Python 3.10 及以上版本）
 
-在 macOS 上，第一次调用时系统会弹出自动化授权提示：请允许运行服务器的应用控制 Microsoft Outlook。参见 [Outlook 的安全提示](#-outlook-的安全提示)。
+在 macOS 上，第一次调用时系统会弹出自动化授权提示：请允许运行服务器的应用控制 Microsoft Outlook。参见 [Outlook 的安全提示](#️-outlook-的安全提示)。
 
 ## 🚀 快速开始
 

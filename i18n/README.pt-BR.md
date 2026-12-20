@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - O Outlook aberto e conectado: o servidor se conecta a ele e nunca o inicia
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou Python 3.10 ou posterior)
 
-No macOS, a primeira chamada dispara o aviso de automação do sistema: permita que o app em que o servidor roda controle o Microsoft Outlook. Veja [Avisos de segurança do Outlook](#-avisos-de-segurança-do-outlook).
+No macOS, a primeira chamada dispara o aviso de automação do sistema: permita que o app em que o servidor roda controle o Microsoft Outlook. Veja [Avisos de segurança do Outlook](#️-avisos-de-segurança-do-outlook).
 
 ## 🚀 Primeiros passos
 

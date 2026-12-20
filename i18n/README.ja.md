@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook が起動してサインインしていること。サーバーは起動中の Outlook に接続するだけで、起動はしません
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（または Python 3.10 以降）
 
-macOS では、最初の呼び出しでシステムのオートメーションの確認が出ます。サーバーを動かしているアプリに Microsoft Outlook の制御を許可してください。[Outlook のセキュリティ確認](#-outlook-のセキュリティ確認) を参照してください。
+macOS では、最初の呼び出しでシステムのオートメーションの確認が出ます。サーバーを動かしているアプリに Microsoft Outlook の制御を許可してください。[Outlook のセキュリティ確認](#️-outlook-のセキュリティ確認) を参照してください。
 
 ## 🚀 はじめかた
 
