@@ -974,6 +974,7 @@ class MacBackend:
         cats = self._precheck(p)  # everything that can be refused, before the first change
         detach = self._attachment_picks(ev, p.remove_attachments)
         self._add_files(ev, p.add_attachments)  # what can still fail, undone if it does
+        # From here on nothing is refused: only an unexpected Outlook error can stop it.
         for _, a in reversed(detach):  # from the end: Outlook's references are by position
             a.delete()
         self._set_fields(ev, p, cats)

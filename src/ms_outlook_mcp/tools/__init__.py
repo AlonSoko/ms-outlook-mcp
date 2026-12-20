@@ -681,7 +681,7 @@ class UpdateEvent(EventFields):
     remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
-    remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first).")
+    remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first). A name of digits only is read as an index.")
 
     @field_validator("remove_attachments", mode="before")
     @classmethod
@@ -693,7 +693,7 @@ class UpdateEvent(EventFields):
         for x in v:
             if isinstance(x, bool):
                 raise ValueError("give a file name or a number from outlook_get_event, not true/false")
-            out.append(int(x) if isinstance(x, str) and x.strip().isdigit() else x)
+            out.append(int(x) if isinstance(x, str) and x.strip().isdecimal() else x)
         return out
 
 
