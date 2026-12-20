@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook open and signed in: the server attaches to it and never starts it
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (or Python 3.10 or later)
 
-On macOS the first call raises the system's automation prompt: allow the app the server runs under to control Microsoft Outlook. See [Outlook's security prompts](#-outlooks-security-prompts).
+On macOS the first call raises the system's automation prompt: allow the app the server runs under to control Microsoft Outlook. See [Outlook's security prompts](#️-outlooks-security-prompts).
 
 ## 🚀 Getting Started
 

@@ -8,6 +8,7 @@ left.
 """
 
 import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -90,15 +91,29 @@ def test_every_setting_and_tool_in_the_english_readme_is_in_the_others(lang):
         assert not missing, f"{READMES[lang]} does not name {sorted(missing)}"
 
 
+def _slug(heading):
+    """The id GitHub gives a heading: lower case, spaces as hyphens, and
+    punctuation and symbols (emoji among them) dropped. Marks stay, so the
+    invisible U+FE0F after an emoji such as 🛡️ is part of the id, and a link
+    without it reaches nothing, on GitHub or on PyPI."""
+    kept = (c for c in heading.strip().lower()
+            if c in "-_ " or unicodedata.category(c)[0] not in "PSZC" or c == "\ufe0f")
+    return "".join(kept).replace(" ", "-")
+
+
 def _anchors(body):
     """The ids a link inside the page can reach: explicit ones, and the ones
-    GitHub gives headings (lower case, punctuation and emoji dropped, spaces
-    as hyphens)."""
+    GitHub gives headings."""
     ids = set(re.findall(r'id="([^"]+)"', body))
     for heading in re.findall(r"^#{1,6} (.+)$", outside_code(body), re.MULTILINE):
-        slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
-        ids.add(slug)
+        ids.add(_slug(heading))
     return ids
+
+
+def test_the_slug_keeps_the_emojis_variation_selector():
+    assert _slug("🛡️ Outlook's security prompts") == "\ufe0f-outlooks-security-prompts"
+    assert _slug("📋 Every Tool") == "-every-tool"
+    assert _slug("The tool list: catalog mode") == "the-tool-list-catalog-mode"
 
 
 @pytest.mark.parametrize("lang", sorted(READMES))

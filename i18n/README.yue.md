@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - Outlook 要開住同登入咗：伺服器會連去佢度，但從來唔會幫你開
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（或者 Python 3.10 或以上）
 
-喺 macOS，第一次呼叫嗰陣系統會彈出自動化權限提示：記得容許伺服器所行嘅 app 控制 Microsoft Outlook。詳情睇 [Outlook 嘅安全提示](#-outlook-嘅安全提示)。
+喺 macOS，第一次呼叫嗰陣系統會彈出自動化權限提示：記得容許伺服器所行嘅 app 控制 Microsoft Outlook。詳情睇 [Outlook 嘅安全提示](#️-outlook-嘅安全提示)。
 
 ## 🚀 開始使用
 

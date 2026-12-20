@@ -58,7 +58,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - ‏Outlook פתוח ומחובר: השרת מתחבר אליו ואף פעם לא מפעיל אותו
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (או Python 3.10 ואילך)
 
-ב־macOS הקריאה הראשונה מעלה את חלון ההרשאה לאוטומציה של המערכת: אשרו ליישום שהשרת רץ תחתיו לשלוט ב־Microsoft Outlook. ראו [הודעות האבטחה של Outlook](#-הודעות-האבטחה-של-outlook).
+ב־macOS הקריאה הראשונה מעלה את חלון ההרשאה לאוטומציה של המערכת: אשרו ליישום שהשרת רץ תחתיו לשלוט ב־Microsoft Outlook. ראו [הודעות האבטחה של Outlook](#️-הודעות-האבטחה-של-outlook).
 
 ## 🚀 התחלה
 
