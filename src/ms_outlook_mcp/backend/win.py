@@ -1254,11 +1254,14 @@ class WinBackend:
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
-        gone, adding = [], list(p.add_attendees)
+        # Added and removed in one call (the same text, whatever its case):
+        # neither happens.
+        removing = list(dict.fromkeys(w.casefold() for w in p.remove_attendees))
+        adding = [x for x in dict.fromkeys(p.add_attendees) if x.casefold() not in removing]
+        cancelled = {x.casefold() for x in p.add_attendees}
+        gone = []
         for who in p.remove_attendees:
-            same = [x for x in adding if x.casefold() == who.casefold()]
-            if same:  # added and removed in one call: neither happens
-                adding.remove(same[0])
+            if who.casefold() in cancelled:
                 continue
             idx = [i for i in range(1, a.Recipients.Count + 1)
                    if who.casefold() in (a.Recipients.Item(i).Name.casefold(), str(self._person(a.Recipients.Item(i))["email"]).casefold())]
@@ -1784,7 +1787,7 @@ class WinBackend:
         if missing:
             raise OutlookError("No such categories: " + ", ".join(repr(n) for n in missing)
                                + ". outlook_create_category adds one.")
-        return [have[n.casefold()] for n in names]
+        return list(dict.fromkeys(have[n.casefold()] for n in names))  # "work", "Work": once
 
     def set_categories(self, ids, add, remove, replace) -> dict[str, Any]:
         from . import each, merge_categories

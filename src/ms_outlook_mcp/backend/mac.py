@@ -1372,6 +1372,11 @@ class MacBackend:
             raise OutlookError("No such categories: " + ", ".join(repr(n) for n in missing)
                                + ". outlook_create_category adds one.")
 
+        # Outlook's own spelling, once each, as on Windows.
+        add = list(dict.fromkeys(by_fold[n.casefold()].name.get() for n in add))
+        if replace is not None:
+            replace = list(dict.fromkeys(by_fold[n.casefold()].name.get() for n in replace))
+
         def work(i):
             m = self._message(i)
             current = [c.name.get() for c in (m.category.get() or [])]

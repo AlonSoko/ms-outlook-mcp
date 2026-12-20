@@ -267,3 +267,22 @@ def test_mac_invited_meeting_is_left_alone_when_a_category_is_refused():
     with pytest.raises(OutlookError, match="organizer's"):
         b.update_event(UpdateEvent(id="42", show_as="free", start="2026-12-29T10:00"))
     assert written == []
+
+
+def test_windows_category_names_come_back_in_outlooks_spelling_once_each():
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+    b._category_names = lambda: ["Work", "Red Category"]
+    assert b._check_categories(["work", "RED category", "Work"]) == ["Work", "Red Category"]
+    with pytest.raises(OutlookError, match="No such categories: 'nope'"):
+        b._check_categories(["work", "nope"])
+
+
+def test_windows_repeated_adds_and_removes_cancel_out():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, added = FakeAppointment(1), []
+    b = win_backend(appt, [])
+    b._add_attendees = lambda a, people, kind: added.append(people)
+    b.update_event(UpdateEvent(id="1", add_attendees=["x@example.com", "x@example.com", "y@example.com"],
+                               remove_attendees=["x@example.com", "X@example.com"]))
+    assert added == [["y@example.com"]]
