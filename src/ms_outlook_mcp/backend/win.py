@@ -1129,18 +1129,18 @@ class WinBackend:
             bin_ = self._deleted_items(s)
             skip = bin_.EntryID if bin_ is not None else None
 
-            def walk(folders, top):
+            def walk(folders):
                 for f in folders:
                     try:
                         if f.EntryID == skip:
                             continue
                         if f.DefaultItemType == 1:  # olAppointmentItem
                             out.append((f, f.EntryID == default))
-                            walk(f.Folders, False)
+                            walk(f.Folders)
                     except Exception:  # noqa: BLE001 - a folder that can't be read
                         continue
 
-            walk(root.Folders, True)
+            walk(root.Folders)
         return out
 
     def list_calendars(self) -> dict[str, Any]:
@@ -1151,8 +1151,9 @@ class WinBackend:
         from ..search import Criteria, dasl, like, quote, utc
         # Outlook ignores filters on the description and the categories once
         # it expands occurrences (IncludeRecurrences), so the criteria go to
-        # the stored items first; a series that matches is then listed
-        # occurrence by occurrence within the dates.
+        # the stored items first. A series that matches is then listed
+        # occurrence by occurrence: one pass over the dates' occurrences, in
+        # order, keeping those of the matched series (renamed ones included).
         parts = []
         crit = dasl(Criteria(text=p.text, subject=p.subject, category=p.category))
         if crit:
@@ -1160,34 +1161,34 @@ class WinBackend:
         if p.location:
             parts.append(like("urn:schemas:calendar:location", p.location))
         flt = "@SQL=" + " AND ".join(parts)
-        window = (f'"urn:schemas:calendar:dtstart" < {quote(utc(until))} AND '
+        window = ("@SQL=" f'"urn:schemas:calendar:dtstart" < {quote(utc(until))} AND '
                   f'"urn:schemas:calendar:dtend" > {quote(utc(since))}')
+        lo, hi = since.isoformat(timespec="seconds"), until.isoformat(timespec="seconds")
         folders = [self._calendar(p.calendar, None)] if p.calendar else [f for f, _ in self._calendars()]
-        lo = since.replace(tzinfo=None).isoformat(timespec="seconds")
-        hi = until.replace(tzinfo=None).isoformat(timespec="seconds")
         events, more = [], False
         for f in folders:
-            path, rows = path_of(f), []
+            path, rows, series = path_of(f), [], set()
             found = f.Items.Restrict(flt)
             a = found.GetFirst()
-            while a is not None and len(rows) <= p.limit:
-                if not a.IsRecurring:
-                    if iso(a.Start)[:19] < hi and iso(a.End)[:19] > lo:
-                        rows.append(self._event_row(a))
+            while a is not None:
+                if a.IsRecurring:
+                    series.add(a.EntryID)
                 else:
-                    occ = f.Items
-                    occ.IncludeRecurrences = True  # before the sort, or a series shows once
-                    occ.Sort("[Start]")
-                    each = occ.Restrict(f"@SQL={window} AND "
-                                        f'"urn:schemas:httpmail:subject" = {quote(a.Subject or "")}')
-                    o = each.GetFirst()
-                    while o is not None and len(rows) <= p.limit:
-                        if o.EntryID == a.EntryID:
-                            rows.append(self._event_row(o))
-                        o = each.GetNext()
+                    start, end = iso(a.Start) or "", iso(a.End) or ""
+                    if start[:19] < hi and end[:19] > lo:
+                        rows.append(self._event_row(a))
                 a = found.GetNext()
-            if len(rows) > p.limit:
-                more = True
+            if series:
+                occ = f.Items
+                occ.IncludeRecurrences = True  # before the sort, or a series shows once
+                occ.Sort("[Start]")
+                each, n = occ.Restrict(window), 0
+                o = each.GetFirst()
+                while o is not None and n <= p.limit:  # in order: the first ones are the earliest
+                    if o.IsRecurring and o.EntryID in series:
+                        rows.append(self._event_row(o))
+                        n += 1
+                    o = each.GetNext()
             for row in rows:
                 row["calendar"] = path
             events += rows

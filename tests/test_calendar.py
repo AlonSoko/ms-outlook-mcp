@@ -497,3 +497,57 @@ def test_windows_calendars_found_at_the_top_and_inside_calendars_not_in_deleted_
     b._deleted_items = lambda s: gone
     found = [(f.Name, d) for f, d in b._calendars()]
     assert found == [("Calendar", True), ("Birthdays", False), ("Team", False)]
+
+
+class FakeEvent:
+    def __init__(self, entry, subject, start, end, recurring=False):
+        self.EntryID, self.Subject, self.IsRecurring = entry, subject, recurring
+        self.Start, self.End = start, end
+
+
+class FakeItems:
+    """Items as Outlook gives them: stored order, or each occurrence in start
+    order after IncludeRecurrences and Sort."""
+    def __init__(self, stored, occurrences, log):
+        self.stored, self.occurrences, self.log = stored, occurrences, log
+        self.IncludeRecurrences = False
+
+    def Sort(self, key):
+        self.log.append(("sort", key, self.IncludeRecurrences))
+
+    def Restrict(self, flt):
+        self.log.append(("restrict", flt, self.IncludeRecurrences))
+        rows = self.occurrences if self.IncludeRecurrences else self.stored
+        it = iter(rows)
+        return type("R", (), {"GetFirst": lambda _s: next(it, None), "GetNext": lambda _s: next(it, None)})()
+
+
+def test_windows_search_events_finds_the_earliest_and_every_occurrence_of_a_matched_series():
+    import datetime as dt
+    from ms_outlook_mcp.backend import win
+    from ms_outlook_mcp.tools import SearchEvents
+    D = dt.datetime
+    late = FakeEvent("A", "Zephyr late", D(2027, 5, 1, 9), D(2027, 5, 1, 10))   # stored first
+    early = FakeEvent("B", "Zephyr early", D(2027, 1, 5, 9), D(2027, 1, 5, 10))
+    outside = FakeEvent("C", "Zephyr old", D(2020, 1, 5, 9), D(2020, 1, 5, 10))
+    master = FakeEvent("S", "Zephyr standup", D(2026, 1, 1, 9), D(2026, 1, 1, 9, 15), True)
+    occ = [FakeEvent("S", "Zephyr standup", D(2027, 1, 1, 9), D(2027, 1, 1, 9, 15), True),
+           FakeEvent("X", "Other series", D(2027, 1, 2, 9), D(2027, 1, 2, 10), True),
+           FakeEvent("S", "Renamed one", D(2027, 1, 3, 9), D(2027, 1, 3, 9, 15), True),
+           FakeEvent("S", "Zephyr standup", D(2027, 1, 4, 9), D(2027, 1, 4, 9, 15), True)]
+    log = []
+    folder = type("F", (), {})()
+    b = object.__new__(win.WinBackend)
+    b._calendar = lambda c, o: folder
+    type(folder).Items = property(lambda _s: FakeItems([late, early, outside, master], occ, log))
+    b._event_row = lambda a: {"id": a.EntryID, "subject": a.Subject, "start": a.Start.isoformat(), "categories": []}
+    orig = win.path_of
+    win.path_of = lambda f: "me/Calendar"
+    try:
+        p = SearchEvents(text="zephyr", calendar="me/Calendar", limit=4)
+        out = b.search_events(p, D(2026, 12, 1), D(2027, 12, 1))
+    finally:
+        win.path_of = orig
+    assert [e["subject"] for e in out["events"]] == ["Zephyr standup", "Renamed one", "Zephyr standup", "Zephyr early"]
+    assert out["more"] is True  # "Zephyr late" is the fifth
+    assert ("sort", "[Start]", True) in log  # occurrences in order, expanded before sorting

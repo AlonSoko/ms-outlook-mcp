@@ -798,7 +798,7 @@ class MacBackend:
             cond = both(cond, its.subject.contains(p.subject))
         if p.location:
             cond = both(cond, its.location.contains(p.location))
-        s, u = since.replace(tzinfo=None), until.replace(tzinfo=None)
+        s, u = since, until  # local times, as Outlook takes them
         # a series is listed at its first time, so one begun before `since` still counts
         when = (its.start_time < u).AND(its.end_time > s).OR(
             (its.is_recurring == True).AND(its.start_time < u))  # noqa: E712 - an appscript test
@@ -808,19 +808,26 @@ class MacBackend:
             cals = [(acct, cal)]
         else:
             cals = [(a, c) for a, c, _ in self._calendars()]
+        searched = [f"{a.name.get()}/{c.name.get()}" for a, c in cals]
+        wanted = None
+        if p.category:
+            wanted = [c for c in self.app().categories.get() if c.name.get().casefold() == p.category.casefold()]
+            if not wanted:
+                cals = []  # no such category: nothing can match
         events = []
         for acct, cal in cals:
             path = f"{acct.name.get()}/{cal.name.get()}"
-            for row in self._event_rows(cal.calendar_events[cond], acct):
+            ref = cal.calendar_events[cond]
+            rows = self._event_rows(ref, acct)
+            if wanted:  # read in one go, in the same order as the rows
+                by_id = dict(zip(ref.id.get(), ref.category.get()))
+                # Outlook can hold two categories of one name (one per account)
+                rows = [r for r in rows if any(c in wanted for c in (by_id.get(int(r["id"])) or []))]
+            for row in rows:
                 row["calendar"] = path
                 events.append(row)
-        if p.category:
-            want = p.category.casefold()
-            app = self.app()
-            events = [e for e in events
-                      if want in (c.name.get().casefold() for c in (app.calendar_events.ID(int(e["id"])).category.get() or []))]
         events.sort(key=lambda x: x["start"] or "")
-        return {"searched": [f"{a.name.get()}/{c.name.get()}" for a, c in cals],
+        return {"searched": searched,
                 "since": iso(since), "until": iso(until), "count": min(len(events), p.limit),
                 "more": len(events) > p.limit, "events": events[:p.limit], "note": self.SERIES_NOTE}
 
