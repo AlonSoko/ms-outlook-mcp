@@ -750,9 +750,83 @@ class MacBackend:
 
     def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]:
         import appscript
-        its, k = appscript.its, appscript.k
+        its = appscript.its
         acct, cal = self._calendar(calendar, owner)
         ref = cal.calendar_events[(its.start_time < end.replace(tzinfo=None)).AND(its.end_time > start.replace(tzinfo=None))]
+        events = self._event_rows(ref, acct)
+        events.sort(key=lambda x: x["start"] or "")
+        return {"calendar": f"{acct.name.get()}/{cal.name.get()}", "count": min(len(events), limit),
+                "more": len(events) > limit, "events": events[:limit],
+                "note": self.SERIES_NOTE}
+
+    SERIES_NOTE = ("On the Mac a recurring event is listed once, at its first time; ask "
+                   "outlook_get_event for its pattern. A change or deletion through its id "
+                   "applies to the whole series.")
+
+    def _calendars(self) -> list[tuple[Any, Any, bool]]:
+        """(account, calendar, is the default) for every account's calendars."""
+        import appscript
+        try:
+            default_acct = self._account(None)
+        except OutlookError:
+            default_acct = None
+        out = []
+        for c in self.app().calendars.get():
+            try:
+                acct, name = c.account.get(), c.name.get()
+                if not isinstance(name, str) or not name or acct == appscript.k.missing_value:
+                    continue  # On My Computer: no account to name it by
+                out.append((acct, c, acct == default_acct and name == "Calendar"))
+            except Exception:  # noqa: BLE001 - local calendars have no account
+                continue
+        return out
+
+    def list_calendars(self) -> dict[str, Any]:
+        cals = [{"path": f"{a.name.get()}/{c.name.get()}", "default": d} for a, c, d in self._calendars()]
+        return {"count": len(cals), "calendars": cals}
+
+    def search_events(self, p, since, until) -> dict[str, Any]:
+        import appscript
+        its = appscript.its
+        cond = None
+
+        def both(a, b):
+            return a if b is None else (b if a is None else a.AND(b))
+        if p.text:
+            cond = both(cond, its.subject.contains(p.text).OR(its.plain_text_content.contains(p.text)))
+        if p.subject:
+            cond = both(cond, its.subject.contains(p.subject))
+        if p.location:
+            cond = both(cond, its.location.contains(p.location))
+        s, u = since.replace(tzinfo=None), until.replace(tzinfo=None)
+        # a series is listed at its first time, so one begun before `since` still counts
+        when = (its.start_time < u).AND(its.end_time > s).OR(
+            (its.is_recurring == True).AND(its.start_time < u))  # noqa: E712 - an appscript test
+        cond = both(cond, when)
+        if p.calendar:
+            acct, cal = self._calendar(p.calendar, None)
+            cals = [(acct, cal)]
+        else:
+            cals = [(a, c) for a, c, _ in self._calendars()]
+        events = []
+        for acct, cal in cals:
+            path = f"{acct.name.get()}/{cal.name.get()}"
+            for row in self._event_rows(cal.calendar_events[cond], acct):
+                row["calendar"] = path
+                events.append(row)
+        if p.category:
+            want = p.category.casefold()
+            app = self.app()
+            events = [e for e in events
+                      if want in (c.name.get().casefold() for c in (app.calendar_events.ID(int(e["id"])).category.get() or []))]
+        events.sort(key=lambda x: x["start"] or "")
+        return {"searched": [f"{a.name.get()}/{c.name.get()}" for a, c in cals],
+                "since": iso(since), "until": iso(until), "count": min(len(events), p.limit),
+                "more": len(events) > p.limit, "events": events[:p.limit], "note": self.SERIES_NOTE}
+
+    def _event_rows(self, ref, acct) -> list[dict[str, Any]]:
+        import appscript
+        k = appscript.k
         ids = ref.id.get()
         cols = [ref.subject.get(), ref.start_time.get(), ref.end_time.get(), ref.all_day_flag.get(),
                 ref.location.get(), ref.organizer.get(), ref.free_busy_status.get(), ref.is_recurring.get()]
@@ -769,12 +843,7 @@ class MacBackend:
                            "organizer": organizer,
                            "i_organize": organizer is not None and me in organizer.casefold(),
                            "show_as": self._show_as(fbs), "recurring": bool(rec)})
-        events.sort(key=lambda x: x["start"] or "")
-        return {"calendar": f"{acct.name.get()}/{cal.name.get()}", "count": min(len(events), limit),
-                "more": len(events) > limit, "events": events[:limit],
-                "note": "On the Mac a recurring event is listed once, at its first time; ask "
-                        "outlook_get_event for its pattern. A change or deletion through its id "
-                        "applies to the whole series."}
+        return events
 
     def _event(self, id: str):
         if "@" in id:

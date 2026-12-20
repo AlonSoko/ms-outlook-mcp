@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->61<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
+  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->63<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 ## 📚 Tous les outils
 
 <details>
-<summary>Les <!--tools-->61<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
+<summary>Les <!--tools-->63<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
 
 - `outlook_get_status` : quel Outlook, ses comptes et ses magasins
 - `outlook_list_folders` : chemins et types des dossiers, nombres de messages sur demande ; sous Windows la liste est conservée deux minutes (`refresh` la reparcourt), car parcourir une boîte aux lettres partagée prend plusieurs secondes
@@ -293,6 +293,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_send_draft` : envoie un brouillon, uniquement avec `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft` : supprime un brouillon non envoyé (vers Éléments supprimés)
 - `outlook_list_events`, `outlook_get_event` : les événements d'un calendrier sur une période et un événement complet, avec les réponses des participants
+- `outlook_list_calendars`, `outlook_search_events` : tous les calendriers des boîtes aux lettres ouvertes, et les événements trouvés par mots, objet, lieu ou catégorie dans chacun d'eux, chacun avec son calendrier
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event` : rendez-vous et, sous Windows, réunions avec participants, salles et périodicité ; une réunion est enregistrée, pas envoyée. Sous Windows, chaque occurrence a son propre id (`<series_id>@<time>`). Sur une réunion à laquelle vous êtes invité, seuls les catégories, le rappel, la disponibilité et l'indicateur privé de votre propre copie changent, et personne n'est prévenu. Sous Windows, chaque participant indique ce qu'il recouvre : une personne, une salle ou un groupe du carnet d'adresses (un groupe avec son nombre de membres), ou une adresse externe ; `address_book_only` refuse les participants absents du carnet d'adresses. Les événements portent aussi des fichiers : `attachments` à la création, `add_attachments` et `remove_attachments` à la modification, et `event` pour `outlook_read_attachment` et `outlook_save_attachment`.
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows) : envoient les invitations ou une mise à jour, ou annulent ; nécessitent `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting` : accepter, provisoire ou refuser ; prévenir l'organisateur nécessite `OUTLOOK_MCP_ALLOW_SEND=1`

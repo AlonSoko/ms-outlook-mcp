@@ -553,7 +553,7 @@ def _need_send(what: str) -> None:
 class ListEvents(Params):
     start: dt.datetime = Field(description="From this local time (ISO 8601, e.g. 2026-12-18 or 2026-12-18T09:00).")
     end: dt.datetime = Field(description="Until this local time.")
-    calendar: str | None = Field(None, description="A calendar folder path (\"<store>/Calendar\"); the default calendar if left out.")
+    calendar: str | None = Field(None, description="A calendar folder path (\"<store>/Calendar\", from outlook_list_calendars); the default calendar if left out.")
     owner: str | None = Field(None, description="Someone else's address or name: read their default calendar instead (needs their permission). Windows only.")
     limit: int = Field(200, ge=1, le=1000)
 
@@ -570,6 +570,46 @@ def list_events(p: ListEvents) -> dict[str, Any]:
     if (p.end - p.start).days > 366:
         raise OutlookError("Ask for at most a year at a time.")
     return be.backend().list_events(p.start, p.end, p.calendar, p.owner, p.limit)
+
+
+@tool("outlook_list_calendars", Params)
+def list_calendars(p: Params) -> dict[str, Any]:
+    """Every calendar in the open mailboxes (your own, extra ones you made, and
+    shared mailboxes'): its path, to pass as `calendar`, and which is each
+    mailbox's default. outlook_search_events searches them all."""
+    return be.backend().list_calendars()
+
+
+class SearchEvents(Params):
+    text: str | None = Field(None, description="Words in the subject or the description.")
+    subject: str | None = Field(None, description="Part of the subject.")
+    location: str | None = Field(None, description="Part of the location.")
+    category: str | None = Field(None, description="A category name, exactly.")
+    since: dt.datetime | None = Field(None, description="Events ending after this local time; a year ago if left out.")
+    until: dt.datetime | None = Field(None, description="Events starting before this local time; a year ahead if left out.")
+    calendar: str | None = Field(None, description="Only this calendar (a path from outlook_list_calendars); every calendar if left out.")
+    limit: int = Field(50, ge=1, le=500, description="How many to return, earliest first.")
+
+
+@tool("outlook_search_events", SearchEvents)
+def search_events(p: SearchEvents) -> dict[str, Any]:
+    """Events matching every criterion given, in every calendar unless one is
+    named, earliest first, each with the calendar it is in. Without dates it
+    looks from a year ago to a year ahead. On Windows each occurrence of a
+    recurring event that matches is listed on its own, as outlook_list_events
+    lists it."""
+    from ..errors import OutlookError
+    if not (p.text or p.subject or p.location or p.category):
+        raise OutlookError("Give text, subject, location or category to search for; "
+                           "outlook_list_events lists a time range.")
+    now = dt.datetime.now().replace(second=0, microsecond=0)
+    since = p.since or now - dt.timedelta(days=365)
+    until = p.until or now + dt.timedelta(days=365)
+    if since >= until:
+        raise OutlookError("`since` must be before `until`.")
+    if (until - since).days > 5 * 366:
+        raise OutlookError("Search at most five years at a time.")
+    return be.backend().search_events(p, since, until)
 
 
 class EventId(Params):

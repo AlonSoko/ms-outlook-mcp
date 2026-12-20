@@ -1112,6 +1112,95 @@ class WinBackend:
             out["category_colors"] = self._category_colors(used)
         return out
 
+    def _calendars(self) -> list[tuple[Any, bool]]:
+        """(folder, is its store's default) for every calendar in the open
+        stores: those at the top of a store and those inside a calendar.
+        Deleted Items is left out."""
+        out: list[tuple[Any, bool]] = []
+        for s in self._stores():
+            try:
+                root = s.GetRootFolder()
+            except Exception:  # noqa: BLE001 - a store that isn't reachable now
+                continue
+            try:
+                default = s.GetDefaultFolder(OL_FOLDER_CALENDAR).EntryID
+            except Exception:  # noqa: BLE001 - a store without one (a .pst)
+                default = None
+            bin_ = self._deleted_items(s)
+            skip = bin_.EntryID if bin_ is not None else None
+
+            def walk(folders, top):
+                for f in folders:
+                    try:
+                        if f.EntryID == skip:
+                            continue
+                        if f.DefaultItemType == 1:  # olAppointmentItem
+                            out.append((f, f.EntryID == default))
+                            walk(f.Folders, False)
+                    except Exception:  # noqa: BLE001 - a folder that can't be read
+                        continue
+
+            walk(root.Folders, True)
+        return out
+
+    def list_calendars(self) -> dict[str, Any]:
+        cals = [{"path": path_of(f), "default": d} for f, d in self._calendars()]
+        return {"count": len(cals), "calendars": cals}
+
+    def search_events(self, p, since, until) -> dict[str, Any]:
+        from ..search import Criteria, dasl, like, quote, utc
+        # Outlook ignores filters on the description and the categories once
+        # it expands occurrences (IncludeRecurrences), so the criteria go to
+        # the stored items first; a series that matches is then listed
+        # occurrence by occurrence within the dates.
+        parts = []
+        crit = dasl(Criteria(text=p.text, subject=p.subject, category=p.category))
+        if crit:
+            parts.append(crit)
+        if p.location:
+            parts.append(like("urn:schemas:calendar:location", p.location))
+        flt = "@SQL=" + " AND ".join(parts)
+        window = (f'"urn:schemas:calendar:dtstart" < {quote(utc(until))} AND '
+                  f'"urn:schemas:calendar:dtend" > {quote(utc(since))}')
+        folders = [self._calendar(p.calendar, None)] if p.calendar else [f for f, _ in self._calendars()]
+        lo = since.replace(tzinfo=None).isoformat(timespec="seconds")
+        hi = until.replace(tzinfo=None).isoformat(timespec="seconds")
+        events, more = [], False
+        for f in folders:
+            path, rows = path_of(f), []
+            found = f.Items.Restrict(flt)
+            a = found.GetFirst()
+            while a is not None and len(rows) <= p.limit:
+                if not a.IsRecurring:
+                    if iso(a.Start)[:19] < hi and iso(a.End)[:19] > lo:
+                        rows.append(self._event_row(a))
+                else:
+                    occ = f.Items
+                    occ.IncludeRecurrences = True  # before the sort, or a series shows once
+                    occ.Sort("[Start]")
+                    each = occ.Restrict(f"@SQL={window} AND "
+                                        f'"urn:schemas:httpmail:subject" = {quote(a.Subject or "")}')
+                    o = each.GetFirst()
+                    while o is not None and len(rows) <= p.limit:
+                        if o.EntryID == a.EntryID:
+                            rows.append(self._event_row(o))
+                        o = each.GetNext()
+                a = found.GetNext()
+            if len(rows) > p.limit:
+                more = True
+            for row in rows:
+                row["calendar"] = path
+            events += rows
+        events.sort(key=lambda e: e["start"] or "")
+        more = more or len(events) > p.limit
+        events = events[:p.limit]
+        out = {"searched": [path_of(f) for f in folders], "since": iso(since), "until": iso(until),
+               "count": len(events), "more": more, "events": events}
+        used = sorted({c for e in events for c in e["categories"]}, key=str.casefold)
+        if used:
+            out["category_colors"] = self._category_colors(used)
+        return out
+
     def _appointment(self, id: str):
         if "@" in id:  # one occurrence of a series (from outlook_list_events)
             series, _, when = id.partition("@")

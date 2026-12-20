@@ -458,3 +458,42 @@ def test_remove_attachments_refuses_true():
     from ms_outlook_mcp.tools import UpdateEvent
     with pytest.raises(ValidationError, match="not true/false"):
         UpdateEvent(id="1", remove_attachments=[True])
+
+
+def test_search_events_needs_something_to_look_for():
+    from ms_outlook_mcp.tools import call
+    with pytest.raises(OutlookError, match="Give text, subject, location or category"):
+        call("outlook_search_events", {"since": "2026-01-01", "until": "2026-02-01"})
+    with pytest.raises(OutlookError, match="at most five years"):
+        call("outlook_search_events", {"text": "x", "since": "2020-01-01", "until": "2026-02-01"})
+    with pytest.raises(OutlookError, match="`since` must be before `until`"):
+        call("outlook_search_events", {"text": "x", "since": "2026-02-01", "until": "2026-01-01"})
+
+
+class FakeFolder:
+    def __init__(self, name, kind=0, children=(), entry=None):
+        self.Name, self.DefaultItemType, self.EntryID = name, kind, entry or name
+        self.Folders = list(children)
+
+
+def test_windows_calendars_found_at_the_top_and_inside_calendars_not_in_deleted_items():
+    from ms_outlook_mcp.backend import win
+    birthdays = FakeFolder("Birthdays", 1)
+    cal = FakeFolder("Calendar", 1, [birthdays])
+    gone = FakeFolder("Deleted Items", 0, [FakeFolder("Old", 1)])
+    inbox = FakeFolder("Inbox", 0, [FakeFolder("Hidden calendar", 1)])
+    team = FakeFolder("Team", 1)
+    root = FakeFolder("root", 0, [inbox, cal, team, gone])
+
+    class Store:
+        def GetRootFolder(self):
+            return root
+
+        def GetDefaultFolder(self, n):
+            return {9: cal, 3: gone}[n]
+
+    b = object.__new__(win.WinBackend)
+    b._stores = lambda: [Store()]
+    b._deleted_items = lambda s: gone
+    found = [(f.Name, d) for f, d in b._calendars()]
+    assert found == [("Calendar", True), ("Birthdays", False), ("Team", False)]

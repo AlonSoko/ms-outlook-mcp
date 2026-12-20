@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->61<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
+  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->63<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -278,7 +278,7 @@ uv sync
 ## 📚 كل الأدوات
 
 <details>
-<summary>كل الأدوات الـ<!--tools-->61<!--/tools-->، مع حدودها على كل منصة</summary>
+<summary>كل الأدوات الـ<!--tools-->63<!--/tools-->، مع حدودها على كل منصة</summary>
 
 - `outlook_get_status`: نسخة Outlook وحساباتها ومخازنها
 - `outlook_list_folders`: مسارات المجلدات وأنواعها، والأعداد عند الطلب؛ على Windows تُحفظ القائمة دقيقتين (`refresh` يمر عليها من جديد)، لأن المرور على صندوق بريد مشترك يستغرق ثواني
@@ -295,6 +295,7 @@ uv sync
 - `outlook_send_draft`: يرسل مسودة، فقط مع `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: يحذف مسودة لم تُرسل (إلى العناصر المحذوفة)
 - `outlook_list_events`، ‏`outlook_get_event`: أحداث تقويم في نطاق زمني، وحدث واحد كاملًا، مع ردود الحضور
+- `outlook_list_calendars`، ‏`outlook_search_events`: كل التقويمات في صناديق البريد المفتوحة، والأحداث التي يُعثر عليها بالكلمات أو الموضوع أو المكان أو الفئة فيها كلها، كلٌّ مع تقويمه
 - `outlook_create_event`، ‏`outlook_update_event`، ‏`outlook_delete_event`: المواعيد، وعلى Windows الاجتماعات ذات الحضور والقاعات والتكرار؛ الاجتماع يُحفظ ولا يُرسل. على Windows لكل تكرار معرّفه الخاص (‎`<series_id>@<time>`‎). في اجتماع دُعيت إليه، تتغير فقط الفئات والتذكير وحالة التوفر وعلامة الخصوصية في نسختك أنت، ولا يُبلَّغ أحد. في Windows يذكر كل مشارك ما يقف خلفه: شخص أو غرفة أو مجموعة من دفتر العناوين (المجموعة مع عدد أعضائها)، أو عنوان خارجي؛ و‎`address_book_only`‎ يرفض المشاركين غير الموجودين في دفتر العناوين. يمكن أن تحمل الأحداث ملفات أيضًا: ‎`attachments`‎ عند الإنشاء، و‎`add_attachments`‎ و‎`remove_attachments`‎ عند التعديل، و‎`event`‎ في ‎`outlook_read_attachment`‎ و‎`outlook_save_attachment`‎.
 - `outlook_send_meeting`، ‏`outlook_cancel_meeting` (Windows): إرسال الدعوات أو تحديث، أو الإلغاء؛ يتطلبان `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: قبول أو مبدئي أو رفض؛ إبلاغ المنظِّم يتطلب `OUTLOOK_MCP_ALLOW_SEND=1`
