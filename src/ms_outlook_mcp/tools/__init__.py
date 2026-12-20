@@ -576,7 +576,8 @@ def list_events(p: ListEvents) -> dict[str, Any]:
 def list_calendars(p: Params) -> dict[str, Any]:
     """Every calendar in the open mailboxes (your own, extra ones you made, and
     shared mailboxes'): its path, to pass as `calendar`, and which is each
-    mailbox's default. outlook_search_events searches them all."""
+    mailbox's default. outlook_search_events searches them all. On Windows a
+    calendar kept inside a mail folder is not listed: give its path instead."""
     return be.backend().list_calendars()
 
 
@@ -597,14 +598,18 @@ def search_events(p: SearchEvents) -> dict[str, Any]:
     named, earliest first, each with the calendar it is in. Without dates it
     looks from a year ago to a year ahead. On Windows each occurrence of a
     recurring event that matches is listed on its own, as outlook_list_events
-    lists it."""
+    lists it (a series matches by its own subject, description and so on). On
+    the Mac a series is listed once, at its first time, when it began before
+    `until`."""
     from ..errors import OutlookError
     if not (p.text or p.subject or p.location or p.category):
         raise OutlookError("Give text, subject, location or category to search for; "
                            "outlook_list_events lists a time range.")
+    def local(t):  # a time with an offset, as this computer's local time
+        return t.astimezone().replace(tzinfo=None) if t is not None and t.tzinfo else t
     now = dt.datetime.now().replace(second=0, microsecond=0)
-    since = p.since or now - dt.timedelta(days=365)
-    until = p.until or now + dt.timedelta(days=365)
+    since = local(p.since) or now - dt.timedelta(days=365)
+    until = local(p.until) or now + dt.timedelta(days=365)
     if since >= until:
         raise OutlookError("`since` must be before `until`.")
     if (until - since).days > 5 * 366:

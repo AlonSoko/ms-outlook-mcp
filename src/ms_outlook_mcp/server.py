@@ -81,7 +81,9 @@ them from Outlook.
 
 ## Calendar, people, settings
 
-Events: outlook_list_events for a range, outlook_create_event, then
+Events: outlook_list_events for a range; outlook_search_events finds them
+by words, subject, location or category in every calendar
+(outlook_list_calendars names them). outlook_create_event, then
 outlook_send_meeting to invite (sending, so it needs the setting above).
 outlook_find_time suggests times when everyone (and a room) is free;
 outlook_get_free_busy shows each calendar, outlook_list_rooms the rooms.
