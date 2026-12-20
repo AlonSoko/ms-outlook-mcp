@@ -375,8 +375,9 @@ class WinBackend:
                     pass
                 attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
                                     "kind": ATTACH_KINDS.get(a.Type, str(a.Type)), "inline": inline})
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            if event:  # an event's list is what removals are checked against: never a silent []
+                raise OutlookError(f"Outlook did not list the event's attachments ({e}).") from None
         return attachments
 
     def _attachment_indexes(self, m, wanted: list) -> list[int]:
@@ -1402,6 +1403,8 @@ class WinBackend:
         # Files first: adding is what can still fail (a file Outlook won't
         # take), and the files added so far are taken off again if it does.
         self._add_files(a, p.add_attachments)
+        # From here on nothing is refused: the numbers and fields were checked
+        # above, so only an unexpected Outlook error can stop what follows.
         for i in reversed(detach):  # from the end, so the others keep their place
             a.Attachments.Remove(i)
         self._apply_fields(a, p)
