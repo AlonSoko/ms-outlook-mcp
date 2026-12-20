@@ -332,23 +332,31 @@ class WinBackend:
 
     @staticmethod
     def _hidden(a) -> bool:
-        """A changed occurrence Outlook keeps on its series, not a file."""
+        """A changed occurrence Outlook keeps on its series, not a file. Each
+        property is read on its own: most attachments have neither."""
         try:
             pa = a.PropertyAccessor
+        except Exception:  # noqa: BLE001
+            return False
+        try:
             if pa.GetProperty(PR_ATTACHMENT_HIDDEN):
                 return True
-            return bool(pa.GetProperty(PR_ATTACHMENT_FLAGS) & 2)  # afException
-        except Exception:  # noqa: BLE001 - not set on most attachments
+        except Exception:  # noqa: BLE001 - not set
+            pass
+        try:
+            return bool(pa.GetProperty(PR_ATTACHMENT_FLAGS) & 2)  # afException on an event
+        except Exception:  # noqa: BLE001 - not set
             return False
 
-    def _attachments(self, m) -> list[dict[str, Any]]:
-        """A message's or event's attachments, by Outlook's own number (from 1)."""
+    def _attachments(self, m, event: bool = False) -> list[dict[str, Any]]:
+        """A message's or event's attachments, by Outlook's own number (from 1).
+        For an event, the changed occurrences of its series are left out."""
         attachments = []
         html = None
         try:
             for i in range(1, m.Attachments.Count + 1):
                 a = m.Attachments.Item(i)
-                if a.Type == 5 and self._hidden(a):  # olEmbeddeditem
+                if event and a.Type == 5 and self._hidden(a):  # olEmbeddeditem
                     continue
                 # A picture in the body has a Content-ID the body points to
                 # ("cid:..."). Outlook for Mac gives every attachment one, so
@@ -377,7 +385,7 @@ class WinBackend:
         missing."""
         if not wanted:
             return []
-        names = {x["index"]: str(x["name"]) for x in self._attachments(m)}
+        names = {x["index"]: str(x["name"]) for x in self._attachments(m, event=True)}
         found, missing = [], []
         for w in wanted:
             if isinstance(w, int):
@@ -1208,7 +1216,7 @@ class WinBackend:
             person["response"] = RESPONSES.get(r.MeetingResponseStatus, str(r.MeetingResponseStatus))
             attendees.append(person)
         out["attendees"] = attendees
-        out["attachments"] = self._attachments(a)
+        out["attachments"] = self._attachments(a, event=True)
         out["i_organize"] = a.MeetingStatus == 1 or (a.MeetingStatus != 0 and a.ResponseStatus == 1)
         out["invitations_sent"] = a.MeetingStatus == 1 and self._was_sent(a)
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
@@ -1280,7 +1288,7 @@ class WinBackend:
         if outside and invited:
             out["outside_addresses_note"] = OUTSIDE_NOTE.format(who=", ".join(outside))
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
-        out["attachments"] = self._attachments(a)
+        out["attachments"] = self._attachments(a, event=True)
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
         if unresolved:
@@ -1307,8 +1315,7 @@ class WinBackend:
             self._add_attendees(a, p.rooms, 3)
         if p.recurrence:
             self._recur(a, p.recurrence, p.start)
-        for path in p.attachments:
-            a.Attachments.Add(path)
+        self._add_files(a, p.attachments)  # a new item: nothing is saved if this fails
         a.Save()
         out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
                                  if meeting else None, invited=meeting)
@@ -1335,6 +1342,18 @@ class WinBackend:
             rp.PatternEndDate = com_time(r.until)
         else:
             rp.NoEndDate = True
+
+    @staticmethod
+    def _add_files(a, paths: list[str]) -> None:
+        """Attach `paths`; if Outlook refuses one, take off the ones it took."""
+        before = a.Attachments.Count
+        for path in paths:
+            try:
+                a.Attachments.Add(path)
+            except Exception as e:  # noqa: BLE001
+                for i in range(a.Attachments.Count, before, -1):
+                    a.Attachments.Remove(i)
+                raise OutlookError(f"Outlook did not attach {path!r} ({e}); nothing was changed.") from None
 
     def _own(self, id: str, a=None):
         a = a if a is not None else self._appointment(id)
@@ -1380,16 +1399,17 @@ class WinBackend:
             self._check_in_address_book(adding)
         detach = self._attachment_indexes(a, p.remove_attachments)
         detached = [str(a.Attachments.Item(i).FileName or a.Attachments.Item(i).DisplayName) for i in detach]
+        # Files first: adding is what can still fail (a file Outlook won't
+        # take), and the files added so far are taken off again if it does.
+        self._add_files(a, p.add_attachments)
+        for i in reversed(detach):  # from the end, so the others keep their place
+            a.Attachments.Remove(i)
         self._apply_fields(a, p)
         if adding:
             a.MeetingStatus = 1
             self._add_attendees(a, adding, 1)
         for i in sorted(set(gone), reverse=True):  # from the end, so the others keep their place
             a.Recipients.Remove(i)
-        for i in reversed(detach):  # from the end, so the others keep their place
-            a.Attachments.Remove(i)
-        for path in p.add_attachments:
-            a.Attachments.Add(path)
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
