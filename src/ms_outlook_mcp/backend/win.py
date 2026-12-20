@@ -1187,7 +1187,7 @@ class WinBackend:
 
     def create_event(self, p) -> dict[str, Any]:
         if p.categories:
-            self._check_categories(p.categories)
+            p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         if p.calendar:
             a = self._calendar(p.calendar, None).Items.Add(1)
         else:
@@ -1240,10 +1240,13 @@ class WinBackend:
     def update_event(self, p) -> dict[str, Any]:
         from ..tools import INVITED_NOTE, not_organizer
         if p.categories:
-            self._check_categories(p.categories)
+            p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         a = self._appointment(p.id)
         if a.MeetingStatus in (3, 7):  # received, or received and then cancelled
             not_organizer(p)
+            # The refusals are all checked above. A COM failure part of the way
+            # leaves the item changed in memory (Close(olDiscard) did not undo it
+            # when tried), so nothing that can be refused may come after this.
             self._apply_fields(a, p)
             a.Save()
             return self._event_result(a, INVITED_NOTE)
@@ -1251,17 +1254,21 @@ class WinBackend:
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
-        gone = []
+        gone, adding = [], list(p.add_attendees)
         for who in p.remove_attendees:
+            same = [x for x in adding if x.casefold() == who.casefold()]
+            if same:  # added and removed in one call: neither happens
+                adding.remove(same[0])
+                continue
             idx = [i for i in range(1, a.Recipients.Count + 1)
                    if who.casefold() in (a.Recipients.Item(i).Name.casefold(), str(self._person(a.Recipients.Item(i))["email"]).casefold())]
             if not idx:
                 raise OutlookError(f"{who!r} is not an attendee; nothing was changed.")
             gone.append(idx[0])
         self._apply_fields(a, p)
-        if p.add_attendees:
+        if adding:
             a.MeetingStatus = 1
-            self._add_attendees(a, p.add_attendees, 1)
+            self._add_attendees(a, adding, 1)
         for i in sorted(set(gone), reverse=True):  # from the end, so the others keep their place
             a.Recipients.Remove(i)
         a.Save()
@@ -1769,16 +1776,21 @@ class WinBackend:
     def _category_names(self) -> list[str]:
         return [c.Name for c in self.session().Categories]
 
-    def _check_categories(self, names) -> None:
-        have = {n.casefold() for n in self._category_names()}
+    def _check_categories(self, names) -> list[str]:
+        """The names in Outlook's own spelling; a name Outlook doesn't have is
+        refused. Names match whatever their case, so "work" is saved as "Work"."""
+        have = {n.casefold(): n for n in self._category_names()}
         missing = [n for n in names if n.casefold() not in have]
         if missing:
             raise OutlookError("No such categories: " + ", ".join(repr(n) for n in missing)
                                + ". outlook_create_category adds one.")
+        return [have[n.casefold()] for n in names]
 
     def set_categories(self, ids, add, remove, replace) -> dict[str, Any]:
         from . import each, merge_categories
-        self._check_categories(list(add) + list(replace or []))
+        add = self._check_categories(add)
+        if replace is not None:
+            replace = self._check_categories(replace)
 
         def work(i):
             m = self._mail(i)
@@ -2024,7 +2036,7 @@ class WinBackend:
     def create_rule(self, p) -> dict[str, Any]:
         s = self._rules_store(p.store)
         if p.categories:
-            self._check_categories(p.categories)
+            p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         move = self._mail_folder(p.move_to) if p.move_to else None
         copy = self._mail_folder(p.copy_to) if p.copy_to else None
         rules = s.GetRules()
@@ -2116,7 +2128,7 @@ class WinBackend:
                 any(x.Name.casefold() == p.new_name.casefold() for x in rules):
             raise OutlookError(f"There is already a rule {p.new_name!r}.")
         if p.categories:
-            self._check_categories(p.categories)
+            p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         move = self._mail_folder(p.move_to) if p.move_to else None
         copy = self._mail_folder(p.copy_to) if p.copy_to else None
         self._set_rule(r, senders=self._rule_people(p.senders), sent_to=self._rule_people(p.sent_to),
