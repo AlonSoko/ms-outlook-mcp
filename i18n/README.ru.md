@@ -293,7 +293,7 @@ Outlook защищает управление собой через скрипт
 - `outlook_send_draft`: отправляет черновик, только при `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: удаляет неотправленный черновик (в «Удаленные»)
 - `outlook_list_events`, `outlook_get_event`: события календаря за период и одно событие целиком, с ответами участников
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: встречи в календаре, а в Windows — собрания с участниками, переговорными и повторением; собрание сохраняется, но не отправляется. В Windows у каждого повторения свой id (`<series_id>@<time>`)
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: встречи в календаре, а в Windows — собрания с участниками, переговорными и повторением; собрание сохраняется, но не отправляется. В Windows у каждого повторения свой id (`<series_id>@<time>`). В собрании, на которое вас пригласили, меняются только категории, напоминание, статус занятости и пометка «частное» вашей собственной копии, и никто не получает уведомления
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): отправить приглашения или обновление либо отменить; требуют `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: принять, под вопросом или отклонить; чтобы уведомить организатора, нужен `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: когда заняты люди и переговорные и когда свободны все

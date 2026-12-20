@@ -295,7 +295,7 @@ uv sync
 - `outlook_send_draft`: يرسل مسودة، فقط مع `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: يحذف مسودة لم تُرسل (إلى العناصر المحذوفة)
 - `outlook_list_events`، ‏`outlook_get_event`: أحداث تقويم في نطاق زمني، وحدث واحد كاملًا، مع ردود الحضور
-- `outlook_create_event`، ‏`outlook_update_event`، ‏`outlook_delete_event`: المواعيد، وعلى Windows الاجتماعات ذات الحضور والقاعات والتكرار؛ الاجتماع يُحفظ ولا يُرسل. على Windows لكل تكرار معرّفه الخاص (‎`<series_id>@<time>`‎)
+- `outlook_create_event`، ‏`outlook_update_event`، ‏`outlook_delete_event`: المواعيد، وعلى Windows الاجتماعات ذات الحضور والقاعات والتكرار؛ الاجتماع يُحفظ ولا يُرسل. على Windows لكل تكرار معرّفه الخاص (‎`<series_id>@<time>`‎). في اجتماع دُعيت إليه، تتغير فقط الفئات والتذكير وحالة التوفر وعلامة الخصوصية في نسختك أنت، ولا يُبلَّغ أحد
 - `outlook_send_meeting`، ‏`outlook_cancel_meeting` (Windows): إرسال الدعوات أو تحديث، أو الإلغاء؛ يتطلبان `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: قبول أو مبدئي أو رفض؛ إبلاغ المنظِّم يتطلب `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: متى يكون الأشخاص والقاعات مشغولين، ومتى يكون الجميع متفرغين

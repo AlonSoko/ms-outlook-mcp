@@ -293,7 +293,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_send_draft`: sendet einen Entwurf, nur mit `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: löscht einen nicht gesendeten Entwurf (nach Gelöschte Elemente)
 - `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: Termine und unter Windows Besprechungen mit Teilnehmern, Räumen und Serienmuster; eine Besprechung wird gespeichert, nicht gesendet. Unter Windows hat jedes Vorkommen eine eigene ID (`<series_id>@<time>`)
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: Termine und unter Windows Besprechungen mit Teilnehmern, Räumen und Serienmuster; eine Besprechung wird gespeichert, nicht gesendet. Unter Windows hat jedes Vorkommen eine eigene ID (`<series_id>@<time>`). Bei einer Besprechung, zu der Sie eingeladen wurden, ändern sich nur Kategorien, Erinnerung, Anzeigen-als und das Privat-Kennzeichen Ihrer eigenen Kopie, und niemand wird benachrichtigt
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): senden die Einladungen oder eine Aktualisierung oder sagen ab; brauchen `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: zusagen, mit Vorbehalt oder absagen; den Organisator zu benachrichtigen braucht `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: wann Personen und Räume gebucht sind und wann alle frei sind

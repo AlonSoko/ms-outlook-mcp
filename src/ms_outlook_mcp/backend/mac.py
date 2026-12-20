@@ -829,6 +829,8 @@ class MacBackend:
             "categories": [c.name.get() for c in (p.get(k.category) or [])],
             "attendees": attendees,
         }
+        if out["categories"]:
+            out["category_colors"] = self._category_colors(out["categories"])
         if out["recurring"]:
             r = p.get(k.recurrence)
             if isinstance(r, dict):
@@ -889,7 +891,10 @@ class MacBackend:
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
             k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
         self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}))
-        return self.get_event(str(ev.id.get()), "none", 0)
+        out = self.get_event(str(ev.id.get()), "none", 0)
+        if p.reminder_minutes is None:
+            out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
+        return out
 
     def _own(self, id: str):
         ev = self._event(id)
@@ -900,7 +905,21 @@ class MacBackend:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing a meeting with attendees"))
         return ev
 
+    def _invited(self, ev) -> bool:
+        """A meeting someone else organized, with you among its attendees."""
+        org = ev.organizer.get()
+        return bool(ev.attendees.get() and isinstance(org, str) and org
+                    and ev.account.get().email_address.get().casefold() not in org.casefold())
+
     def update_event(self, p) -> dict[str, Any]:
+        from ..tools import INVITED_NOTE, not_organizer
+        ev = self._event(p.id)
+        if self._invited(ev):
+            not_organizer(p)
+            self._set_fields(ev, p)
+            out = self.get_event(p.id, "none", 0)
+            out["note"] = INVITED_NOTE
+            return out
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
         ev = self._own(p.id)
@@ -1423,6 +1442,15 @@ class MacBackend:
             m.delete()
             return {"where": "Deleted Items"}
         return each(ids, work)
+
+    def _category_colors(self, names) -> dict[str, str]:
+        """Each name's color as RGB, as outlook_list_categories gives it."""
+        cats = self.app().categories
+        have = {}
+        for name, color in zip(cats.name.get(), cats.color.get()):
+            if isinstance(color, (list, tuple)) and len(color) == 3:  # 16-bit RGB
+                have[name.casefold()] = "#" + "".join(f"{c >> 8:02x}" for c in color)
+        return {n: have.get(n.casefold(), "none") for n in names}
 
     def list_categories(self) -> dict[str, Any]:
         out = []

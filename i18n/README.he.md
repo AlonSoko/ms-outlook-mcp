@@ -295,7 +295,7 @@ uv sync
 - `outlook_send_draft`: שולח טיוטה, רק עם `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: מוחק טיוטה שלא נשלחה (לפריטים שנמחקו)
 - `outlook_list_events`, ‏`outlook_get_event`: האירועים ביומן בטווח זמן, ואירוע אחד במלואו, עם התשובות של המשתתפים
-- `outlook_create_event`, ‏`outlook_update_event`, ‏`outlook_delete_event`: פריטי יומן, וב־Windows פגישות עם משתתפים, חדרים וחזרה; פגישה נשמרת, לא נשלחת. ב־Windows לכל מופע יש מזהה משלו (‎`<series_id>@<time>`‎)
+- `outlook_create_event`, ‏`outlook_update_event`, ‏`outlook_delete_event`: פריטי יומן, וב־Windows פגישות עם משתתפים, חדרים וחזרה; פגישה נשמרת, לא נשלחת. ב־Windows לכל מופע יש מזהה משלו (‎`<series_id>@<time>`‎). בפגישה שהוזמנתם אליה משתנים רק הקטגוריות, התזכורת, מצב הזמינות וסימון הפרטיות של העותק שלכם, ואף אחד לא מקבל הודעה
 - `outlook_send_meeting`, ‏`outlook_cancel_meeting` (Windows): שליחת ההזמנות או עדכון, או ביטול; דורשים `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: אישור, טנטטיבי או דחייה; עדכון המארגן דורש `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: מתי אנשים וחדרים תפוסים, ומתי כולם פנויים

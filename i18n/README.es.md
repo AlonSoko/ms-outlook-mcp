@@ -293,7 +293,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_send_draft`: envía un borrador, solo con `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: elimina un borrador sin enviar (a Elementos eliminados)
 - `outlook_list_events`, `outlook_get_event`: los eventos de un calendario en un intervalo de tiempo y un evento completo, con las respuestas de los asistentes
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: citas y, en Windows, reuniones con asistentes, salas y periodicidad; una reunión se guarda, no se envía. En Windows cada repetición tiene su propio id (`<series_id>@<time>`)
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: citas y, en Windows, reuniones con asistentes, salas y periodicidad; una reunión se guarda, no se envía. En Windows cada repetición tiene su propio id (`<series_id>@<time>`). En una reunión a la que te invitaron, solo cambian las categorías, el aviso, el estado («mostrar como») y la marca de privado de tu propia copia, sin avisar a nadie
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): envían las invitaciones o una actualización, o cancelan; necesitan `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceptar, provisional o rechazar; avisar al organizador necesita `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: cuándo están ocupadas las personas y las salas, y cuándo están todas libres
