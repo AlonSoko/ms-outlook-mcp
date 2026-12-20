@@ -1098,6 +1098,56 @@ class WinBackend:
                                "done. List the events again for current ids.")
         return item
 
+    @staticmethod
+    def _entry_kind(r) -> str:
+        """"unresolved" (no entry matches the text), "outside address" (a
+        plain address, not in the address book), or "person" for the rest."""
+        try:
+            if not r.Resolved and not r.Resolve():
+                return "unresolved"
+            e = r.AddressEntry
+            if e is None or e.AddressEntryUserType == 30:  # olSmtpAddressEntry: a one-off
+                return "outside address"
+        except Exception:  # noqa: BLE001
+            return "unresolved"
+        return "person"
+
+    def _check_in_address_book(self, people: list[str]) -> None:
+        """Refuse, before anything changes, attendees the address book doesn't have."""
+        from . import parse_recipient
+        bad = []
+        for text in people:
+            kind = self._entry_kind(self.session().CreateRecipient(parse_recipient(text)[1]))
+            if kind != "person":
+                bad.append(f"{text!r} ({kind})")
+        if bad:
+            raise OutlookError("Not in the address book: " + ", ".join(bad) + "; nothing was "
+                               "changed. outlook_find_people looks people up; leave "
+                               "address_book_only out to invite an outside address.")
+
+    def _attendee(self, r) -> dict[str, Any]:
+        """One attendee: name, address, required/optional/room, and what is
+        behind the address: a mailbox, room or group in the address book (a
+        group with its member count), a contact, or an outside address Outlook
+        only stores as text (what Ctrl+K would have turned into an entry)."""
+        out = self._person(r)
+        out["email"] = out["email"] or None  # "" for a name nothing matched
+        out["type"] = {1: "required", 2: "optional", 3: "room"}.get(r.Type, str(r.Type))
+        kind = self._entry_kind(r)
+        if kind != "person":
+            out["kind"] = kind
+        else:
+            e = r.AddressEntry
+            out["kind"] = self._kind(e)
+            if out["kind"] == "group":
+                try:
+                    dl = e.GetExchangeDistributionList()
+                    members = dl.GetExchangeDistributionListMembers() if dl is not None else e.Members
+                    out["members"] = members.Count if members is not None else None
+                except Exception:  # noqa: BLE001 - members not readable
+                    pass
+        return out
+
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         from . import cut
         a = self._appointment(id)
@@ -1107,8 +1157,7 @@ class WinBackend:
         out["calendar"] = path_of(self._event_folder(a))
         attendees = []
         for r in a.Recipients:
-            person = self._person(r)
-            person["type"] = {1: "required", 2: "optional", 3: "room"}.get(r.Type, str(r.Type))
+            person = self._attendee(r)
             person["response"] = RESPONSES.get(r.MeetingResponseStatus, str(r.MeetingResponseStatus))
             attendees.append(person)
         out["attendees"] = attendees
@@ -1175,7 +1224,11 @@ class WinBackend:
         unresolved = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
         out = self._event_row(a)
         out["calendar"] = path_of(self._event_folder(a))
-        out["attendees"] = [r.Name for r in a.Recipients]
+        from . import OUTSIDE_NOTE
+        out["attendees"] = [self._attendee(r) for r in a.Recipients]
+        outside = [x["email"] or x["name"] for x in out["attendees"] if x["kind"] == "outside address"]
+        if outside:
+            out["outside_addresses_note"] = OUTSIDE_NOTE.format(who=", ".join(outside))
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
@@ -1186,6 +1239,8 @@ class WinBackend:
         return out
 
     def create_event(self, p) -> dict[str, Any]:
+        if p.address_book_only:
+            self._check_in_address_book([*p.attendees, *p.optional_attendees, *p.rooms])
         if p.categories:
             p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         if p.calendar:
@@ -1251,6 +1306,8 @@ class WinBackend:
             a.Save()
             return self._event_result(a, INVITED_NOTE)
         self._own(p.id, a)  # yours (0, 1); anything else is refused
+        if p.address_book_only:
+            self._check_in_address_book(p.add_attendees)
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
@@ -1286,7 +1343,10 @@ class WinBackend:
         bad = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
         if bad:
             raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad) + "; nothing was sent.")
-        out = {"sent": True, "subject": a.Subject, "start": iso(a.Start), "to": [r.Name for r in a.Recipients]}
+        from . import reach
+        attendees = [self._attendee(r) for r in a.Recipients]
+        out = {"sent": True, "subject": a.Subject, "start": iso(a.Start),
+               "to": [r.Name for r in a.Recipients], "reach": reach(attendees)}
         a.Send()
         return out
 
