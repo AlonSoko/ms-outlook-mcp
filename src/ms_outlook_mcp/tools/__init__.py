@@ -577,7 +577,9 @@ class GetEvent(EventId):
 
 @tool("outlook_get_event", GetEvent)
 def get_event(p: GetEvent) -> dict[str, Any]:
-    """One event in full: attendees with their answers, organizer, recurrence,
+    """One event in full: attendees with their answers (on Windows also what
+    stands behind each: a person, room or group from the address book, a group
+    with its member count, a contact, or an outside address), organizer, recurrence,
     reminder, free/busy status, categories and the description."""
     return be.backend().get_event(p.id, p.body, p.max_body_chars)
 
@@ -588,6 +590,12 @@ class Recurrence(Params):
     days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list, description="For weekly: which days (default: the start's day).")
     count: int | None = Field(None, ge=1, le=999, description="How many times; or give `until`; neither = no end.")
     until: dt.date | None = None
+
+
+ADDRESS_BOOK_ONLY = ("Refuse, before anything is saved, attendees the address book doesn't have: "
+                     "a name it can't find, or a plain address no mailbox stands behind. Without it "
+                     "such an address is invited as an outside address, and the result says so. "
+                     "Windows only.")
 
 
 class EventFields(Params):
@@ -640,12 +648,16 @@ class CreateEvent(EventFields):
     optional_attendees: list[str] = Field(default_factory=list, description="Windows only.")
     rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
     recurrence: Recurrence | None = None
+    address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
 
 
 @tool("outlook_create_event", CreateEvent, read_only=False)
 def create_event(p: CreateEvent) -> dict[str, Any]:
     """Add an event to a calendar. With attendees or rooms it is a meeting,
-    saved but NOT sent: outlook_send_meeting sends the invitations."""
+    saved but NOT sent: outlook_send_meeting sends the invitations. Each
+    attendee in the result says what stands behind it (Windows): a person,
+    room or group from the address book (a group with its member count), a
+    contact, an outside address, or "unresolved"."""
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -656,6 +668,7 @@ class UpdateEvent(EventFields):
     id: str
     add_attendees: list[str] = Field(default_factory=list, description="Windows only.")
     remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off. Windows only.")
+    address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
 
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
@@ -676,7 +689,9 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
 @tool("outlook_send_meeting", EventId, read_only=False)
 def send_meeting(p: EventId) -> dict[str, Any]:
     """Send a meeting's invitations, or its update after outlook_update_event.
-    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1)."""
+    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). The result's
+    `reach` counts the people and rooms, gives each group with its number of
+    members, and lists the outside addresses."""
     _need_send("the invitation")
     return be.backend().send_meeting(p.id)
 

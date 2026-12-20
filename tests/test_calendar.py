@@ -286,3 +286,17 @@ def test_windows_repeated_adds_and_removes_cancel_out():
     b.update_event(UpdateEvent(id="1", add_attendees=["x@example.com", "x@example.com", "y@example.com"],
                                remove_attendees=["x@example.com", "X@example.com"]))
     assert added == [["y@example.com"]]
+
+
+def test_reach_counts_people_rooms_groups_and_outside_addresses():
+    from ms_outlook_mcp.backend import reach
+    out = reach([
+        {"name": "Ben", "email": "ben@example.com", "type": "required", "kind": "person"},
+        {"name": "Team", "email": "team@example.com", "type": "required", "kind": "group", "members": 9},
+        {"name": "Room 2", "email": "room2@example.com", "type": "room", "kind": "room"},
+        {"name": "x@example.org", "email": "x@example.org", "type": "optional", "kind": "outside address"},
+    ])
+    assert out == {"people": 2, "rooms": 1,
+                   "groups": [{"name": "Team", "email": "team@example.com", "members": 9}],
+                   "outside_addresses": ["x@example.org"]}
+    assert reach([]) == {"people": 0, "rooms": 0}

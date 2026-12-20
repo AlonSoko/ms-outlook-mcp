@@ -293,7 +293,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_send_draft`: sends a draft, only with `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
 - `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free

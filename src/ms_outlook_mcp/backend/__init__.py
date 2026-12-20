@@ -394,6 +394,29 @@ def parse_recipient(text: str) -> tuple[str | None, str]:
     return None, text
 
 
+def reach(attendees: list[dict]) -> dict:
+    """Who an invitation goes to, from attendees as the backends give them:
+    how many people and rooms, each group with its member count, and the
+    addresses that are not in the address book."""
+    out: dict = {"people": 0, "rooms": 0, "groups": [], "outside_addresses": []}
+    for a in attendees:
+        kind = a.get("kind")
+        if kind == "group":
+            out["groups"].append({k: a[k] for k in ("name", "email", "members") if a.get(k) is not None})
+        elif kind in ("room", "equipment") or a.get("type") == "room":
+            out["rooms"] += 1
+        else:
+            out["people"] += 1
+            if kind == "outside address":
+                out["outside_addresses"].append(a.get("email") or a.get("name"))
+    return {k: v for k, v in out.items() if v not in ([],)}
+
+
+OUTSIDE_NOTE = ("Not in your address book: {who}. Outlook sends to these as plain addresses, so "
+                "there is no mailbox behind them to show free/busy or track an answer. Check the "
+                "spelling if they are meant to be colleagues; outlook_find_people looks them up.")
+
+
 FREE_BUSY_CODES = {"0": "free", "1": "tentative", "2": "busy", "3": "out_of_office", "4": "working_elsewhere"}
 
 
