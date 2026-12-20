@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->61<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
+  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->63<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 ## 📚 Todas as ferramentas
 
 <details>
-<summary>As <!--tools-->61<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
+<summary>As <!--tools-->63<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
 
 - `outlook_get_status`: qual Outlook, as contas e os repositórios dele
 - `outlook_list_folders`: caminhos e tipos das pastas, contagens se pedidas; no Windows a lista é guardada por dois minutos (`refresh` percorre de novo), já que percorrer uma caixa de correio compartilhada leva segundos
@@ -293,6 +293,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_send_draft`: envia um rascunho, só com `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: exclui um rascunho não enviado (para Itens Excluídos)
 - `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
+- `outlook_list_calendars`, `outlook_search_events`: todos os calendários das caixas de correio abertas, e eventos buscados por palavras, assunto, local ou categoria em todos eles, cada um com seu calendário
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. No Windows cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém. No Windows cada participante diz o que há por trás dele: uma pessoa, sala ou grupo do catálogo de endereços (um grupo com o número de membros) ou um endereço externo; `address_book_only` recusa participantes que o catálogo de endereços não tem. Eventos também levam arquivos: `attachments` ao criar, `add_attachments` e `remove_attachments` ao alterar, e `event` em `outlook_read_attachment` e `outlook_save_attachment`.
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): enviam os convites ou uma atualização, ou cancelam; exigem `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceitar, provisório ou recusar; avisar o organizador exige `OUTLOOK_MCP_ALLOW_SEND=1`

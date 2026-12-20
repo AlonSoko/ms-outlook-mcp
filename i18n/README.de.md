@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->61<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
+  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->63<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 ## 📚 Alle Tools
 
 <details>
-<summary>Alle <!--tools-->61<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
+<summary>Alle <!--tools-->63<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
 
 - `outlook_get_status`: welches Outlook, seine Konten und Speicher
 - `outlook_list_folders`: Ordnerpfade und -typen, auf Wunsch mit Anzahlen; unter Windows wird die Liste zwei Minuten lang behalten (`refresh` durchläuft sie neu), da das Durchlaufen eines freigegebenen Postfachs Sekunden dauert
@@ -293,6 +293,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_send_draft`: sendet einen Entwurf, nur mit `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: löscht einen nicht gesendeten Entwurf (nach Gelöschte Elemente)
 - `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer
+- `outlook_list_calendars`, `outlook_search_events`: alle Kalender der geöffneten Postfächer, und Termine nach Wörtern, Betreff, Ort oder Kategorie in allen davon gesucht, jeweils mit ihrem Kalender
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: Termine und unter Windows Besprechungen mit Teilnehmern, Räumen und Serienmuster; eine Besprechung wird gespeichert, nicht gesendet. Unter Windows hat jedes Vorkommen eine eigene ID (`<series_id>@<time>`). Bei einer Besprechung, zu der Sie eingeladen wurden, ändern sich nur Kategorien, Erinnerung, Anzeigen-als und das Privat-Kennzeichen Ihrer eigenen Kopie, und niemand wird benachrichtigt. Unter Windows gibt jeder Teilnehmer an, was dahintersteht: eine Person, ein Raum oder eine Gruppe aus dem Adressbuch (eine Gruppe mit ihrer Mitgliederzahl) oder eine externe Adresse; `address_book_only` lehnt Teilnehmer ab, die das Adressbuch nicht kennt. Auch Termine tragen Dateien: `attachments` beim Erstellen, `add_attachments` und `remove_attachments` beim Ändern, und `event` bei `outlook_read_attachment` und `outlook_save_attachment`.
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): senden die Einladungen oder eine Aktualisierung oder sagen ab; brauchen `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: zusagen, mit Vorbehalt oder absagen; den Organisator zu benachrichtigen braucht `OUTLOOK_MCP_ALLOW_SEND=1`

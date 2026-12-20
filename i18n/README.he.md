@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->61<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
+  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->63<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -278,7 +278,7 @@ uv sync
 ## 📚 כל הכלים
 
 <details>
-<summary>כל <!--tools-->61<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
+<summary>כל <!--tools-->63<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
 
 - `outlook_get_status`: איזה Outlook, החשבונות והמאגרים שלו
 - `outlook_list_folders`: נתיבי התיקיות והסוגים שלהן, וספירות לפי בקשה; ב־Windows הרשימה נשמרת לשתי דקות (`refresh` עובר עליהן שוב), כי מעבר על תיבת דואר משותפת לוקח שניות
@@ -295,6 +295,7 @@ uv sync
 - `outlook_send_draft`: שולח טיוטה, רק עם `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: מוחק טיוטה שלא נשלחה (לפריטים שנמחקו)
 - `outlook_list_events`, ‏`outlook_get_event`: האירועים ביומן בטווח זמן, ואירוע אחד במלואו, עם התשובות של המשתתפים
+- `outlook_list_calendars`, ‏`outlook_search_events`: כל לוחות השנה בתיבות הדואר הפתוחות, ואירועים שנמצאו לפי מילים, נושא, מיקום או קטגוריה בכולם, כל אחד עם לוח השנה שלו
 - `outlook_create_event`, ‏`outlook_update_event`, ‏`outlook_delete_event`: פריטי יומן, וב־Windows פגישות עם משתתפים, חדרים וחזרה; פגישה נשמרת, לא נשלחת. ב־Windows לכל מופע יש מזהה משלו (‎`<series_id>@<time>`‎). בפגישה שהוזמנתם אליה משתנים רק הקטגוריות, התזכורת, מצב הזמינות וסימון הפרטיות של העותק שלכם, ואף אחד לא מקבל הודעה. ב־Windows כל משתתף מציין מה עומד מאחוריו: אדם, חדר או קבוצה מפנקס הכתובות (קבוצה עם מספר החברים בה), או כתובת חיצונית; ‎`address_book_only`‎ דוחה משתתפים שאינם בפנקס הכתובות. גם לאירועים אפשר לצרף קבצים: ‎`attachments`‎ ביצירה, ‎`add_attachments`‎ ו־‎`remove_attachments`‎ בשינוי, ו־‎`event`‎ ב־‎`outlook_read_attachment`‎ וב־‎`outlook_save_attachment`‎.
 - `outlook_send_meeting`, ‏`outlook_cancel_meeting` (Windows): שליחת ההזמנות או עדכון, או ביטול; דורשים `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: אישור, טנטטיבי או דחייה; עדכון המארגן דורש `OUTLOOK_MCP_ALLOW_SEND=1`
