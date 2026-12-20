@@ -208,3 +208,36 @@ def test_windows_an_attendee_who_isnt_there_is_refused_before_any_change():
     with pytest.raises(OutlookError, match="not an attendee; nothing was changed"):
         win_backend(appt, applied).update_event(UpdateEvent(id="1", location="Room 2", remove_attendees=["nobody@example.com"]))
     assert not applied and not appt.saved
+
+
+class FakeMacCategory:
+    def __init__(self, name):
+        self.name = type("Name", (), {"get": lambda _self: name})()
+
+
+def mac_backend(made):
+    pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend.mac import MacBackend
+    b = object.__new__(MacBackend)
+    app = type("App", (), {})()
+    app.categories = type("Cats", (), {"get": lambda _self: [FakeMacCategory("Work")]})()
+    app.make = lambda **kw: made.append(kw)
+    b.app = lambda: app
+    b._calendar = lambda cal, owner: (None, None)
+    return b
+
+
+@pytest.mark.parametrize("bad, message", [({"show_as": "working_elsewhere"}, "working_elsewhere"),
+                                          ({"categories": ["Nope"]}, "No such categories")])
+def test_mac_refuses_before_making_the_event(bad, message):
+    from ms_outlook_mcp.tools import CreateEvent
+    made = []
+    with pytest.raises(OutlookError, match=message):
+        mac_backend(made).create_event(CreateEvent(subject="x", start="2026-12-29T10:00", end="2026-12-29T10:30", **bad))
+    assert made == []
+
+
+def test_mac_category_names_match_whatever_their_case():
+    from ms_outlook_mcp.tools import CreateEvent
+    cats = mac_backend([])._precheck(CreateEvent(subject="x", start="2026-12-29T10:00", end="2026-12-29T10:30", categories=["work"]))
+    assert list(cats) == ["work"]
