@@ -171,7 +171,7 @@ def win_backend(appt, applied):
     from ms_outlook_mcp.backend.win import WinBackend
     b = object.__new__(WinBackend)
     b._appointment = lambda id: appt
-    b._check_categories = lambda names: None
+    b._check_categories = lambda names: list(names)
     b._apply_fields = lambda a, p: applied.append(p)
     b._event_result = lambda a, note=None: {"note": note}
     return b
@@ -241,3 +241,29 @@ def test_mac_category_names_match_whatever_their_case():
     from ms_outlook_mcp.tools import CreateEvent
     cats = mac_backend([])._precheck(CreateEvent(subject="x", start="2026-12-29T10:00", end="2026-12-29T10:30", categories=["work"]))
     assert list(cats) == ["work"]
+
+
+def test_windows_an_attendee_added_and_removed_in_one_call_is_neither():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied, added = FakeAppointment(1), [], []
+    b = win_backend(appt, applied)
+    b._add_attendees = lambda a, people, kind: added.append(people)
+    b.update_event(UpdateEvent(id="1", add_attendees=["x@example.com", "y@example.com"], remove_attendees=["X@example.com"]))
+    assert added == [["y@example.com"]] and appt.saved
+
+
+def test_mac_invited_meeting_is_left_alone_when_a_category_is_refused():
+    from ms_outlook_mcp.tools import UpdateEvent
+    b = mac_backend([])
+    written = []
+    ev = type("Ev", (), {})()
+    for prop in ("free_busy_status", "has_reminder", "reminder_time", "is_private", "category"):
+        setattr(ev, prop, type("P", (), {"set": lambda _self, v, prop=prop: written.append(prop)})())
+    b._event = lambda id: ev
+    b._invited = lambda e: True
+    with pytest.raises(OutlookError, match="No such categories"):
+        b.update_event(UpdateEvent(id="42", show_as="free", reminder_minutes=-1, private=True, categories=["Nope"]))
+    assert written == []
+    with pytest.raises(OutlookError, match="organizer's"):
+        b.update_event(UpdateEvent(id="42", show_as="free", start="2026-12-29T10:00"))
+    assert written == []
