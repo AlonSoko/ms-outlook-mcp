@@ -598,9 +598,37 @@ class EventFields(Params):
     location: str | None = None
     body: str | None = Field(None, description="The description (plain text).")
     show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = None
-    reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder.")
-    categories: list[str] | None = None
+    reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder. Left out of a new event: Outlook's own default, which the result gives.")
+    categories: list[str] | None = Field(None, description="Names from outlook_list_categories; one Outlook doesn't have is refused (outlook_create_category adds it).")
     private: bool | None = None
+
+
+# What only a meeting's organizer can change. On a meeting you were invited
+# to, the other fields (categories, reminder_minutes, show_as, private) are
+# your own copy's, and changing them tells no one.
+ORGANIZER_FIELDS = ("subject", "start", "end", "all_day", "location", "body", "recurrence",
+                    "add_attendees", "remove_attendees")
+
+
+def organizer_fields(p: Params) -> list[str]:
+    """The fields given in `p` that only the organizer can change."""
+    return [f for f in ORGANIZER_FIELDS if getattr(p, f, None) not in (None, [])]
+
+
+def not_organizer(p: Params) -> None:
+    """Refuse, before anything changes, a change to a meeting you were invited
+    to that only its organizer can make."""
+    from ..errors import OutlookError
+    given = organizer_fields(p)
+    if given:
+        raise OutlookError(
+            "You were invited to this meeting, so " + ", ".join(given)
+            + (" is" if len(given) == 1 else " are") + " the organizer's to change; nothing was "
+            "changed. Your own copy's categories, reminder_minutes, show_as and private can change "
+            "here, without telling anyone; to answer the meeting, use outlook_respond_to_meeting.")
+
+
+INVITED_NOTE = "Only your copy changed: nothing was sent and the organizer is not told."
 
 
 class CreateEvent(EventFields):
@@ -632,10 +660,13 @@ class UpdateEvent(EventFields):
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
 def update_event(p: UpdateEvent) -> dict[str, Any]:
-    """Change an event you own (the fields given; the rest stay). An
-    occurrence's id changes that occurrence only (Windows); the series_id
-    changes every one. For a meeting already sent, the change is saved but
-    attendees hear of it only after outlook_send_meeting."""
+    """Change an event (the fields given; the rest stay). An occurrence's id
+    changes that occurrence only (Windows); the series_id changes every one.
+    For a meeting already sent, the change is saved but attendees hear of it
+    only after outlook_send_meeting. On a meeting you were invited to, only
+    your own copy's categories, reminder_minutes, show_as and private can
+    change: no one is told, and the other fields are refused as the
+    organizer's."""
     from ..errors import OutlookError
     if p.start and p.end and p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -866,8 +897,18 @@ class FindPeople(Params):
 def find_people(p: FindPeople) -> dict[str, Any]:
     """Look people, groups and rooms up in the organization's address book (and
     your contacts): name, address, kind, and on Windows job title, department,
-    office and phone."""
-    return be.backend().find_people(p.query, p.limit, p.account)
+    office and phone. In the address book an address must be given whole and
+    a name matches from its start (on Windows, any part of it when the book
+    has at most 3,000 entries); your contacts match on any part of the name,
+    company or address."""
+    out = be.backend().find_people(p.query, p.limit, p.account)
+    if not out.get("count"):
+        out["note"] = ("No match in the address book or your contacts. In the address book an "
+                       "address is matched only whole, and in a large book a name only from its "
+                       "start, so a name that begins with something else (a number, a prefix) "
+                       "is found only from there. Try the full address, or the display name's "
+                       "first words.")
+    return out
 
 
 class GetPerson(Params):
@@ -1117,7 +1158,9 @@ class SetCategories(Params):
 @tool("outlook_set_categories", SetCategories, read_only=False)
 def set_categories(p: SetCategories) -> dict[str, Any]:
     """Add or remove categories on messages, or set them outright. Category
-    names must exist (outlook_list_categories; outlook_create_category)."""
+    names must exist (outlook_list_categories; outlook_create_category). For
+    an event, a meeting you were invited to included, use
+    outlook_update_event's `categories`."""
     from ..errors import OutlookError
     if p.replace is not None and (p.add or p.remove):
         raise OutlookError("Give `replace`, or `add`/`remove`, not both.")

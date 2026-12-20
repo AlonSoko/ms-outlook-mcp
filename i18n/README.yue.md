@@ -293,7 +293,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_send_draft`：寄出草稿，要設定咗 `OUTLOOK_MCP_ALLOW_SEND=1` 先得
 - `outlook_discard_draft`：刪除未寄出嘅草稿（搬去「刪除的郵件」）
 - `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆
-- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。喺 Windows 每次重複都有自己嘅 id（`<series_id>@<time>`）
+- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。喺 Windows 每次重複都有自己嘅 id（`<series_id>@<time>`）。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：寄出邀請或者更新，或者取消會議；要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暫定或者拒絕；要通知召集人就要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人同會議室幾時忙，同埋幾時全部都得閒

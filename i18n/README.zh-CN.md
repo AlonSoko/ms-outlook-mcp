@@ -293,7 +293,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_send_draft`：发送草稿，仅在设置了 `OUTLOOK_MCP_ALLOW_SEND=1` 时可用
 - `outlook_discard_draft`：删除未发送的草稿（移到“已删除邮件”）
 - `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复
-- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。在 Windows 上每次重复都有自己的 id（`<series_id>@<time>`）
+- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。在 Windows 上每次重复都有自己的 id（`<series_id>@<time>`）。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：发送邀请或更新，或取消会议；需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空

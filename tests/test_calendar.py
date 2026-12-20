@@ -133,3 +133,23 @@ def test_mac_refuses_one_occurrence():
     from ms_outlook_mcp.backend.mac import MacBackend
     with pytest.raises(OutlookError, match="only be reached on Windows"):
         MacBackend()._event("31@2026-12-21T10:00")
+
+
+def test_an_invited_meetings_own_fields_are_allowed_and_the_organizers_refused():
+    from ms_outlook_mcp.tools import UpdateEvent, not_organizer, organizer_fields
+
+    local = UpdateEvent(id="1", categories=["Yellow"], reminder_minutes=-1, show_as="free", private=True)
+    assert organizer_fields(local) == []
+    not_organizer(local)  # nothing to refuse
+
+    mixed = UpdateEvent(id="1", categories=["Yellow"], start="2026-12-22T10:00", location="Room 2")
+    assert organizer_fields(mixed) == ["start", "location"]
+    with pytest.raises(OutlookError, match="start, location are the organizer's to change; nothing was changed"):
+        not_organizer(mixed)
+    with pytest.raises(OutlookError, match="add_attendees is the organizer's"):
+        not_organizer(UpdateEvent(id="1", add_attendees=["a@example.com"]))
+
+
+def test_find_people_says_what_it_searched_when_nothing_matches(rec):
+    out = call("outlook_find_people", {"query": "nobody"})
+    assert "address is matched only whole" in out["note"]

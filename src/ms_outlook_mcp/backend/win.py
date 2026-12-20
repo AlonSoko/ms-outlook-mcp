@@ -1050,7 +1050,11 @@ class WinBackend:
         while a is not None and len(events) < limit:
             events.append(self._event_row(a))
             a = found.GetNext()
-        return {"calendar": path_of(f), "count": len(events), "more": a is not None, "events": events}
+        out = {"calendar": path_of(f), "count": len(events), "more": a is not None, "events": events}
+        used = sorted({c for e in events for c in e["categories"]}, key=str.casefold)
+        if used:
+            out["category_colors"] = self._category_colors(used)
+        return out
 
     def _appointment(self, id: str):
         if "@" in id:  # one occurrence of a series (from outlook_list_events)
@@ -1112,6 +1116,8 @@ class WinBackend:
         out["invitations_sent"] = a.MeetingStatus == 1 and self._was_sent(a)
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
         out["private"] = a.Sensitivity == 2
+        if out["categories"]:
+            out["category_colors"] = self._category_colors(out["categories"])
         if a.IsRecurring:
             rp = a.GetRecurrencePattern()
             out["recurrence"] = {
@@ -1170,6 +1176,9 @@ class WinBackend:
         out = self._event_row(a)
         out["calendar"] = path_of(self._event_folder(a))
         out["attendees"] = [r.Name for r in a.Recipients]
+        out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
+        if out["categories"]:
+            out["category_colors"] = self._category_colors(out["categories"])
         if unresolved:
             out["unresolved"] = unresolved
         if note:
@@ -1177,6 +1186,8 @@ class WinBackend:
         return out
 
     def create_event(self, p) -> dict[str, Any]:
+        if p.categories:
+            self._check_categories(p.categories)
         if p.calendar:
             a = self._calendar(p.calendar, None).Items.Add(1)
         else:
@@ -1191,8 +1202,11 @@ class WinBackend:
         if p.recurrence:
             self._recur(a, p.recurrence, p.start)
         a.Save()
-        return self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
-                                  if meeting else None)
+        out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
+                                 if meeting else None)
+        if p.reminder_minutes is None:
+            out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
+        return out
 
     @staticmethod
     def _recur(a, r, start) -> None:
@@ -1222,7 +1236,15 @@ class WinBackend:
         return a
 
     def update_event(self, p) -> dict[str, Any]:
-        a = self._own(p.id)
+        from ..tools import INVITED_NOTE, not_organizer
+        if p.categories:
+            self._check_categories(p.categories)
+        a = self._appointment(p.id)
+        if a.MeetingStatus not in (0, 1):  # a meeting you were invited to
+            not_organizer(p)
+            self._apply_fields(a, p)
+            a.Save()
+            return self._event_result(a, INVITED_NOTE)
         self._apply_fields(a, p)
         if p.add_attendees:
             a.MeetingStatus = 1
@@ -1683,6 +1705,9 @@ class WinBackend:
             kind = item.Parent.DefaultItemType
         except Exception:  # noqa: BLE001
             kind = 0
+        if kind == 1:
+            raise OutlookError("That is an event: set its categories with outlook_update_event, "
+                               "which also works on a meeting you were invited to.")
         if kind != 0:
             raise OutlookError("That item is not in a mail folder; use the calendar, contact or task tools.")
         return item
@@ -1720,6 +1745,17 @@ class WinBackend:
                 out["due"] = due.isoformat()
             return out
         return each(ids, work)
+
+    def _category_colors(self, names) -> dict[str, str]:
+        """Each name's color in Outlook's list; "none" for a name not in it."""
+        from ..tools import COLORS
+        have = {str(c.Name).casefold(): c.Color for c in self.session().Categories}
+        out = {}
+        for n in names:
+            color = have.get(n.casefold())
+            out[n] = (COLORS[color] if color is not None and 0 <= color < len(COLORS)
+                      else "none" if color is None else str(color))
+        return out
 
     def _category_names(self) -> list[str]:
         return [c.Name for c in self.session().Categories]

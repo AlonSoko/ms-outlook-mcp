@@ -293,7 +293,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_send_draft`: envia um rascunho, só com `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: exclui um rascunho não enviado (para Itens Excluídos)
 - `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. No Windows cada ocorrência tem o próprio id (`<series_id>@<time>`)
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. No Windows cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): enviam os convites ou uma atualização, ou cancelam; exigem `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceitar, provisório ou recusar; avisar o organizador exige `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: quando pessoas e salas estão ocupadas, e quando todas estão livres
