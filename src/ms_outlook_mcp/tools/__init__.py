@@ -11,7 +11,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import backend as be
 
@@ -619,9 +619,9 @@ class EventFields(Params):
     private: bool | None = None
 
 
-# What only a meeting's organizer can change. On a meeting you were invited
-# to, the other fields (categories, reminder_minutes, show_as, private) are
-# your own copy's, and changing them tells no one.
+# What only a meeting's organizer can change, attachments included. On a
+# meeting you were invited to, the other fields (categories, reminder_minutes,
+# show_as, private) are your own copy's, and changing them tells no one.
 ORGANIZER_FIELDS = ("subject", "start", "end", "all_day", "location", "body", "recurrence",
                     "add_attendees", "remove_attendees", "add_attachments", "remove_attachments")
 
@@ -662,8 +662,9 @@ class CreateEvent(EventFields):
 
 @tool("outlook_create_event", CreateEvent, read_only=False)
 def create_event(p: CreateEvent) -> dict[str, Any]:
-    """Add an event to a calendar. With attendees or rooms it is a meeting,
-    saved but NOT sent: outlook_send_meeting sends the invitations. Each
+    """Add an event to a calendar, with files from `attachments` if given.
+    With attendees or rooms it is a meeting, saved but NOT sent:
+    outlook_send_meeting sends the invitations. Each
     attendee in the result says what stands behind it (Windows): a person,
     room or group from the address book (a group with its member count), a
     contact, an outside address, or "unresolved"."""
@@ -681,6 +682,19 @@ class UpdateEvent(EventFields):
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
     remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first).")
+
+    @field_validator("remove_attachments", mode="before")
+    @classmethod
+    def _numbers(cls, v):
+        """"2" is the number 2, as a model may send it; true is no number."""
+        if not isinstance(v, list):
+            return v
+        out = []
+        for x in v:
+            if isinstance(x, bool):
+                raise ValueError("give a file name or a number from outlook_get_event, not true/false")
+            out.append(int(x) if isinstance(x, str) and x.strip().isdigit() else x)
+        return out
 
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
@@ -1491,6 +1505,11 @@ def _check_files(paths: list[str]) -> None:
     for path in paths:
         if not os.path.isabs(path) or not os.path.isfile(path):
             raise OutlookError(f"{path!r} is not a file on this computer (give an absolute path).")
+        try:
+            with open(path, "rb") as f:
+                f.read(1)
+        except OSError as e:
+            raise OutlookError(f"{path!r} can't be read ({e.strerror}); nothing was changed.") from None
 
 
 def call(name: str, arguments: dict[str, Any] | None) -> Any:

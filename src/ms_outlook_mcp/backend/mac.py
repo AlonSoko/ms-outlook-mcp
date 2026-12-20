@@ -845,11 +845,19 @@ class MacBackend:
 
     @staticmethod
     def _event_attachments(ev) -> list[dict[str, Any]]:
-        try:
-            names, sizes = ev.attachments.name.get(), ev.attachments.file_size.get()
-        except Exception:  # noqa: BLE001
-            return []
+        names, sizes = ev.attachments.name.get(), ev.attachments.file_size.get()
         return [{"index": i, "name": n, "size": s} for i, (n, s) in enumerate(zip(names, sizes), 1)]
+
+    def _add_files(self, ev, paths: list[str]) -> None:
+        """Attach `paths`; if Outlook refuses one, take off the ones it took."""
+        before = len(ev.attachments.get())
+        for path in paths:
+            try:
+                self._attach(ev, [path])
+            except Exception as e:  # noqa: BLE001
+                for a in reversed(ev.attachments.get()[before:]):
+                    a.delete()
+                raise OutlookError(f"Outlook did not attach {path!r} ({e}); nothing was changed.") from None
 
     @staticmethod
     def _attachment_picks(ev, wanted: list) -> list:
@@ -926,8 +934,12 @@ class MacBackend:
         cats = self._precheck(p)  # before anything is made
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
             k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
+        try:
+            self._add_files(ev, p.attachments)
+        except OutlookError:
+            ev.delete()  # no half-made event left behind
+            raise
         self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}), cats)
-        self._attach(ev, p.attachments)
         out = self.get_event(str(ev.id.get()), "none", 0)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
@@ -961,10 +973,10 @@ class MacBackend:
         self._own(p.id, ev)
         cats = self._precheck(p)  # everything that can be refused, before the first change
         detach = self._attachment_picks(ev, p.remove_attachments)
-        self._set_fields(ev, p, cats)
+        self._add_files(ev, p.add_attachments)  # what can still fail, undone if it does
         for _, a in reversed(detach):  # from the end: Outlook's references are by position
             a.delete()
-        self._attach(ev, p.add_attachments)
+        self._set_fields(ev, p, cats)
         out = self.get_event(p.id, "none", 0)
         if detach:
             out["removed_attachments"] = [n for n, _ in detach]

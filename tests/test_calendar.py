@@ -422,11 +422,39 @@ def test_windows_hides_the_changed_occurrences_outlook_keeps_on_a_series():
         def __init__(self, name, typ, flags):
             self.FileName = self.DisplayName = name
             self.Type, self.Size = typ, 10
-            self.PropertyAccessor = type("PA", (), {"GetProperty": lambda _s, tag: flags if tag == PR_ATTACHMENT_FLAGS else False})()
+            def get(_s, tag):  # as Outlook does: a property that isn't set raises
+                if tag == PR_ATTACHMENT_FLAGS and flags is not None:
+                    return flags
+                raise RuntimeError("property not found")
+            self.PropertyAccessor = type("PA", (), {"GetProperty": get})()
 
-    items = [Att("Untitled.msg", 5, 2), Att("agenda.pdf", 1, 0), Att("forwarded.msg", 5, 0)]
+    items = [Att("Untitled.msg", 5, 2), Att("agenda.pdf", 1, None), Att("forwarded.msg", 5, None)]
     ev = type("E", (), {"Attachments": type("C", (), {"Count": 3, "Item": lambda _s, i: items[i - 1]})()})()
     b = object.__new__(WinBackend)
-    assert [(x["index"], x["name"]) for x in b._attachments(ev)] == [(2, "agenda.pdf"), (3, "forwarded.msg")]
+    assert [(x["index"], x["name"]) for x in b._attachments(ev, event=True)] == [(2, "agenda.pdf"), (3, "forwarded.msg")]
+    assert len(b._attachments(ev)) == 3  # on mail nothing is left out
     with pytest.raises(OutlookError, match="No attachment 1; nothing was changed. Its attachments: 2 'agenda.pdf', 3 'forwarded.msg'"):
         b._attachment_indexes(ev, [1])
+
+
+def test_windows_a_file_outlook_refuses_takes_off_the_ones_added():
+    from ms_outlook_mcp.backend.win import WinBackend
+    appt = FakeAppointment(0, ["agenda.pdf"])
+    real_add = appt.Attachments.Add
+    appt.Attachments.Add = lambda path: (_ for _ in ()).throw(RuntimeError("too big")) if "big" in path else real_add(path)
+    with pytest.raises(OutlookError, match="did not attach '/x/big.iso' \\(too big\\); nothing was changed"):
+        WinBackend._add_files(appt, ["/x/a.txt", "/x/big.iso"])
+    assert appt.Attachments.names == ["agenda.pdf"]
+
+
+@pytest.mark.parametrize("given, kept", [(["2", "notes.txt", 3], [2, "notes.txt", 3]), ([" 1 "], [1])])
+def test_remove_attachments_numbers_sent_as_text(given, kept):
+    from ms_outlook_mcp.tools import UpdateEvent
+    assert UpdateEvent(id="1", remove_attachments=given).remove_attachments == kept
+
+
+def test_remove_attachments_refuses_true():
+    from pydantic import ValidationError
+    from ms_outlook_mcp.tools import UpdateEvent
+    with pytest.raises(ValidationError, match="not true/false"):
+        UpdateEvent(id="1", remove_attachments=[True])
