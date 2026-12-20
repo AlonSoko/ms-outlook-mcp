@@ -840,18 +840,25 @@ class MacBackend:
             out.update(cut(text if isinstance(text, str) else "", max_chars))
         return out
 
-    def _set_fields(self, ev, p) -> None:
-        import appscript
-        k = appscript.k
-        # Everything that can be refused is checked before the first change.
+    def _precheck(self, p) -> dict:
+        """Refuse what the Mac can't set, before anything is made or changed.
+        Gives the categories asked for, by name folded, as Outlook's objects."""
         if p.show_as == "working_elsewhere":
             raise OutlookError("\"working_elsewhere\" isn't available on the Mac.")
-        if p.categories is not None:
-            cats = {c.name.get(): c for c in self.app().categories.get()}
-            missing = [c for c in p.categories if c not in cats]
-            if missing:
-                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing)
-                                   + ". outlook_create_category adds one.")
+        if not p.categories:
+            return {}
+        cats = {c.name.get().casefold(): c for c in self.app().categories.get()}
+        missing = [c for c in p.categories if c.casefold() not in cats]
+        if missing:
+            raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing)
+                               + ". outlook_create_category adds one.")
+        return cats
+
+    def _set_fields(self, ev, p, cats=None) -> None:
+        import appscript
+        k = appscript.k
+        if cats is None:
+            cats = self._precheck(p)
         if p.subject is not None:
             ev.subject.set(p.subject)
         if p.all_day is not None:
@@ -876,7 +883,7 @@ class MacBackend:
         if p.private is not None:
             ev.is_private.set(p.private)
         if p.categories is not None:
-            ev.category.set([cats[c] for c in p.categories])
+            ev.category.set([cats[c.casefold()] for c in p.categories])
 
     def create_event(self, p) -> dict[str, Any]:
         import appscript
@@ -886,14 +893,10 @@ class MacBackend:
         if p.recurrence:
             raise OutlookError("Recurring events can't be made on the Mac yet; make it in Outlook.")
         acct, cal = self._calendar(p.calendar, None)
-        if p.categories:  # checked before anything is made
-            have = set(self.app().categories.name.get())
-            missing = [c for c in p.categories if c not in have]
-            if missing:
-                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
+        cats = self._precheck(p)  # before anything is made
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
             k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
-        self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}))
+        self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}), cats)
         out = self.get_event(str(ev.id.get()), "none", 0)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
