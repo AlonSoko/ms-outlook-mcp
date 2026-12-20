@@ -1142,8 +1142,8 @@ class WinBackend:
             if out["kind"] == "group" and members:
                 try:
                     dl = e.GetExchangeDistributionList()
-                    members = dl.GetExchangeDistributionListMembers() if dl is not None else e.Members
-                    out["members"] = members.Count if members is not None else None
+                    listing = dl.GetExchangeDistributionListMembers() if dl is not None else e.Members
+                    out["members"] = listing.Count if listing is not None else None
                 except Exception:  # noqa: BLE001 - members not readable
                     pass
         return out
@@ -1346,9 +1346,11 @@ class WinBackend:
         if bad:
             raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad) + "; nothing was sent.")
         from . import reach
-        attendees = [self._attendee(r) for r in a.Recipients]
-        out = {"sent": True, "subject": a.Subject, "start": iso(a.Start),
-               "to": [r.Name for r in a.Recipients], "reach": reach(attendees)}
+        out = {"sent": True, "subject": a.Subject, "start": iso(a.Start), "to": [r.Name for r in a.Recipients]}
+        try:  # an extra for the result: it must never stop the send
+            out["reach"] = reach([self._attendee(r) for r in a.Recipients])
+        except Exception:  # noqa: BLE001
+            pass
         a.Send()
         return out
 
