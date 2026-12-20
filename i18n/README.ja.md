@@ -293,7 +293,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_send_draft`: 下書きを送信します。`OUTLOOK_MCP_ALLOW_SEND=1` のときだけ
 - `outlook_discard_draft`: 未送信の下書きを削除します（削除済みアイテムへ）
 - `outlook_list_events`, `outlook_get_event`: 予定表の期間内の予定と、1 件の予定の全体。出席者の返答付き
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: 予定。Windows では出席者、会議室、定期的なパターンのある会議も。会議は保存するだけで送信しません。Windows では定期的な予定の各回に個別の ID があります（`<series_id>@<time>`）。招待された会議では、自分のコピーの分類、アラーム、公開方法、非公開の設定だけを変更でき、誰にも通知されません。Windows では各出席者について、アドレス帳の人、会議室、グループ（グループはメンバー数つき）か外部アドレスかを示します。`address_book_only` を指定すると、アドレス帳にない出席者を断ります
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: 予定。Windows では出席者、会議室、定期的なパターンのある会議も。会議は保存するだけで送信しません。Windows では定期的な予定の各回に個別の ID があります（`<series_id>@<time>`）。招待された会議では、自分のコピーの分類、アラーム、公開方法、非公開の設定だけを変更でき、誰にも通知されません。Windows では各出席者について、アドレス帳の人、会議室、グループ（グループはメンバー数つき）か外部アドレスかを示します。`address_book_only` を指定すると、アドレス帳にない出席者を断ります。予定にもファイルを添付できます。作成時は `attachments`、変更時は `add_attachments` と `remove_attachments`、読み取りと保存は `outlook_read_attachment` と `outlook_save_attachment` に `event` を指定します。
 - `outlook_send_meeting`, `outlook_cancel_meeting`（Windows）: 招待や更新の送信、またはキャンセル。`OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_respond_to_meeting`: 承諾、仮承諾、辞退。開催者に知らせるには `OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_get_free_busy`: 人と会議室の予定ありの時間と、全員が空いている時間

@@ -200,7 +200,7 @@ class Files:
     def teardown_thread(self):
         pass
 
-    def save_attachment(self, id, index, directory, overwrite):
+    def save_attachment(self, id, index, directory, overwrite, event=False):
         src = self.files[index - 1]
         path = os.path.join(directory, os.path.basename(src))
         shutil.copy(src, path)

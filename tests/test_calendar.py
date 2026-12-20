@@ -158,10 +158,32 @@ def test_find_people_says_what_it_searched_when_nothing_matches(rec):
     assert "address is matched only whole" in out["note"]
 
 
+class FakeAttachments:
+    def __init__(self, names):
+        self.names, self.removed, self.added = list(names), [], []
+
+    @property
+    def Count(self):
+        return len(self.names)
+
+    def Item(self, i):
+        return type("A", (), {"FileName": self.names[i - 1], "DisplayName": self.names[i - 1],
+                              "Type": 1, "Size": 10})()
+
+    def Remove(self, i):
+        self.removed.append(self.names.pop(i - 1))
+
+    def Add(self, path):
+        self.added.append(path)
+        import os
+        self.names.append(os.path.basename(path))
+
+
 class FakeAppointment:
-    def __init__(self, status):
+    def __init__(self, status, attachments=()):
         self.MeetingStatus, self.saved = status, False
         self.Recipients = type("Recipients", (), {"Count": 0})()
+        self.Attachments = FakeAttachments(attachments)
 
     def Save(self):
         self.saved = True
@@ -354,3 +376,57 @@ def test_windows_address_book_only_refuses_before_any_change():
     # added and removed in one call: nothing to check, nothing refused
     b.update_event(UpdateEvent(id="1", add_attendees=["x@example.org"], remove_attendees=["x@example.org"], address_book_only=True))
     assert added == [] and appt.saved
+
+
+def test_windows_event_attachments_removed_by_name_or_index_highest_first(tmp_path):
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied = FakeAppointment(0, ["agenda.pdf", "notes.docx", "map.png"]), []
+    b = win_backend(appt, applied)
+    new = tmp_path / "paper.pdf"
+    new.write_text("x")
+    out = b.update_event(UpdateEvent(id="1", remove_attachments=[1, "MAP.png", "agenda.pdf"],
+                                     add_attachments=[str(new)]))
+    assert appt.Attachments.removed == ["map.png", "agenda.pdf"]  # highest index first
+    assert appt.Attachments.names == ["notes.docx", "paper.pdf"]
+    assert out["removed_attachments"] == ["agenda.pdf", "map.png"] and appt.saved
+
+
+def test_windows_missing_attachment_refused_before_any_change():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied = FakeAppointment(1, ["agenda.pdf"]), []
+    b = win_backend(appt, applied)
+    with pytest.raises(OutlookError, match="No attachment 'minutes.pdf', 3; nothing was changed. Its attachments: 1 'agenda.pdf'"):
+        b.update_event(UpdateEvent(id="1", location="Room 2", remove_attachments=["minutes.pdf", 3]))
+    assert not applied and not appt.saved and appt.Attachments.names == ["agenda.pdf"]
+
+
+def test_attachments_on_an_invited_meeting_are_the_organizers():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied = FakeAppointment(3, ["agenda.pdf"]), []
+    b = win_backend(appt, applied)
+    with pytest.raises(OutlookError, match="remove_attachments is the organizer's"):
+        b.update_event(UpdateEvent(id="1", remove_attachments=[1]))
+    assert not applied and not appt.saved
+
+
+def test_event_attachment_paths_checked_before_outlook(monkeypatch):
+    from ms_outlook_mcp.tools import call
+    with pytest.raises(OutlookError, match="is not a file on this computer"):
+        call("outlook_update_event", {"id": "1", "add_attachments": ["/no/such/file.pdf"]})
+
+
+def test_windows_hides_the_changed_occurrences_outlook_keeps_on_a_series():
+    from ms_outlook_mcp.backend.win import PR_ATTACHMENT_FLAGS, WinBackend
+
+    class Att:
+        def __init__(self, name, typ, flags):
+            self.FileName = self.DisplayName = name
+            self.Type, self.Size = typ, 10
+            self.PropertyAccessor = type("PA", (), {"GetProperty": lambda _s, tag: flags if tag == PR_ATTACHMENT_FLAGS else False})()
+
+    items = [Att("Untitled.msg", 5, 2), Att("agenda.pdf", 1, 0), Att("forwarded.msg", 5, 0)]
+    ev = type("E", (), {"Attachments": type("C", (), {"Count": 3, "Item": lambda _s, i: items[i - 1]})()})()
+    b = object.__new__(WinBackend)
+    assert [(x["index"], x["name"]) for x in b._attachments(ev)] == [(2, "agenda.pdf"), (3, "forwarded.msg")]
+    with pytest.raises(OutlookError, match="No attachment 1; nothing was changed. Its attachments: 2 'agenda.pdf', 3 'forwarded.msg'"):
+        b._attachment_indexes(ev, [1])

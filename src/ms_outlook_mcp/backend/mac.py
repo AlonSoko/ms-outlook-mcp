@@ -450,14 +450,16 @@ class MacBackend:
                 "more": len(found) > limit, "messages": found[:limit]}
 
     # -- attachments ------------------------------------------------------
-    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]:
+    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
+                        event: bool = False) -> dict[str, Any]:
         import os
         import mactypes
         from . import target_path
-        m = self._message(id)
+        m = self._event(id) if event else self._message(id)
         atts = m.attachments.get()
         if index > len(atts):
-            raise OutlookError(f"The message has {len(atts)} attachment(s); there is no number {index}.")
+            raise OutlookError(f"The {'event' if event else 'message'} has {len(atts)} attachment(s); "
+                               f"there is no number {index}.")
         a = atts[index - 1]
         path = target_path(directory, a.name.get(), overwrite)
         if overwrite and os.path.exists(path):
@@ -828,6 +830,7 @@ class MacBackend:
             "private": bool(p.get(k.is_private)),
             "categories": [c.name.get() for c in (p.get(k.category) or [])],
             "attendees": attendees,
+            "attachments": self._event_attachments(ev),
         }
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
@@ -839,6 +842,33 @@ class MacBackend:
             text = p.get(k.content) if body == "html" else p.get(k.plain_text_content)
             out.update(cut(text if isinstance(text, str) else "", max_chars))
         return out
+
+    @staticmethod
+    def _event_attachments(ev) -> list[dict[str, Any]]:
+        try:
+            names, sizes = ev.attachments.name.get(), ev.attachments.file_size.get()
+        except Exception:  # noqa: BLE001
+            return []
+        return [{"index": i, "name": n, "size": s} for i, (n, s) in enumerate(zip(names, sizes), 1)]
+
+    @staticmethod
+    def _attachment_picks(ev, wanted: list) -> list:
+        """The attachments `wanted` names (file names, any case, or indexes from
+        1), in Outlook's order, each once; refused if one is missing."""
+        atts = ev.attachments.get()
+        names = [a.name.get() for a in atts]
+        found, missing = set(), []
+        for w in wanted:
+            if isinstance(w, int):
+                (found.add(w) if 1 <= w <= len(names) else missing.append(w))
+                continue
+            hit = [i for i, n in enumerate(names, 1) if n.casefold() == w.casefold()]
+            (found.add(hit[0]) if hit else missing.append(w))
+        if missing:
+            raise OutlookError("No attachment " + ", ".join(repr(w) for w in missing)
+                               + "; nothing was changed. Its attachments: "
+                               + (", ".join(f"{i} {n!r}" for i, n in enumerate(names, 1)) or "none") + ".")
+        return [(names[i - 1], atts[i - 1]) for i in sorted(found)]
 
     def _precheck(self, p) -> dict:
         """Refuse what the Mac can't set, before anything is made or changed.
@@ -897,6 +927,7 @@ class MacBackend:
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
             k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
         self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}), cats)
+        self._attach(ev, p.attachments)
         out = self.get_event(str(ev.id.get()), "none", 0)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
@@ -927,8 +958,17 @@ class MacBackend:
             return out
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
-        self._set_fields(self._own(p.id, ev), p)
-        return self.get_event(p.id, "none", 0)
+        self._own(p.id, ev)
+        cats = self._precheck(p)  # everything that can be refused, before the first change
+        detach = self._attachment_picks(ev, p.remove_attachments)
+        self._set_fields(ev, p, cats)
+        for _, a in reversed(detach):  # from the end: Outlook's references are by position
+            a.delete()
+        self._attach(ev, p.add_attachments)
+        out = self.get_event(p.id, "none", 0)
+        if detach:
+            out["removed_attachments"] = [n for n, _ in detach]
+        return out
 
     def send_meeting(self, id: str) -> dict[str, Any]:
         raise OutlookError(self.WINDOWS_ONLY.format(what="Sending invitations"))

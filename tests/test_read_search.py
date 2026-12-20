@@ -64,7 +64,7 @@ class Recorder:
         self.calls.append((criteria, folder, scope, limit))
         return {"messages": []}
 
-    def save_attachment(self, id, index, directory, overwrite):
+    def save_attachment(self, id, index, directory, overwrite, event=False):
         self.calls.append((id, index, directory, overwrite))
         return {"path": directory}
 
