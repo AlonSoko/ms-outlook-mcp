@@ -171,35 +171,41 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
 
 
 # -- attachments ------------------------------------------------------------------
+ATTACHMENT_OF_EVENT = ("`id` is an event's, from outlook_list_events or outlook_get_event, "
+                       "whose attachments outlook_get_event lists.")
+
+
 class SaveAttachment(Params):
-    id: str = Field(description="The message id.")
-    index: int = Field(ge=1, description="The attachment's index from outlook_get_message (1 = first).")
+    id: str = Field(description="The message id, or an event id with `event`.")
+    index: int = Field(ge=1, description="The attachment's index from outlook_get_message or outlook_get_event (1 = first).")
+    event: bool = Field(False, description=ATTACHMENT_OF_EVENT)
     directory: str = Field(description="An existing folder on this computer to save it in (absolute path).")
     overwrite: bool = Field(False, description="Replace a file of the same name.")
 
 
 @tool("outlook_save_attachment", SaveAttachment, read_only=False)
 def save_attachment(p: SaveAttachment) -> dict[str, Any]:
-    """Save one attachment of a message to a folder on this computer and return
-    the file's path. The message is not changed."""
+    """Save one attachment of a message or event to a folder on this computer
+    and return the file's path. The message or event is not changed."""
     import os
     from ..errors import OutlookError
     d = os.path.expanduser(p.directory)
     if not os.path.isabs(d) or not os.path.isdir(d):
         raise OutlookError(f"{p.directory!r} is not an existing folder (give an absolute path).")
-    return be.backend().save_attachment(p.id, p.index, d, p.overwrite)
+    return be.backend().save_attachment(p.id, p.index, d, p.overwrite, event=p.event)
 
 
 class ReadAttachment(Params):
-    id: str = Field(description="The message id.")
-    index: int = Field(ge=1, description="The attachment's index from outlook_get_message (1 = first).")
+    id: str = Field(description="The message id, or an event id with `event`.")
+    index: int = Field(ge=1, description="The attachment's index from outlook_get_message or outlook_get_event (1 = first).")
+    event: bool = Field(False, description=ATTACHMENT_OF_EVENT)
     max_chars: int = Field(20000, ge=100, le=200000, description="The most text to return.")
     offset: int = Field(0, ge=0, description="Where to start in the text, to read a long file in parts (next_offset from the last call).")
 
 
 @tool("outlook_read_attachment", ReadAttachment)
 def read_attachment(p: ReadAttachment) -> Any:
-    """Read one attachment of a message without saving it anywhere: the text of
+    """Read one attachment of a message or event without saving it anywhere: the text of
     a PDF (page by page), Word, Excel (sheet by sheet, tab between cells),
     PowerPoint (slide by slide, with notes), a mail (.eml; .msg on Windows),
     HTML, RTF or text file, or a picture (PNG, JPEG, GIF, WebP up to 3.7 MB),
@@ -211,7 +217,7 @@ def read_attachment(p: ReadAttachment) -> Any:
     import tempfile
     from .. import extract
     with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as d:
-        saved = be.backend().save_attachment(p.id, p.index, d, True)
+        saved = be.backend().save_attachment(p.id, p.index, d, True, event=p.event)
         path = saved["path"]
         info: dict[str, Any] = {"name": os.path.basename(path), "size": saved["size"]}
         if path.lower().endswith(".msg"):
@@ -580,7 +586,9 @@ def get_event(p: GetEvent) -> dict[str, Any]:
     """One event in full: attendees with their answers (on Windows also what
     stands behind each: a person, room or group from the address book, a group
     with its member count, a contact, or an outside address), organizer, recurrence,
-    reminder, free/busy status, categories and the description."""
+    reminder, free/busy status, categories, the description and its attachments
+    (outlook_read_attachment and outlook_save_attachment with `event` reach
+    them)."""
     return be.backend().get_event(p.id, p.body, p.max_body_chars)
 
 
@@ -615,7 +623,7 @@ class EventFields(Params):
 # to, the other fields (categories, reminder_minutes, show_as, private) are
 # your own copy's, and changing them tells no one.
 ORGANIZER_FIELDS = ("subject", "start", "end", "all_day", "location", "body", "recurrence",
-                    "add_attendees", "remove_attendees")
+                    "add_attendees", "remove_attendees", "add_attachments", "remove_attachments")
 
 
 def organizer_fields(p: Params) -> list[str]:
@@ -649,6 +657,7 @@ class CreateEvent(EventFields):
     rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
     recurrence: Recurrence | None = None
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
+    attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
 
 
 @tool("outlook_create_event", CreateEvent, read_only=False)
@@ -661,6 +670,7 @@ def create_event(p: CreateEvent) -> dict[str, Any]:
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
+    _check_files(p.attachments)
     return be.backend().create_event(p)
 
 
@@ -669,6 +679,8 @@ class UpdateEvent(EventFields):
     add_attendees: list[str] = Field(default_factory=list, description="Windows only.")
     remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
+    add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
+    remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first).")
 
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
@@ -679,10 +691,12 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
     only after outlook_send_meeting. On a meeting you were invited to, only
     your own copy's categories, reminder_minutes, show_as and private can
     change: no one is told, and the other fields are refused as the
-    organizer's."""
+    organizer's. The result lists the attachments as they now are, and
+    `removed_attachments` by name."""
     from ..errors import OutlookError
     if p.start and p.end and p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
+    _check_files(p.add_attachments)
     return be.backend().update_event(p)
 
 

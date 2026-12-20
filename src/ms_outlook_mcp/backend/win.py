@@ -40,6 +40,10 @@ CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offl
 PR_SENDER_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+# Outlook keeps each changed occurrence of a series as a hidden attachment of
+# the series; these flags mark it.
+PR_ATTACHMENT_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"
+PR_ATTACHMENT_FLAGS = "http://schemas.microsoft.com/mapi/proptag/0x37140003"
 ATTACH_KINDS = {1: "file", 4: "link", 5: "outlook item", 6: "ole object", 7: "cloud file"}
 PR_ATTR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x10F4000B"
 PR_SUBFOLDERS = "http://schemas.microsoft.com/mapi/proptag/0x360A000B"
@@ -327,6 +331,67 @@ class WinBackend:
                            "was moved gets a new id in some stores.")
 
     @staticmethod
+    def _hidden(a) -> bool:
+        """A changed occurrence Outlook keeps on its series, not a file."""
+        try:
+            pa = a.PropertyAccessor
+            if pa.GetProperty(PR_ATTACHMENT_HIDDEN):
+                return True
+            return bool(pa.GetProperty(PR_ATTACHMENT_FLAGS) & 2)  # afException
+        except Exception:  # noqa: BLE001 - not set on most attachments
+            return False
+
+    def _attachments(self, m) -> list[dict[str, Any]]:
+        """A message's or event's attachments, by Outlook's own number (from 1)."""
+        attachments = []
+        html = None
+        try:
+            for i in range(1, m.Attachments.Count + 1):
+                a = m.Attachments.Item(i)
+                if a.Type == 5 and self._hidden(a):  # olEmbeddeditem
+                    continue
+                # A picture in the body has a Content-ID the body points to
+                # ("cid:..."). Outlook for Mac gives every attachment one, so
+                # the ID alone does not make it inline.
+                inline = False
+                try:
+                    cid = a.PropertyAccessor.GetProperty(PR_ATTACH_CONTENT_ID)
+                    if cid:
+                        if html is None:
+                            try:
+                                html = (m.HTMLBody or "").casefold()
+                            except Exception:  # noqa: BLE001 - events have no HTMLBody
+                                html = ""
+                        inline = f"cid:{cid}".casefold() in html
+                except Exception:  # noqa: BLE001
+                    pass
+                attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
+                                    "kind": ATTACH_KINDS.get(a.Type, str(a.Type)), "inline": inline})
+        except Exception:  # noqa: BLE001
+            pass
+        return attachments
+
+    def _attachment_indexes(self, m, wanted: list) -> list[int]:
+        """Outlook's numbers of `wanted` (file names, any case, or numbers from
+        outlook_get_event), each once; refused, naming what is there, if one is
+        missing."""
+        if not wanted:
+            return []
+        names = {x["index"]: str(x["name"]) for x in self._attachments(m)}
+        found, missing = [], []
+        for w in wanted:
+            if isinstance(w, int):
+                (found.append(w) if w in names else missing.append(w))
+                continue
+            hit = [i for i, n in names.items() if n.casefold() == w.casefold()]
+            (found.append(hit[0]) if hit else missing.append(w))
+        if missing:
+            raise OutlookError("No attachment " + ", ".join(repr(w) for w in missing)
+                               + "; nothing was changed. Its attachments: "
+                               + (", ".join(f"{i} {n!r}" for i, n in names.items()) or "none") + ".")
+        return sorted(set(found))
+
+    @staticmethod
     def _smtp(entry, fallback: str | None = None) -> str | None:
         """The SMTP address of an AddressEntry, also for Exchange users."""
         try:
@@ -384,27 +449,7 @@ class WinBackend:
                 recipients[key].append(self._person(r))
         except Exception:  # noqa: BLE001
             pass
-        attachments = []
-        html = None
-        try:
-            for i in range(1, m.Attachments.Count + 1):
-                a = m.Attachments.Item(i)
-                # A picture in the body has a Content-ID the body points to
-                # ("cid:..."). Outlook for Mac gives every attachment one, so
-                # the ID alone does not make it inline.
-                inline = False
-                try:
-                    cid = a.PropertyAccessor.GetProperty(PR_ATTACH_CONTENT_ID)
-                    if cid:
-                        if html is None:
-                            html = (m.HTMLBody or "").casefold()
-                        inline = f"cid:{cid}".casefold() in html
-                except Exception:  # noqa: BLE001
-                    pass
-                attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
-                                    "kind": ATTACH_KINDS.get(a.Type, str(a.Type)), "inline": inline})
-        except Exception:  # noqa: BLE001
-            pass
+        attachments = self._attachments(m)
         out: dict[str, Any] = {
             "id": id,  # as given: Outlook has a long and a short form of the same id
             "folder": path_of(m.Parent),
@@ -545,12 +590,14 @@ class WinBackend:
                 "more": len(found) > limit, "messages": found[:limit]}
 
     # -- attachments ------------------------------------------------------
-    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool) -> dict[str, Any]:
+    def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
+                        event: bool = False) -> dict[str, Any]:
         from . import target_path
-        m = self._item(id)
+        m = self._appointment(id) if event else self._item(id)
         count = m.Attachments.Count
         if index > count:
-            raise OutlookError(f"The message has {count} attachment(s); there is no number {index}.")
+            raise OutlookError(f"The {'event' if event else 'message'} has {count} attachment(s); "
+                               f"there is no number {index}.")
         a = m.Attachments.Item(index)
         if a.Type in (5, 6):  # an embedded Outlook item or an OLE object
             name = (a.DisplayName or "item") + (".msg" if a.Type == 5 else ".bin")
@@ -1161,6 +1208,7 @@ class WinBackend:
             person["response"] = RESPONSES.get(r.MeetingResponseStatus, str(r.MeetingResponseStatus))
             attendees.append(person)
         out["attendees"] = attendees
+        out["attachments"] = self._attachments(a)
         out["i_organize"] = a.MeetingStatus == 1 or (a.MeetingStatus != 0 and a.ResponseStatus == 1)
         out["invitations_sent"] = a.MeetingStatus == 1 and self._was_sent(a)
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
@@ -1232,6 +1280,7 @@ class WinBackend:
         if outside and invited:
             out["outside_addresses_note"] = OUTSIDE_NOTE.format(who=", ".join(outside))
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
+        out["attachments"] = self._attachments(a)
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
         if unresolved:
@@ -1258,6 +1307,8 @@ class WinBackend:
             self._add_attendees(a, p.rooms, 3)
         if p.recurrence:
             self._recur(a, p.recurrence, p.start)
+        for path in p.attachments:
+            a.Attachments.Add(path)
         a.Save()
         out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
                                  if meeting else None, invited=meeting)
@@ -1327,16 +1378,25 @@ class WinBackend:
             gone.append(idx[0])
         if p.address_book_only:
             self._check_in_address_book(adding)
+        detach = self._attachment_indexes(a, p.remove_attachments)
+        detached = [str(a.Attachments.Item(i).FileName or a.Attachments.Item(i).DisplayName) for i in detach]
         self._apply_fields(a, p)
         if adding:
             a.MeetingStatus = 1
             self._add_attendees(a, adding, 1)
         for i in sorted(set(gone), reverse=True):  # from the end, so the others keep their place
             a.Recipients.Remove(i)
+        for i in reversed(detach):  # from the end, so the others keep their place
+            a.Attachments.Remove(i)
+        for path in p.add_attachments:
+            a.Attachments.Add(path)
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
-        return self._event_result(a, note, invited=bool(adding))
+        out = self._event_result(a, note, invited=bool(adding))
+        if detached:
+            out["removed_attachments"] = detached
+        return out
 
     def send_meeting(self, id: str) -> dict[str, Any]:
         a = self._own(id)
