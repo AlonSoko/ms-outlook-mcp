@@ -156,3 +156,55 @@ def test_find_people_says_what_it_searched_when_nothing_matches(rec):
     rec.platform = "windows"  # the address book's rules are Windows'
     out = call("outlook_find_people", {"query": "nobody"})
     assert "address is matched only whole" in out["note"]
+
+
+class FakeAppointment:
+    def __init__(self, status):
+        self.MeetingStatus, self.saved = status, False
+        self.Recipients = type("Recipients", (), {"Count": 0})()
+
+    def Save(self):
+        self.saved = True
+
+
+def win_backend(appt, applied):
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+    b._appointment = lambda id: appt
+    b._check_categories = lambda names: None
+    b._apply_fields = lambda a, p: applied.append(p)
+    b._event_result = lambda a, note=None: {"note": note}
+    return b
+
+
+@pytest.mark.parametrize("status, ok", [(0, True), (1, True), (3, True), (7, True), (5, False)])
+def test_windows_update_event_by_meeting_status(status, ok):
+    from ms_outlook_mcp.tools import INVITED_NOTE, UpdateEvent
+    appt, applied = FakeAppointment(status), []
+    b = win_backend(appt, applied)
+    p = UpdateEvent(id="1", categories=["Red"])
+    if not ok:  # the organizer's own cancelled meeting
+        with pytest.raises(OutlookError, match="cancelled"):
+            b.update_event(p)
+        assert not applied and not appt.saved
+        return
+    out = b.update_event(p)
+    assert applied and appt.saved
+    assert (out["note"] == INVITED_NOTE) == (status in (3, 7))
+
+
+def test_windows_invited_meeting_refuses_the_organizers_fields_before_any_change():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied = FakeAppointment(3), []
+    with pytest.raises(OutlookError, match="organizer's"):
+        win_backend(appt, applied).update_event(UpdateEvent(id="1", subject="x"))
+    assert not applied and not appt.saved
+
+
+
+def test_windows_an_attendee_who_isnt_there_is_refused_before_any_change():
+    from ms_outlook_mcp.tools import UpdateEvent
+    appt, applied = FakeAppointment(1), []
+    with pytest.raises(OutlookError, match="not an attendee; nothing was changed"):
+        win_backend(appt, applied).update_event(UpdateEvent(id="1", location="Room 2", remove_attendees=["nobody@example.com"]))
+    assert not applied and not appt.saved

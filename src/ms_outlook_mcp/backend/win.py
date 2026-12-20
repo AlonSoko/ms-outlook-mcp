@@ -1228,8 +1228,10 @@ class WinBackend:
         else:
             rp.NoEndDate = True
 
-    def _own(self, id: str):
-        a = self._appointment(id)
+    def _own(self, id: str, a=None):
+        a = a if a is not None else self._appointment(id)
+        if a.MeetingStatus == 5:  # olMeetingCanceled: your own, cancelled
+            raise OutlookError("This meeting was cancelled, so it can't be changed or sent again.")
         if a.MeetingStatus not in (0, 1):
             raise OutlookError("You did not organize this meeting, so it can't be changed here; "
                                "answer it with outlook_respond_to_meeting.")
@@ -1245,16 +1247,23 @@ class WinBackend:
             self._apply_fields(a, p)
             a.Save()
             return self._event_result(a, INVITED_NOTE)
-        self._apply_fields(a, p)
-        if p.add_attendees:
-            a.MeetingStatus = 1
-            self._add_attendees(a, p.add_attendees, 1)
+        self._own(p.id, a)  # yours (0, 1); anything else is refused
+        # Everything that can be refused is checked before the first change:
+        # Outlook keeps a changed item in memory even when it is not saved, and
+        # the next save would write a half-made change.
+        gone = []
         for who in p.remove_attendees:
             idx = [i for i in range(1, a.Recipients.Count + 1)
                    if who.casefold() in (a.Recipients.Item(i).Name.casefold(), str(self._person(a.Recipients.Item(i))["email"]).casefold())]
             if not idx:
-                raise OutlookError(f"{who!r} is not an attendee.")
-            a.Recipients.Remove(idx[0])
+                raise OutlookError(f"{who!r} is not an attendee; nothing was changed.")
+            gone.append(idx[0])
+        self._apply_fields(a, p)
+        if p.add_attendees:
+            a.MeetingStatus = 1
+            self._add_attendees(a, p.add_attendees, 1)
+        for i in sorted(set(gone), reverse=True):  # from the end, so the others keep their place
+            a.Recipients.Remove(i)
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
