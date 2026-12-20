@@ -1204,7 +1204,7 @@ class WinBackend:
         a.Save()
         out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
                                  if meeting else None)
-        if p.reminder_minutes is None:
+        if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
         return out
 
@@ -1240,7 +1240,7 @@ class WinBackend:
         if p.categories:
             self._check_categories(p.categories)
         a = self._appointment(p.id)
-        if a.MeetingStatus not in (0, 1):  # a meeting you were invited to
+        if a.MeetingStatus in (3, 7):  # received, or received and then cancelled
             not_organizer(p)
             self._apply_fields(a, p)
             a.Save()

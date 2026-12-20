@@ -843,6 +843,15 @@ class MacBackend:
     def _set_fields(self, ev, p) -> None:
         import appscript
         k = appscript.k
+        # Everything that can be refused is checked before the first change.
+        if p.show_as == "working_elsewhere":
+            raise OutlookError("\"working_elsewhere\" isn't available on the Mac.")
+        if p.categories is not None:
+            cats = {c.name.get(): c for c in self.app().categories.get()}
+            missing = [c for c in p.categories if c not in cats]
+            if missing:
+                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing)
+                                   + ". outlook_create_category adds one.")
         if p.subject is not None:
             ev.subject.set(p.subject)
         if p.all_day is not None:
@@ -856,8 +865,6 @@ class MacBackend:
         if p.body is not None:
             ev.plain_text_content.set(p.body)
         if p.show_as is not None:
-            if p.show_as == "working_elsewhere":
-                raise OutlookError("\"working_elsewhere\" isn't available on the Mac.")
             ev.free_busy_status.set({"free": k.free, "tentative": k.tentative, "busy": k.busy,
                                      "out_of_office": k.out_of_office}[p.show_as])
         if p.reminder_minutes is not None:
@@ -869,10 +876,6 @@ class MacBackend:
         if p.private is not None:
             ev.is_private.set(p.private)
         if p.categories is not None:
-            cats = {c.name.get(): c for c in self.app().categories.get()}
-            missing = [c for c in p.categories if c not in cats]
-            if missing:
-                raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
             ev.category.set([cats[c] for c in p.categories])
 
     def create_event(self, p) -> dict[str, Any]:
@@ -892,15 +895,14 @@ class MacBackend:
             k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
         self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}))
         out = self.get_event(str(ev.id.get()), "none", 0)
-        if p.reminder_minutes is None:
+        if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
         return out
 
-    def _own(self, id: str):
-        ev = self._event(id)
-        org = ev.organizer.get()
+    def _own(self, id: str, ev=None):
+        ev = ev if ev is not None else self._event(id)
         if ev.attendees.get():
-            if isinstance(org, str) and org and ev.account.get().email_address.get().casefold() not in org.casefold():
+            if self._invited(ev):
                 raise OutlookError("You did not organize this meeting: answer it with outlook_respond_to_meeting.")
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing a meeting with attendees"))
         return ev
@@ -922,8 +924,7 @@ class MacBackend:
             return out
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
-        ev = self._own(p.id)
-        self._set_fields(ev, p)
+        self._set_fields(self._own(p.id, ev), p)
         return self.get_event(p.id, "none", 0)
 
     def send_meeting(self, id: str) -> dict[str, Any]:

@@ -897,17 +897,19 @@ class FindPeople(Params):
 def find_people(p: FindPeople) -> dict[str, Any]:
     """Look people, groups and rooms up in the organization's address book (and
     your contacts): name, address, kind, and on Windows job title, department,
-    office and phone. In the address book an address must be given whole and
-    a name matches from its start (on Windows, any part of it when the book
-    has at most 3,000 entries); your contacts match on any part of the name,
-    company or address."""
-    out = be.backend().find_people(p.query, p.limit, p.account)
+    office and phone. Your contacts match on any part of the name, company or
+    address. On Windows, in the address book an address must be given whole
+    and a name matches from its start (any part of it when the book has at
+    most 3,000 entries); on the Mac the address book is searched through
+    Exchange's name lookup."""
+    b = be.backend()
+    out = b.find_people(p.query, p.limit, p.account)
     if not out.get("count"):
-        out["note"] = ("No match in the address book or your contacts. In the address book an "
-                       "address is matched only whole, and in a large book a name only from its "
-                       "start, so a name that begins with something else (a number, a prefix) "
-                       "is found only from there. Try the full address, or the display name's "
-                       "first words.")
+        out["note"] = "No match in the address book or your contacts. " + (
+            "In the address book an address is matched only whole, and in a large book a name "
+            "only from its start, so a name that begins with something else (a number, a "
+            "prefix) is found only from there. " if b.platform == "windows" else "") + (
+            "Try the full address, or the display name's first words.")
     return out
 
 
