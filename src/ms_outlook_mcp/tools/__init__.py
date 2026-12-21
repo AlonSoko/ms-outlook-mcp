@@ -799,16 +799,16 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     (Windows): it does not go to Deleted Items, so confirm with the user
     first. A series_id deletes the whole series. On Windows, for your own
     event, the answer gives its `id` in Deleted Items when it can tell it
-    apart (otherwise outlook_list_deleted_events finds it), for
-    outlook_restore_event; `permanent` with that id removes it from Deleted
+    apart (otherwise outlook_list_deleted_events finds it), and the
+    `calendar` it was in, both for outlook_restore_event; `permanent` with that id removes it from Deleted
     Items, if the server allows it."""
     # The Mac can't reach deleted events at all, and its backend says so: the
     # setting would make no difference there.
     if p.permanent and be.backend().platform != "macos" and not permanent_delete_allowed():
         from ..errors import OutlookError
-        raise OutlookError(f"Deleting for good is turned off for this server, so nothing was "
-                           f"deleted. The event stays in Deleted Items: the user can delete it "
-                           f"there in Outlook, or start the server with {PERMANENT_ENV}=1.")
+        raise OutlookError(f"Deleting for good is turned off for this server; nothing was "
+                           f"deleted. The user can empty Deleted Items in Outlook, or start "
+                           f"the server with {PERMANENT_ENV}=1.")
     return be.backend().delete_event(p.id, p.send_response, p.permanent)  # it checks sending, if it sends
 
 
@@ -847,14 +847,16 @@ def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
 
 class RestoreEvent(Params):
     id: str = Field(description="An event id from outlook_list_deleted_events, or the `id` outlook_delete_event returned.")
-    calendar: str | None = Field(None, description="The calendar to put it in (a path from outlook_list_calendars); the default calendar of its mailbox if left out.")
+    calendar: str | None = Field(None, description="The calendar to put it in (a path from outlook_list_calendars), such as the `calendar` outlook_delete_event answered with. Left out: the default calendar of the mailbox whose Deleted Items holds it, which may not be where it was.")
 
 
 @tool("outlook_restore_event", RestoreEvent, read_only=False)
 def restore_event(p: RestoreEvent) -> dict[str, Any]:
-    """Windows: put an event from Deleted Items back in a calendar, as it was.
-    No one is told: a meeting you had declined comes back declined. The
-    answer gives its new id."""
+    """Windows: put an event from Deleted Items back in a calendar, with its
+    times, attendees and recurrence. Outlook doesn't record which calendar it
+    was deleted from: name it in `calendar` (outlook_delete_event answers with
+    it), or it goes to the default calendar. No one is told: a meeting you
+    had declined comes back declined. The answer gives its new id."""
     return be.backend().restore_event(p.id, p.calendar)
 
 

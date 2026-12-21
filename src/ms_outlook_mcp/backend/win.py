@@ -1573,7 +1573,9 @@ class WinBackend:
         Outlook: exactly that subject, or with `contains` any containing it.
         An item that can't be read goes in `skipped` instead."""
         flt = APPOINTMENTS
-        if subject is not None and not (contains and "%" in subject):
+        # Narrowed in Outlook only when the text has none of LIKE's special
+        # characters; the caller still checks each subject itself.
+        if subject is not None and not (contains and any(c in subject for c in "%_[")):
             text = subject.replace("'", "''")
             flt += (" AND \"urn:schemas:httpmail:subject\" "
                     + (f"LIKE '%{text}%'" if contains else f"= '{text}'"))
@@ -1678,8 +1680,14 @@ class WinBackend:
             before = {x.EntryID for b in bins for _s, _t, x in self._deleted_rows(b, subject or "")}
         except Exception:  # noqa: BLE001 - the delete doesn't depend on it
             bins = []
+        try:
+            came_from = path_of(self._event_folder(a))
+        except Exception:  # noqa: BLE001
+            came_from = None
         a.Delete()
         out = {"deleted": True, "subject": subject, "where": "Deleted Items"}
+        if came_from:
+            out["calendar"] = came_from  # pass it to outlook_restore_event to put it back there
         new = self._find_deleted(bins, subject, start, before) if bins else None
         if new:
             out["id"] = new  # for outlook_restore_event, or a permanent delete
@@ -1703,7 +1711,7 @@ class WinBackend:
         there with its subject and start that wasn't there before. (A plain
         appointment's GlobalAppointmentID is made up anew at each read, so it
         can't be matched.) Exchange may take a moment to put it there."""
-        for _ in range(8):
+        for _ in range(5):  # at most a second: the delete answers without it
             try:
                 new = [x.EntryID for b in bins for s, _t, x in self._deleted_rows(b, subject or "")
                        if s == start and x.EntryID not in before]
@@ -1713,7 +1721,7 @@ class WinBackend:
                 return new[0]
             if len(new) > 1:
                 return None  # can't tell which: outlook_list_deleted_events lists them
-            time.sleep(0.4)
+            time.sleep(0.2)
         return None
 
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
