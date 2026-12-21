@@ -784,7 +784,7 @@ def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
 
 
 class DeleteEvent(EventId):
-    send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without telling the organizer; true declines it and tells them (needs sending to be allowed).")
+    send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without telling the organizer; true declines it and tells them (needs sending to be allowed). Ignored for your own events, and for a meeting you already declined, which is deleted without a second answer.")
 
 
 @tool("outlook_delete_event", DeleteEvent, read_only=False)
@@ -797,9 +797,7 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     and tells the organizer. An occurrence's id deletes that occurrence only
     (Windows): it does not go to Deleted Items, so confirm with the user
     first. A series_id deletes the whole series."""
-    if p.send_response:
-        _need_send("the answer")
-    return be.backend().delete_event(p.id, p.send_response)
+    return be.backend().delete_event(p.id, p.send_response)  # it checks sending, if it sends
 
 
 class RespondToMeeting(EventId):

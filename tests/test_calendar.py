@@ -554,26 +554,80 @@ def test_windows_search_events_finds_the_earliest_and_every_occurrence_of_a_matc
 
 
 @pytest.mark.parametrize("send", [None, False, True])
-def test_windows_deleting_an_invited_meeting_asks_whether_to_tell_the_organizer(send):
+def test_windows_deleting_an_invited_meeting_asks_whether_to_tell_the_organizer(send, monkeypatch):
     from ms_outlook_mcp.backend import REMOVED_QUIETLY
     from ms_outlook_mcp.backend.win import WinBackend
+    monkeypatch.setenv("OUTLOOK_MCP_ALLOW_SEND", "1")
     appt, calls = FakeAppointment(3), []
-    appt.Subject = "Planning"
+    appt.Subject, appt.ResponseStatus, appt.EntryID = "Planning", 3, "E1"
     b = object.__new__(WinBackend)
     b._appointment = lambda id: appt
-    b.respond_to_meeting = lambda id, r, c, s: calls.append((r, s)) or {"subject": "Planning", "start": "2027-01-05T09:00:00"}
+    b._item = lambda id: appt
+    appt.Parent = "Deleted Items"
+    b._in_deleted = lambda f: f == "Deleted Items"
+    b.respond_to_meeting = lambda id, r, c, s: calls.append((r, s)) or {
+        "subject": "Planning", "start": "2027-01-05T09:00:00", "organizer_told": s}
     if send is None:
         with pytest.raises(OutlookError, match="send_response false removes it quietly"):
             b.delete_event("1", send)
         assert calls == []
         return
     out = b.delete_event("1", send)
-    assert calls == [("decline", send)] and out["deleted"] and out["organizer_told"] is send
+    assert calls == [("decline", send)] and out["deleted"] is True and out["organizer_told"] is send
     assert (out.get("note") == REMOVED_QUIETLY) is (not send)
 
 
+def test_windows_an_invited_meeting_still_on_the_calendar_is_not_reported_deleted(monkeypatch):
+    from ms_outlook_mcp.backend.win import WinBackend
+    appt = FakeAppointment(3)
+    appt.Subject, appt.ResponseStatus, appt.EntryID, appt.Parent = "Planning", 3, "E1", "Calendar"
+    b = object.__new__(WinBackend)
+    b._appointment = b._item = lambda id: appt
+    b._in_deleted = lambda f: f == "Deleted Items"
+    b.respond_to_meeting = lambda id, r, c, s: {"subject": "Planning", "start": "x", "organizer_told": False}
+    out = b.delete_event("1", False)
+    assert out["deleted"] is False and "kept it on the calendar; nothing was sent" in out["note"]
+
+
+def test_windows_a_meeting_already_declined_is_deleted_without_a_second_answer():
+    from ms_outlook_mcp.backend.win import WinBackend
+    appt = FakeAppointment(3)
+    appt.Subject, appt.ResponseStatus, appt.RecurrenceState = "Planning", 4, 0
+    deleted = []
+    appt.Delete = lambda: deleted.append(True)
+    b = object.__new__(WinBackend)
+    b._appointment = lambda id: appt
+    b.respond_to_meeting = lambda *a: pytest.fail("declined again")
+    out = b.delete_event("1", True)
+    assert deleted and out["deleted"] and out["where"] == "Deleted Items"
+
+
 def test_deleting_and_telling_needs_sending_allowed(monkeypatch):
-    from ms_outlook_mcp.tools import call
+    from ms_outlook_mcp.backend.win import WinBackend
     monkeypatch.delenv("OUTLOOK_MCP_ALLOW_SEND", raising=False)
+    appt = FakeAppointment(3)
+    appt.ResponseStatus, appt.EntryID = 3, "E1"
+    b = object.__new__(WinBackend)
+    b._appointment = lambda id: appt
+    b.respond_to_meeting = lambda *a: pytest.fail("answered although sending is off")
     with pytest.raises(OutlookError, match="Sending is turned off"):
-        call("outlook_delete_event", {"id": "1", "send_response": True})
+        b.delete_event("1", True)
+
+
+@pytest.mark.parametrize("still_there", [False, True])
+def test_mac_deleting_an_invited_meeting_declines_it_and_checks_it_left(still_there):
+    pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend.mac import MacBackend
+
+    class Ev:
+        def __init__(self):
+            self.subject = type("P", (), {"get": staticmethod(lambda: "Planning" if still_there else (_ for _ in ()).throw(RuntimeError("gone")))})()
+
+    b = object.__new__(MacBackend)
+    b._event = lambda id: Ev()
+    b._invited = lambda ev: True
+    b.respond_to_meeting = lambda id, r, c, s: {"subject": "Planning", "start": "x", "organizer_told": s}
+    with pytest.raises(OutlookError, match="send_response false removes it quietly"):
+        b.delete_event("7")
+    out = b.delete_event("7", False)
+    assert out["deleted"] is (not still_there) and out["organizer_told"] is False

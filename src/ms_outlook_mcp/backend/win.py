@@ -1540,20 +1540,22 @@ class WinBackend:
         return out
 
     def delete_event(self, id: str, send_response: bool | None = None) -> dict[str, Any]:
-        from . import INVITED_DELETE, REMOVED_QUIETLY
         a = self._appointment(id)
         if a.MeetingStatus == 1 and a.Recipients.Count and self._was_sent(a):
             raise OutlookError("This meeting's invitations were sent: cancel it with "
                                "outlook_cancel_meeting so the attendees are told.")
-        if a.MeetingStatus == 3:  # you were invited: removing it is declining it
-            if send_response is None:
-                raise OutlookError(INVITED_DELETE)
-            out = self.respond_to_meeting(id, "decline", "", send_response)
-            out = {"deleted": True, "subject": out["subject"], "start": out["start"],
-                   "organizer_told": send_response}
-            if not send_response:
-                out["note"] = REMOVED_QUIETLY
-            return out
+        if a.MeetingStatus == 3 and a.ResponseStatus != 4:  # invited: removing it is declining it
+            from . import invited_removal
+            entry = a.EntryID  # read now: declining moves the item, and the handle goes stale
+
+            def gone():
+                if "@" in id:
+                    return True  # a declined occurrence leaves its series
+                try:
+                    return self._in_deleted(self._item(entry).Parent)
+                except Exception:  # noqa: BLE001 - not in any store any more
+                    return True
+            return invited_removal(self, id, send_response, gone)
         subject = a.Subject
         if a.RecurrenceState in (2, 3):
             start = iso(a.Start)
@@ -1571,6 +1573,11 @@ class WinBackend:
         code = {"accept": 3, "tentative": 2, "decline": 4}[response]
         subject, start = a.Subject, iso(a.Start)
         reply = a.Respond(code, True)
+        if reply is None:  # the organizer asked for no answers: Outlook makes none
+            if response != "decline":
+                a.Save()
+            return {"response": response, "subject": subject, "start": start, "organizer_told": False,
+                    "note": "The organizer asked for no answers, so none was sent."}
         if send:
             if comment:
                 reply.Body = comment

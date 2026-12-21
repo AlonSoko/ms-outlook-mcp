@@ -428,6 +428,28 @@ REMOVED_QUIETLY = ("Declined on your side only: nothing was sent and the organiz
                    "calendar.")
 
 
+def invited_removal(be, id: str, send_response: bool | None, gone) -> dict:
+    """Take a meeting you were invited to off the calendar by declining it,
+    as `send_response` says; `gone()` tells whether it left the calendar."""
+    from ..errors import OutlookError
+    if send_response is None:
+        raise OutlookError(INVITED_DELETE)
+    if send_response:
+        from ..tools import _need_send
+        _need_send("the answer")
+    r = be.respond_to_meeting(id, "decline", "", send_response)
+    out = {"deleted": gone(), "subject": r["subject"], "start": r["start"],
+           "organizer_told": r["organizer_told"]}
+    if not out["deleted"]:
+        out["note"] = ("Declined, but Outlook kept it on the calendar"
+                       + ("" if r["organizer_told"] else "; nothing was sent") + ".")
+    elif not r["organizer_told"]:
+        out["note"] = REMOVED_QUIETLY
+    if r.get("note"):
+        out["note"] = r["note"] + " " + out.get("note", "")
+    return out
+
+
 FREE_BUSY_CODES = {"0": "free", "1": "tentative", "2": "busy", "3": "out_of_office", "4": "working_elsewhere"}
 
 
