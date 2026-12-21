@@ -54,13 +54,19 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # The prompt is not the bare /code-review command: run that way,
+          # the command's result ends the session (0 turns), so Claude never
+          # gets to post. Asked in words, Claude runs the skill and then has
+          # its own turn to post the result.
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} (https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}): run the code-review skill on it at high effort, as /code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }} would.
+
+            When the review is finished, post it on the pull request yourself with one Bash call, exactly gh pr comment ${{ github.event.pull_request.number }} --body-file - followed by a heredoc with the comment. Its first line is '## Code review of ${{ steps.commit.outputs.short }}', then a blank line, then the review: a summary line such as '3 findings (1 🔴 Important, 2 🟡 Nit):' (or 'No findings.'), then each finding as a numbered line that starts with 🔴 Important or 🟡 Nit, such as '1. 🔴 Important `path:line`: ...'. Post nothing else, and post even when there are no findings.
           # Claude posts the review itself, so it shows as claude[bot]. The
           # Claude app's token is revoked when this step ends, so a later step
           # could only post as github-actions[bot].
           claude_args: >-
             --allowedTools "Bash(gh pr comment ${{ github.event.pull_request.number }} --body-file -:*)"
-            --append-system-prompt "When the review is finished, post it on pull request #${{ github.event.pull_request.number }} with one gh pr comment call that reads the body from standard input (--body-file - with a heredoc). Run it exactly as gh pr comment ${{ github.event.pull_request.number }} --body-file - followed by the heredoc. The comment's first line is '## Code review of ${{ steps.commit.outputs.short }}', then a blank line, then the review exactly as you would return it: a summary line such as '3 findings (1 🔴 Important, 2 🟡 Nit):', then each finding as a numbered line that starts with 🔴 Important or 🟡 Nit, such as '1. 🔴 Important `path:line`: ...'. Post nothing else."
 
       # The script checks the review Claude posted, posts the session's text
       # itself if Claude did not, and fails on an Important finding.
