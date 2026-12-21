@@ -151,8 +151,14 @@ jobs:
 
           # The source of this version, from the tag, as one folder
           # <name>-<version>; then the checksums of every file attached.
+          files="$name-$VERSION-offline-win-x64.tar.gz $name-$VERSION-offline-win-arm64.tar.gz $name-$VERSION-offline-macos-arm64.tar.gz $name-$VERSION-source.tar.gz"
           git archive --format=tar.gz --prefix="$name-$VERSION/" -o "out/$name-$VERSION-source.tar.gz" "$TAG"
-          (cd out && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # Exactly these four, so nothing stray is attached or checksummed.
+          if [ "$(cd out && ls -- *.tar.gz | sort)" != "$(echo $files | tr ' ' '\n' | sort)" ]; then
+            echo "::error::out/ should hold exactly: $files"; ls out; exit 1
+          fi
+          (cd out && sha256sum -- $files > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          assets=$(for f in $files SHA256SUMS.txt; do echo "out/$f"; done)
           {
             echo "<!-- files -->"
             echo "**Offline bundles**: a portable Python 3.12 with everything installed, so nothing is downloaded. Each has a README.txt with the steps."
@@ -169,20 +175,21 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "The release $TAG exists: replacing its files and its list of them."
-            gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
-            # The file list in the notes is written again; the text before and
-            # after it stays (replace-file-list.py says how the list is found).
+            # The new notes first: a release whose notes have no file list
+            # (replace-file-list.py says how it is found) is not touched.
             gh release view "$TAG" --json body -q .body > old-notes.md
             rc=0; python3 kit/.github/scripts/replace-file-list.py old-notes.md bundles.md > notes.md || rc=$?
             if [ "$rc" = 3 ]; then
-              # Notes that don't list the files keep them all, old names too.
-              echo "::warning::The notes of $TAG have no file list: notes and earlier files left as they are."
-              exit 0
+              echo "::error::The notes of $TAG have no file list to replace, so the release was left unchanged. Add the list's markers to the notes, then run this again."
+              exit 1
             fi
             [ "$rc" = 0 ] || exit "$rc"
+            # Then the files, the notes, and last the bundles of the earlier
+            # naming (no version in the name), which were rebuilt under the
+            # new one. Each step can be repeated, so if one fails, running
+            # this again finishes the job.
+            gh release upload "$TAG" $assets --clobber
             gh release edit "$TAG" --notes-file notes.md
-            # Then the bundles of the earlier naming (no version in the name)
-            # go, as they were rebuilt under the new one. Nothing else goes.
             old=$(gh release view "$TAG" --json assets -q '.assets[].name' \
                   | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; })
             for asset in $old; do
@@ -209,5 +216,5 @@ jobs:
               ${previous:+-f previous_tag_name="$previous"} --jq .body > notes.md
           fi
           { echo; cat bundles.md; } >> notes.md
-          gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag --latest="$latest" \
+          gh release create "$TAG" $assets --verify-tag --latest="$latest" \
             --title "$name $VERSION" --notes-file notes.md
