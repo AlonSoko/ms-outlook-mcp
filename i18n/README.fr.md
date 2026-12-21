@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Écrit comme vous** — Votre signature sous le texte, les polices d'Outlook lui-même, et les paragraphes en hébreu ou en arabe mis de droite à gauche automatiquement. Un brouillon se modifie quelques mots à la fois, en conservant l'original cité
 - **Publipostage** — Un brouillon personnalisé par ligne d'une liste, d'un fichier CSV ou d'un classeur Excel, avec un aperçu avant la création du moindre brouillon
 - **Un calendrier qui planifie** — Disponibilités des personnes et des salles, et créneaux de réunion qui conviennent à tous, dans les heures de travail que vous définissez (y compris une semaine du dimanche au jeudi)
-- **Modifications en masse sans risque** — Déplacer ou supprimer de nombreux messages montre d'abord ce qui partirait, et au-delà de 10 il faut confirmer le nombre. Rien n'est supprimé définitivement, sauf si vous lancez le serveur avec `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
+- **Modifications en masse sans risque** — Déplacer ou supprimer de nombreux messages montre d'abord ce qui partirait, et au-delà de 10 il faut confirmer le nombre. Rien n'est supprimé définitivement. Seule exception, sous Windows : les événements déjà dans Éléments supprimés, si vous lancez le serveur avec `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Fonctionne hors ligne** — Chaque version comprend un paquet avec son propre Python pour les machines sans accès à Internet
 
 ## 📋 Prérequis

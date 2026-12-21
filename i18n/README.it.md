@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Scrive come te**: la tua firma sotto il testo, i caratteri di Outlook e i paragrafi in ebraico o arabo impostati da destra a sinistra in automatico. Una bozza si modifica poche parole alla volta, mantenendo l'originale citato
 - **Stampa unione**: una bozza personalizzata per ogni riga di un elenco, di un file CSV o di una cartella di lavoro Excel, con un'anteprima prima di creare qualsiasi bozza
 - **Un calendario che pianifica**: disponibilità di persone e sale, e orari di riunione adatti a tutti, entro l'orario di lavoro che imposti (anche con una settimana da domenica a giovedì)
-- **Modifiche in blocco sicure**: spostare o eliminare molti messaggi mostra prima cosa verrebbe coinvolto, e oltre i 10 richiede di confermarne il numero. Nulla viene eliminato definitivamente, a meno che il server non venga avviato con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
+- **Modifiche in blocco sicure**: spostare o eliminare molti messaggi mostra prima cosa verrebbe coinvolto, e oltre i 10 richiede di confermarne il numero. Nulla viene eliminato definitivamente. L'unica eccezione, su Windows: gli eventi già in Posta eliminata, se il server viene avviato con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funziona offline**: ogni release include un pacchetto con il proprio Python per i computer senza accesso a Internet
 
 ## 📋 Requisiti
