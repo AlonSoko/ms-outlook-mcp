@@ -798,11 +798,11 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     show the organizer that), true declines it and tells the organizer. An
     occurrence's id deletes that occurrence only (Windows): it does not go
     to Deleted Items and can't be restored, so confirm with the user first.
-    A series_id deletes the whole series. On Windows the answer gives the
-    `calendar` the event was in, and for your own event its `id` in Deleted
-    Items when it can tell it apart (otherwise outlook_list_deleted_events
-    finds it), both for outlook_restore_event. `permanent` with such an id
-    removes it from Deleted Items, if the server allows it."""
+    A series_id deletes the whole series. On Windows, when the event went to
+    Deleted Items, the answer gives the `calendar` it was in and its `id`
+    there, for outlook_restore_event; a `note` says when either couldn't be
+    found (outlook_list_deleted_events lists the ids). `permanent` with such
+    an id removes it from Deleted Items, if the server allows it."""
     # The Mac can't reach deleted events at all, and its backend says so: the
     # setting would make no difference there.
     if p.permanent and be.backend().platform != "macos" and not permanent_delete_allowed():

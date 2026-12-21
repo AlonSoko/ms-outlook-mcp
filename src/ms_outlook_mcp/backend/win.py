@@ -1668,13 +1668,12 @@ class WinBackend:
                     return self._in_deleted(self._item(entry).Parent)
                 except Exception:  # noqa: BLE001 - not in any store any more
                     return True
-            try:
-                came_from = path_of(self._event_folder(a))
-            except Exception:  # noqa: BLE001
-                came_from = None
+            if "@" in id:  # an occurrence: it never goes to Deleted Items
+                return invited_removal(self, id, send_response, gone)
+            seen = self._before_delete(a)
             out = invited_removal(self, id, send_response, gone)
-            if out.get("deleted") and came_from and "@" not in id:
-                out["calendar"] = came_from  # for outlook_restore_event, as for your own events
+            if out.get("deleted"):
+                self._after_delete(out, seen)
             return out
         subject = a.Subject
         if a.RecurrenceState in (2, 3):
@@ -1683,26 +1682,49 @@ class WinBackend:
             return {"deleted": True, "subject": subject, "occurrence": start,
                     "note": "Only this occurrence; the rest of the series stays. It does not go to "
                             "Deleted Items: to bring it back, change the series in Outlook."}
-        try:  # what Deleted Items holds by this subject now, to tell the new one apart
-            start, bins = iso(a.Start), self._bins_for(a)
-            before = {x.EntryID for b in bins for _s, _t, x in self._deleted_rows(b, subject or "")}
-        except Exception:  # noqa: BLE001 - the delete doesn't depend on it
-            bins = []
-        try:
-            came_from = path_of(self._event_folder(a))
-        except Exception:  # noqa: BLE001
-            came_from = None
+        seen = self._before_delete(a)
         a.Delete()
         out = {"deleted": True, "subject": subject, "where": "Deleted Items"}
-        if came_from:
-            out["calendar"] = came_from  # pass it to outlook_restore_event to put it back there
-        new = self._find_deleted(bins, subject, start, before) if bins else None
-        if new:
-            out["id"] = new  # for outlook_restore_event, or a permanent delete
-        else:
-            out["note"] = ("Its id in Deleted Items couldn't be told apart: "
-                           "outlook_list_deleted_events finds it there.")
+        self._after_delete(out, seen)
         return out
+
+    def _before_delete(self, a) -> dict[str, Any]:
+        """What a delete's answer needs, read while the event is still there:
+        the calendar it is in, and what Deleted Items holds by its subject now,
+        to tell the new one apart afterwards. None of it stops the delete."""
+        seen: dict[str, Any] = {"subject": "", "bins": [], "calendar": None}
+        try:
+            seen["subject"] = a.Subject or ""
+            seen["calendar"] = path_of(self._event_folder(a))
+        except Exception:  # noqa: BLE001
+            seen["calendar"] = None
+        try:
+            seen["start"], seen["bins"] = iso(a.Start), self._bins_for(a)
+            seen["before"] = {x.EntryID for b in seen["bins"]
+                              for _s, _t, x in self._deleted_rows(b, seen["subject"])}
+        except Exception:  # noqa: BLE001
+            seen["bins"] = []
+        return seen
+
+    def _after_delete(self, out: dict[str, Any], seen: dict[str, Any]) -> None:
+        """Adds to a delete's answer the event's calendar and its id in
+        Deleted Items, for outlook_restore_event, or says why one is missing."""
+        missing = []
+        if seen["calendar"]:
+            out["calendar"] = seen["calendar"]
+        else:
+            missing.append("the calendar it was in couldn't be read (a restore without "
+                           "`calendar` goes to the default calendar)")
+        new = (self._find_deleted(seen["bins"], seen["subject"], seen["start"], seen["before"])
+               if seen["bins"] else None)
+        if new:
+            out["id"] = new
+        else:
+            missing.append("its id in Deleted Items couldn't be told apart "
+                           "(outlook_list_deleted_events finds it there)")
+        if missing:
+            note = "; ".join(missing)
+            out["note"] = (out["note"] + " " if out.get("note") else "") + note[0].upper() + note[1:] + "."
 
     def _bins_for(self, a) -> list:
         """The Deleted Items an event may go to: its own mailbox's, and for an
@@ -1719,7 +1741,8 @@ class WinBackend:
         there with its subject and start that wasn't there before. (A plain
         appointment's GlobalAppointmentID is made up anew at each read, so it
         can't be matched.) Exchange may take a moment to put it there."""
-        for tries_left in range(4, -1, -1):  # about a second at most: the delete answers without it
+        # Found at once in the test mailboxes; a slow mailbox gets about 2.7 s.
+        for tries_left in range(9, -1, -1):
             try:
                 new = [x.EntryID for b in bins for s, _t, x in self._deleted_rows(b, subject or "")
                        if s == start and x.EntryID not in before]
@@ -1730,7 +1753,7 @@ class WinBackend:
             if len(new) > 1:
                 return None  # can't tell which: outlook_list_deleted_events lists them
             if tries_left:
-                time.sleep(0.25)
+                time.sleep(0.3)
         return None
 
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:

@@ -557,6 +557,8 @@ def test_windows_deleting_an_invited_meeting_asks_whether_to_tell_the_organizer(
     b._item = lambda id: appt
     appt.Parent = "Deleted Items"
     b._in_deleted = lambda f: f == "Deleted Items"
+    b._before_delete = lambda a: {}
+    b._after_delete = lambda out, seen: None  # the calendar and id: in test_deleted_events
     b.respond_to_meeting = lambda id, r, c, s: calls.append((r, s)) or {
         "subject": "Planning", "start": "2027-01-05T09:00:00", "organizer_told": s}
     if send is None:

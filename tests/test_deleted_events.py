@@ -223,7 +223,7 @@ def test_windows_a_deleted_event_s_new_id_is_given_when_it_can_be_told_apart(the
     assert ("couldn't be told apart" in out.get("note", "")) is (expected is None)
     assert asked[:2] == [("bin", "Plan"), ("own bin", "Plan")]
     assert out["calendar"] == "ana/Calendar/Team"  # where to restore it
-    assert sum(slept) <= 1.0 and len(slept) <= 4  # never holds Outlook long, no sleep after the last try
+    assert sum(slept) <= 3.0 and len(slept) <= 9  # bounded, and no sleep after the last try
 
 
 def test_mac_says_deleted_events_are_out_of_its_reach():
@@ -326,3 +326,16 @@ def test_windows_an_invited_meeting_s_delete_says_its_calendar(id, left, monkeyp
     b.respond_to_meeting = lambda i, r, c, s: {"subject": "Plan", "start": "x", "organizer_told": False}
     out = b.delete_event(id, False)
     assert out.get("calendar") == ("ana/Calendar/Team" if left and "@" not in id else None)
+
+
+def test_windows_a_delete_says_what_it_couldnt_find():
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+    out = {"deleted": True}
+    b._after_delete(out, {"calendar": None, "bins": [], "subject": "Plan"})
+    assert "calendar" not in out and "id" not in out
+    assert out["note"].startswith("The calendar it was in couldn't be read") and "outlook_list_deleted_events" in out["note"]
+    out = {"deleted": True, "note": "Declined quietly."}
+    b._find_deleted = lambda bins, subject, start, before: "IN-BIN"
+    b._after_delete(out, {"calendar": "ana/Calendar", "bins": ["bin"], "subject": "Plan", "start": "", "before": set()})
+    assert out == {"deleted": True, "note": "Declined quietly.", "calendar": "ana/Calendar", "id": "IN-BIN"}

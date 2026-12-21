@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Escreve como você**: a sua assinatura abaixo do texto, as fontes do próprio Outlook, e parágrafos em hebraico ou árabe ficam da direita para a esquerda sozinhos. Um rascunho é alterado algumas palavras por vez, mantendo o original citado
 - **Mala direta**: um rascunho personalizado para cada linha de uma lista, de um arquivo CSV ou de uma pasta de trabalho do Excel, com uma prévia antes de qualquer rascunho ser criado
 - **Um calendário que agenda**: disponibilidade de pessoas e salas, e horários de reunião que servem para todos, dentro do horário de trabalho que você definir (inclusive uma semana de domingo a quinta)
-- **Mudanças em massa seguras**: mover ou excluir muitas mensagens mostra antes o que seria afetado e, acima de 10, exige que a quantidade seja confirmada. Nada é excluído permanentemente. A única exceção, no Windows: eventos que já estão em Itens Excluídos, se você iniciar o servidor com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
+- **Mudanças em massa seguras**: mover ou excluir muitas mensagens mostra antes o que seria afetado e, acima de 10, exige que a quantidade seja confirmada. Mensagens, pastas e eventos inteiros nunca são excluídos permanentemente. A única exceção, no Windows: eventos que já estão em Itens Excluídos, se você iniciar o servidor com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funciona offline**: cada versão tem um pacote com o próprio Python para máquinas sem acesso à internet
 
 ## 📋 Requisitos

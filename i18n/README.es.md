@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Escribe como tú**: tu firma debajo del texto, las propias fuentes de Outlook, y los párrafos en hebreo o árabe se ponen de derecha a izquierda solos. Un borrador se cambia unas pocas palabras cada vez, conservando el original citado
 - **Combinación de correspondencia**: un borrador personal por cada fila de una lista, un archivo CSV o un libro de Excel, con una vista previa antes de crear ningún borrador
 - **Un calendario que programa**: disponibilidad de personas y salas, y horarios de reunión que convienen a todos, dentro del horario laboral que definas (también con una semana de domingo a jueves)
-- **Cambios masivos seguros**: mover o eliminar muchos mensajes muestra primero lo que se iría, y por encima de 10 requiere confirmar el número. Nunca se elimina nada de forma definitiva. La única excepción, en Windows: eventos que ya están en Elementos eliminados, si inicias el servidor con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
+- **Cambios masivos seguros**: mover o eliminar muchos mensajes muestra primero lo que se iría, y por encima de 10 requiere confirmar el número. Los mensajes, las carpetas y los eventos completos nunca se eliminan de forma definitiva. La única excepción, en Windows: eventos que ya están en Elementos eliminados, si inicias el servidor con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funciona sin conexión**: cada versión incluye un paquete con su propio Python para equipos sin acceso a Internet
 
 ## 📋 Requisitos
