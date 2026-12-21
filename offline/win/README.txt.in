@@ -10,7 +10,7 @@ Everything the server needs is in this folder: Python 3.12 for Windows
 
 Catalog mode is the default: three tools are listed (outlook_describe,
 outlook_run, outlook_run_steps) and the other @TOOLS@ are reached through them.
-OUTLOOK_TOOL_MODE=full lists every tool.
+@FULLMODE@ lists every tool.
 
 
 Install
@@ -69,7 +69,7 @@ entry), or in Windows before starting the client.
                              updates, cancellations and answers to them.
                              Off by default: the server makes drafts and
                              saves meetings, and you send them from Outlook.
-  OUTLOOK_TOOL_MODE=full     list every tool instead of the catalog's three
+  @FULLMODECOL@list every tool instead of the catalog's three
 @CONFIRM@
 
 What it does

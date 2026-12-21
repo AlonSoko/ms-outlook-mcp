@@ -42,7 +42,12 @@ async def main(bundle: Path):
     if failed or "outlook_create_draft" not in text:
         problems.append("outlook_describe did not list the tools")
     installed = metadata.version(name)
-    if info.version != installed:
+    # Before 0.4.3 the server sent no version of its own in the handshake (the
+    # mcp package's version or nothing), so only the installed one is checked.
+    early = tuple(int(n) for n in installed.split(".")[:3]) < (0, 4, 3)
+    if early:
+        print(f"note: {installed} predates the version in the handshake")
+    elif info.version != installed:
         problems.append(f"the server says version {info.version!r}; the bundle holds {installed}")
     if problems:
         sys.exit("FAIL: " + "; ".join(problems))

@@ -136,11 +136,16 @@ def main():
     for record in site.rglob("direct_url.json"):
         record.unlink()
 
+    full_mode = "OUTLOOK_TOOL_MODE=full" if version_tuple(version) >= (0, 5, 0) else "OUTLOOK_MCP_TOOLS=all"
     values = {
         "@NAME@": name, "@MODULE@": module, "@VERSION@": version, "@TOOLS@": tools,
         "@PLATFORM@": args.platform,
         "@ARCH@": arch, "@ARCHNOTE@": ARM_NOTE if arch == "ARM64" else "",
         "@CONFIRM@": CONFIRM if version_tuple(version) >= (0, 4, 0) else "",
+        # The setting that lists every tool: OUTLOOK_TOOL_MODE=full from 0.5.0,
+        # OUTLOOK_MCP_TOOLS=all before.
+        "@FULLMODE@": full_mode,
+        "@FULLMODECOL@": full_mode.ljust(27),
     }
     fill(KIT / "check.py.in", bundle / "check.py", values, crlf=False)
     shutil.copy2(src / "README.md", bundle / "README.md")

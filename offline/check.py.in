@@ -30,9 +30,17 @@ from @MODULE@ import server  # noqa: E402
 from @MODULE@.tools import SEND_ENV, TOOLS, call, sending_allowed  # noqa: E402
 
 step("server", lambda: f"@NAME@ {@MODULE@.__version__}, {len(TOOLS)} tools")
+
+
+def every_tool():
+    if hasattr(server, "tool_mode"):  # 0.5.0 on
+        return server.tool_mode() == "full"
+    return os.environ.get("OUTLOOK_MCP_TOOLS", "catalog").strip().lower() == "all"
+
+
 step("tool list", lambda: (
-    "every tool listed (OUTLOOK_TOOL_MODE=full)"
-    if server.tool_mode() == "full"
+    "every tool listed (@FULLMODE@)"
+    if every_tool()
     else "catalog mode (the default): outlook_describe, outlook_run, outlook_run_steps"))
 step("server builds", lambda: type(server.build()).__name__ + " ready")
 step("sending", lambda: f"allowed ({SEND_ENV}=1)" if sending_allowed()
