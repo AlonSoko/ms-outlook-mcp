@@ -31,7 +31,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 for pattern in PATTERNS:
     found = pattern.search(notes)
     if found:
-        end = notes[found.end():]
-        sys.stdout.write(notes[: found.start()] + new + ("\n" + end if end and not end.startswith("\n") else end))
+        # One blank line after the list, whatever the match took with it.
+        end = notes[found.end():].lstrip("\n")
+        sys.stdout.write(notes[: found.start()] + new + ("\n\n" + end if end else "\n"))
         sys.exit(0)
 sys.exit(3)
