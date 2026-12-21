@@ -123,7 +123,7 @@ uv tool install ms-outlook-mcp
 
 ### オフラインバンドル
 
-インターネットに接続できないマシン向けに、各 [リリース](https://github.com/AlonSoko/ms-outlook-mcp/releases) にはポータブルな Python と必要なものをすべて入れたバンドルがあります。Windows x64、ARM の Windows、Apple シリコンの macOS 用で、ファイル名は `ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz` です。展開して `check.cmd`（Windows）または `check.command`（Mac）を実行し、クライアントに `run-ms-outlook-mcp.cmd` または `run-ms-outlook-mcp.sh` を指定します。手順は同梱の README.txt にあります。
+インターネットに接続できないマシン向けに、各 [リリース](https://github.com/AlonSoko/ms-outlook-mcp/releases) にはポータブルな Python と必要なものをすべて入れたバンドルがあります。Windows x64、ARM の Windows、Apple シリコンの macOS 用で、ファイル名は `ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz` です。展開して `check.cmd`（Windows）または `check.command`（Mac）を実行し、クライアントに `run-ms-outlook-mcp.cmd` または `run-ms-outlook-mcp.sh` を指定します。手順は同梱の README.txt にあります。
 
 ### ソースから
 

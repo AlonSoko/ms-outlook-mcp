@@ -123,7 +123,7 @@ Luego apunta el cliente al comando `ms-outlook-mcp`. `ms-outlook-mcp --check` mu
 
 ### Paquetes sin conexión
 
-Para equipos sin acceso a Internet, cada [versión](https://github.com/AlonSoko/ms-outlook-mcp/releases) incluye un paquete con un Python portátil y todo instalado, para Windows x64, Windows on ARM y macOS en Apple silicon: `ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Extráelo, ejecuta `check.cmd` (Windows) o `check.command` (Mac), y apunta el cliente a `run-ms-outlook-mcp.cmd` o `run-ms-outlook-mcp.sh`. Su README.txt explica los pasos.
+Para equipos sin acceso a Internet, cada [versión](https://github.com/AlonSoko/ms-outlook-mcp/releases) incluye un paquete con un Python portátil y todo instalado, para Windows x64, Windows on ARM y macOS en Apple silicon: `ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Extráelo, ejecuta `check.cmd` (Windows) o `check.command` (Mac), y apunta el cliente a `run-ms-outlook-mcp.cmd` o `run-ms-outlook-mcp.sh`. Su README.txt explica los pasos.
 
 ### Desde el código fuente
 

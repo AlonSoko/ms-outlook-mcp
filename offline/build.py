@@ -6,7 +6,7 @@
 Every package the lock file pins needs a wheel for the platform: nothing is
 built from source.
 
-A bundle is a folder, packed as <name>-offline-<platform>.tar.gz, that holds a
+A bundle is a folder, packed as <name>-<version>-offline-<platform>.tar.gz, that holds a
 portable CPython 3.12 for that platform (the python-build-standalone build uv
 installs), the server and every package it needs installed into that Python,
 launchers, check.py, README.txt and the version's own README.md. Nothing in it
@@ -174,7 +174,7 @@ def main():
             info.mode = 0o755
         return info
 
-    archive = args.out.resolve() / f"{name}-offline-{args.platform}.tar.gz"
+    archive = args.out.resolve() / f"{name}-{version}-offline-{args.platform}.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(bundle, arcname=bundle.name, filter=entry)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -22,7 +22,7 @@ Install
    archive:
 
      if not exist C:\Tools mkdir C:\Tools
-     tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C C:\Tools
+     tar -xzf @NAME@-@VERSION@-offline-@PLATFORM@.tar.gz -C C:\Tools
 
    Any folder works; run-@NAME@.cmd finds the rest from where it is.
 

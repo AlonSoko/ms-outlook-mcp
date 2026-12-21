@@ -123,7 +123,7 @@ uv tool install ms-outlook-mcp
 
 ### Офлайн-пакеты
 
-Для компьютеров без доступа к интернету в каждом [релизе](https://github.com/AlonSoko/ms-outlook-mcp/releases) есть пакет с переносимым Python и всем необходимым — для Windows x64, Windows on ARM и macOS на Apple silicon: `ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Распакуйте его, запустите `check.cmd` (Windows) или `check.command` (Mac) и укажите клиенту `run-ms-outlook-mcp.cmd` или `run-ms-outlook-mcp.sh`. Пошаговая инструкция — в его README.txt.
+Для компьютеров без доступа к интернету в каждом [релизе](https://github.com/AlonSoko/ms-outlook-mcp/releases) есть пакет с переносимым Python и всем необходимым — для Windows x64, Windows on ARM и macOS на Apple silicon: `ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. Распакуйте его, запустите `check.cmd` (Windows) или `check.command` (Mac) и укажите клиенту `run-ms-outlook-mcp.cmd` или `run-ms-outlook-mcp.sh`. Пошаговая инструкция — в его README.txt.
 
 ### Из исходного кода
 
