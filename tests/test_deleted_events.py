@@ -223,7 +223,7 @@ def test_windows_a_deleted_event_s_new_id_is_given_when_it_can_be_told_apart(the
     assert ("couldn't be told apart" in out.get("note", "")) is (expected is None)
     assert asked[:2] == [("bin", "Plan"), ("own bin", "Plan")]
     assert out["calendar"] == "ana/Calendar/Team"  # where to restore it
-    assert sum(slept) <= 1.0  # the lookup never holds Outlook for long
+    assert sum(slept) <= 1.0 and len(slept) <= 4  # never holds Outlook long, no sleep after the last try
 
 
 def test_mac_says_deleted_events_are_out_of_its_reach():
@@ -257,7 +257,9 @@ def test_windows_narrows_the_search_in_outlook_and_skips_an_unreadable_item():
         list(b._deleted_rows(bin_, text, True))
     assert asked == [APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" LIKE '%Bob''s plan%'",
                      APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" = 'Bob''s plan'",
-                     APPOINTMENTS, APPOINTMENTS, APPOINTMENTS]  # LIKE's own characters: filtered afterwards instead
+                     APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" LIKE '%50% off%'",  # wildcards only widen
+                     APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" LIKE '%plan_b%'",
+                     APPOINTMENTS]  # "[" may be read as a set: filtered afterwards instead
 
 
 def test_windows_looks_in_the_user_s_own_deleted_items_too():
@@ -307,3 +309,20 @@ def test_the_setting_is_not_asked_for_on_the_mac(rec, monkeypatch):
     rec.platform = "macos"  # its backend refuses with the reason
     call("outlook_delete_event", {"id": "7", "permanent": True})
     assert rec.calls == [("delete_event", "7", None, True)]
+
+
+@pytest.mark.parametrize("id, left", [("1", True), ("1", False), ("1@2027-01-05T09:00", True)])
+def test_windows_an_invited_meeting_s_delete_says_its_calendar(id, left, monkeypatch):
+    from ms_outlook_mcp.backend import win as winmod
+    from ms_outlook_mcp.backend.win import WinBackend
+    monkeypatch.setattr(winmod, "path_of", lambda f: f"ana/{f}")
+    appt = Item(parent="Calendar")
+    appt.MeetingStatus, appt.ResponseStatus, appt.EntryID, appt.RecurrenceState = 3, 3, "E1", 0
+    b = object.__new__(WinBackend)
+    b._appointment = lambda i: appt
+    b._event_folder = lambda a: "Calendar/Team"
+    b._in_deleted = lambda f: left
+    b._item = lambda i: appt
+    b.respond_to_meeting = lambda i, r, c, s: {"subject": "Plan", "start": "x", "organizer_told": False}
+    out = b.delete_event(id, False)
+    assert out.get("calendar") == ("ana/Calendar/Team" if left and "@" not in id else None)

@@ -790,25 +790,26 @@ class DeleteEvent(EventId):
 
 @tool("outlook_delete_event", DeleteEvent, read_only=False)
 def delete_event(p: DeleteEvent) -> dict[str, Any]:
-    """Delete an appointment, or a meeting whose invitations were never sent
-    (it goes to Deleted Items). A meeting you organized and sent is refused:
+    """Delete an appointment, or a meeting whose invitations were never sent (it
+    goes to Deleted Items). A meeting you organized and sent is refused:
     outlook_cancel_meeting cancels it and tells the attendees. A meeting you
     were invited to needs `send_response`: false removes it from your
     calendar without a message (declined on your side; Exchange may still
-    show the organizer that), true declines it and tells the organizer. An occurrence's id deletes that occurrence only
-    (Windows): it does not go to Deleted Items, so confirm with the user
-    first. A series_id deletes the whole series. On Windows, for your own
-    event, the answer gives its `id` in Deleted Items when it can tell it
-    apart (otherwise outlook_list_deleted_events finds it), and the
-    `calendar` it was in, both for outlook_restore_event; `permanent` with that id removes it from Deleted
-    Items, if the server allows it."""
+    show the organizer that), true declines it and tells the organizer. An
+    occurrence's id deletes that occurrence only (Windows): it does not go
+    to Deleted Items and can't be restored, so confirm with the user first.
+    A series_id deletes the whole series. On Windows the answer gives the
+    `calendar` the event was in, and for your own event its `id` in Deleted
+    Items when it can tell it apart (otherwise outlook_list_deleted_events
+    finds it), both for outlook_restore_event. `permanent` with such an id
+    removes it from Deleted Items, if the server allows it."""
     # The Mac can't reach deleted events at all, and its backend says so: the
     # setting would make no difference there.
     if p.permanent and be.backend().platform != "macos" and not permanent_delete_allowed():
         from ..errors import OutlookError
         raise OutlookError(f"Deleting for good is turned off for this server; nothing was "
-                           f"deleted. The user can empty Deleted Items in Outlook, or start "
-                           f"the server with {PERMANENT_ENV}=1.")
+                           f"deleted. The user can delete the event from Deleted Items in "
+                           f"Outlook, or start the server with {PERMANENT_ENV}=1.")
     return be.backend().delete_event(p.id, p.send_response, p.permanent)  # it checks sending, if it sends
 
 
