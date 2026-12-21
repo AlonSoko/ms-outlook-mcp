@@ -34,7 +34,8 @@ jobs:
       contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
                github.event.pull_request.author_association)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45: a label change waits up to 40 minutes for a review still running.
+    timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: write
