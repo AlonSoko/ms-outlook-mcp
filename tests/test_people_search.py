@@ -189,3 +189,40 @@ def test_several_of_the_same_rank_are_candidates(people):
             {"name": "Dana B", "email": "b@example.com", "source": "address book"}])
     out = call("outlook_resolve_recipient", {"query": "dana"})
     assert out["resolved"] is False and len(out["candidates"]) == 2 and "ask the user" in out["note"]
+
+
+def test_an_exchange_name_is_not_taken_for_an_address():
+    blob = ac.build([{ac.PR_DISPLAY_NAME: "Ben", ac.PR_NICK_EMAIL: "/o=Example/ou=Group/cn=Recipients/cn=ben"}])
+    assert ac.recipients(blob) == [{"name": "Ben", "email": None, "group": False}]
+
+
+def test_an_unreadable_recent_list_is_not_called_missing(monkeypatch):
+    b = win_backend(Session(big_book(monkeypatch), recent_blob=b"\x01" * 40))
+    out = b.find_people("north", 20, None, "start")
+    assert any("format this server does not know" in s for s in out["searched"])
+
+
+def test_an_outlook_error_in_the_book_keeps_what_was_found(monkeypatch):
+    book = big_book(monkeypatch)
+    blob = ac.build([{ac.PR_DISPLAY_NAME: "North Team", ac.PR_SMTP_ADDRESS: "north_team@example.com"}])
+    b = win_backend(Session(book, blob))
+    b._recent_summary = lambda ns, r: {"name": r["name"], "email": r["email"], "kind": "group"}
+    book.Item = lambda i: (_ for _ in ()).throw(RuntimeError("connection lost"))
+    out = b.find_people("north", 20, None, "anywhere")
+    assert [p["name"] for p in out["people"]] == ["North Team"] and out["incomplete"]
+    assert any("stopped at entry 1 by an error from Outlook: connection lost" in s for s in out["searched"])
+
+
+def test_names_without_an_address_stay_apart(monkeypatch):
+    book = Book([Entry("John Smith", ""), Entry("John Smith", "")])
+    b = win_backend(Session(book))
+    b._entry_summary = lambda e: {"name": e.Name, "kind": "person", "contact_id": str(id(e))}
+    assert b.find_people("smith", 20, None, "auto")["count"] == 2
+
+
+def test_a_pick_from_a_name_start_search_is_flagged(people):
+    people([{"name": "Joanna Lee", "email": "jl@example.com", "source": "recent recipients"},
+            {"contact_id": "1", "company": "Nna Ltd", "source": "contacts"}],
+           searched=["address book (9,000 entries): names from their start"])
+    out = call("outlook_resolve_recipient", {"query": "nna"})
+    assert out["resolved"] and "check with them" in out["note"]

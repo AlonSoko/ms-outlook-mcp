@@ -1045,7 +1045,7 @@ def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
         return {**base, "resolved": False, "note": _not_found_note(out)}
     exact = [x for x in people if q in ((x.get("email") or "").casefold(), (x.get("name") or "").casefold())]
     pick = None
-    if len({(x.get("email") or x.get("name")).casefold() for x in exact}) == 1:
+    if len({(x.get("email") or x.get("name") or "").casefold() for x in exact}) == 1:
         pick = exact[0]
     elif len(people) == 1:
         pick = people[0]
@@ -1063,6 +1063,11 @@ def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
     res = {**base, "resolved": True, "recipient": pick, "source": pick.get("source")}
     if others:
         res["others_matching"] = others
+    if pick not in exact and any("names from their start" in s for s in base["searched"]):
+        res["note"] = ("Chosen as the only match among the " + str(pick.get("source")) + ", but the large "
+                       "address book was searched only for names that start with the query: if the "
+                       "user may mean someone else, check with them, or call outlook_find_people "
+                       "with match \"anywhere\".")
     return res
 
 

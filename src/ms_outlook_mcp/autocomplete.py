@@ -62,9 +62,9 @@ def recipients(blob: bytes) -> list[dict[str, Any]]:
     """Each recent recipient as name, email and whether it is a group."""
     out = []
     for row in parse(blob):
-        email = row.get(PR_SMTP_ADDRESS) or row.get(PR_NICK_EMAIL)
-        if not email and "@" in str(row.get(PR_EMAIL_ADDRESS, "")):
-            email = row[PR_EMAIL_ADDRESS]
+        # Only SMTP addresses: the other fields can hold an Exchange name (/o=...).
+        email = next((v for v in (row.get(PR_SMTP_ADDRESS), row.get(PR_NICK_EMAIL), row.get(PR_EMAIL_ADDRESS))
+                      if isinstance(v, str) and "@" in v and not v.startswith("/")), None)
         name = row.get(PR_DISPLAY_NAME) or email
         if not name:
             continue
