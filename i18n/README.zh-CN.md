@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->64<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
+  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->66<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 ## 📚 全部工具
 
 <details>
-<summary>全部 <!--tools-->64<!--/tools--> 个工具及其平台限制</summary>
+<summary>全部 <!--tools-->66<!--/tools--> 个工具及其平台限制</summary>
 
 - `outlook_get_status`：哪个 Outlook、其中的账户和存储
 - `outlook_list_folders`：文件夹路径和类型，可按需给出计数；在 Windows 上列表会保留两分钟（`refresh` 重新遍历），因为遍历一个共享邮箱需要几秒钟
@@ -295,6 +295,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复
 - `outlook_list_calendars`、`outlook_search_events`：打开的邮箱中的所有日历，以及按文字、主题、地点或类别在所有日历中搜索到的事件（各附所在日历）
 - `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。在 Windows 上每次重复都有自己的 id（`<series_id>@<time>`）。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人。在 Windows 上，每个参与者都会说明背后是什么：通讯簿中的人员、会议室或组（组附带成员数），或者外部地址；`address_book_only` 会拒绝通讯簿中没有的参与者。事件也可以带文件：创建时用 `attachments`，修改时用 `add_attachments` 和 `remove_attachments`，读取和保存时在 `outlook_read_attachment` 和 `outlook_save_attachment` 中指定 `event`。受邀的会议可用 `outlook_delete_event` 加 `send_response` 从日历中移除：false 不向组织者发送任何内容（Exchange 仍可能向组织者显示你已拒绝），true 拒绝并告知组织者。
+- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：“已删除邮件”里的事件（每个都带所在文件夹），以及把其中一个放回日历。`outlook_delete_event` 加 `permanent` 会永久删除事件，但只限已在“已删除邮件”里的事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：发送邀请或更新，或取消会议；需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->64<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->66<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 ## 📚 Every Tool
 
 <details>
-<summary>All <!--tools-->64<!--/tools--> tools, with their platform limits</summary>
+<summary>All <!--tools-->66<!--/tools--> tools, with their platform limits</summary>
 
 - `outlook_get_status`: which Outlook, its accounts and stores
 - `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk
@@ -295,6 +295,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
 - `outlook_list_calendars`, `outlook_search_events`: every calendar in the open mailboxes, and events found by words, subject, location or category across all of them, each with the calendar it is in
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have. Events carry files too: `attachments` on create, `add_attachments` and `remove_attachments` on update, and `event` on `outlook_read_attachment` and `outlook_save_attachment`. A meeting you were invited to leaves your calendar through `outlook_delete_event` with `send_response`: false removes it without sending the organizer anything (Exchange may still show them you declined), true declines it and tells them.
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): the events in Deleted Items, each with the folder it is in, and one of them put back in a calendar. `outlook_delete_event` with `permanent` deletes an event for good, and only one already in Deleted Items
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free

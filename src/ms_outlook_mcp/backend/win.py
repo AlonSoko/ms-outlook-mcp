@@ -8,6 +8,7 @@ that no one sees (Phase 0, docs/PROBES.md).
 from __future__ import annotations
 
 import datetime as dt
+import time
 from typing import Any
 
 from ..errors import OutlookError
@@ -16,6 +17,9 @@ from . import split_path
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
 OL_FOLDER_DELETED = 3
+# Calendar items, found by their message class: Outlook's own item type is
+# not set on an item in Deleted Items, the message class still is.
+APPOINTMENTS = '@SQL="http://schemas.microsoft.com/mapi/proptag/0x001A001F" LIKE \'IPM.Appointment%\''
 OL_MARK_NO_DATE = 4
 OL_MARK_COMPLETE = 5
 # Deleted, Outbox, Sent, Inbox, Calendar, Contacts, Journal, Notes, Tasks,
@@ -1242,8 +1246,9 @@ class WinBackend:
         except Exception:  # noqa: BLE001 - an item without a plain folder parent
             gone = False
         if gone:
-            raise OutlookError("That event was deleted (it is in Deleted Items); nothing was "
-                               "done. List the events again for current ids.")
+            raise OutlookError("That event is in Deleted Items; nothing was done. "
+                               "outlook_restore_event puts it back in a calendar, and "
+                               "outlook_delete_event with `permanent` deletes it for good.")
         return item
 
     @staticmethod
@@ -1541,7 +1546,70 @@ class WinBackend:
         a.Delete()
         return out
 
-    def delete_event(self, id: str, send_response: bool | None = None) -> dict[str, Any]:
+    def _deleted_event(self, id: str):
+        """An event in Deleted Items, by an id from outlook_list_deleted_events."""
+        try:
+            item = self._item(id)
+        except OutlookError:
+            raise OutlookError(f"No event with id {id!r}. outlook_list_deleted_events lists "
+                               "the events in Deleted Items, with their ids.") from None
+        if not str(item.MessageClass).startswith("IPM.Appointment"):
+            raise OutlookError(f"That item is not an event ({item.MessageClass}).")
+        if not self._in_deleted(item.Parent):
+            raise OutlookError("That event is not in Deleted Items; nothing was done. Only an "
+                               "event already deleted is restored or deleted for good: "
+                               "outlook_delete_event without `permanent` deletes it first.")
+        return item
+
+    def _deleted_rows(self, bin_, subject: str | None = None):
+        """The events in one Deleted Items folder, as (start, row, item)."""
+        flt = APPOINTMENTS
+        if subject is not None:  # exactly this subject
+            flt += " AND \"urn:schemas:httpmail:subject\" = '" + subject.replace("'", "''") + "'"
+        for a in bin_.Items.Restrict(flt):
+            row = self._event_row(a)
+            row["id"] = a.EntryID
+            row["folder"] = path_of(a.Parent)
+            yield row["start"] or "", row, a
+
+    def list_deleted_events(self, subject: str | None, since, until, limit: int) -> dict[str, Any]:
+        lo = since.isoformat(timespec="seconds") if since else ""
+        hi = until.isoformat(timespec="seconds") if until else "9999"
+        found = []
+        for s in self._stores():
+            bin_ = self._deleted_items(s)
+            if bin_ is None:
+                continue
+            try:
+                rows = list(self._deleted_rows(bin_))
+            except Exception:  # noqa: BLE001 - a store that isn't reachable now
+                continue
+            for start, row, _ in rows:
+                if subject and subject.casefold() not in (row["subject"] or "").casefold():
+                    continue
+                if lo <= start < hi:
+                    found.append(row)
+        found.sort(key=lambda r: (r["start"] or "", r["subject"] or ""))
+        return {"count": min(len(found), limit), "more": len(found) > limit, "events": found[:limit]}
+
+    def restore_event(self, id: str, calendar: str | None) -> dict[str, Any]:
+        a = self._deleted_event(id)
+        if calendar:
+            dest = self._calendar(calendar, None)
+        else:
+            dest = a.Parent.Store.GetDefaultFolder(OL_FOLDER_CALENDAR)
+        subject, start = a.Subject, iso(a.Start)
+        moved = a.Move(dest)
+        return {"restored": True, "id": moved.EntryID, "subject": subject, "start": start,
+                "calendar": path_of(dest)}
+
+    def delete_event(self, id: str, send_response: bool | None = None,
+                     permanent: bool = False) -> dict[str, Any]:
+        if permanent:
+            a = self._deleted_event(id)
+            subject = a.Subject
+            a.Delete()
+            return {"deleted": True, "subject": subject, "where": "permanently deleted"}
         a = self._appointment(id)
         if a.MeetingStatus == 1 and a.Recipients.Count and self._was_sent(a):
             raise OutlookError("This meeting's invitations were sent: cancel it with "
@@ -1565,8 +1633,35 @@ class WinBackend:
             return {"deleted": True, "subject": subject, "occurrence": start,
                     "note": "Only this occurrence; the rest of the series stays. It does not go to "
                             "Deleted Items: to bring it back, change the series in Outlook."}
+        try:  # what Deleted Items holds by this subject now, to tell the new one apart
+            start, bin_ = iso(a.Start), self._deleted_items(a.Parent.Store)
+            before = {x.EntryID for _s, _r, x in self._deleted_rows(bin_, subject or "")}
+        except Exception:  # noqa: BLE001 - the delete doesn't depend on it
+            bin_ = None
         a.Delete()
-        return {"deleted": True, "subject": subject, "where": "Deleted Items"}
+        out = {"deleted": True, "subject": subject, "where": "Deleted Items"}
+        new = self._find_deleted(bin_, subject, start, before) if bin_ is not None else None
+        if new:
+            out["id"] = new  # for outlook_restore_event, or a permanent delete
+        return out
+
+    def _find_deleted(self, bin_, subject: str, start: str, before: set) -> str | None:
+        """The id an event just deleted has in Deleted Items: the one event
+        there with its subject and start that wasn't there before. (A plain
+        appointment's GlobalAppointmentID is made up anew at each read, so it
+        can't be matched.) Exchange may take a moment to put it there."""
+        for _ in range(8):
+            try:
+                new = [x.EntryID for s, _r, x in self._deleted_rows(bin_, subject or "")
+                       if s == start and x.EntryID not in before]
+            except Exception:  # noqa: BLE001 - not there to read yet
+                new = []
+            if len(new) == 1:
+                return new[0]
+            if len(new) > 1:
+                return None  # can't tell which: outlook_list_deleted_events lists them
+            time.sleep(0.4)
+        return None
 
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
         a = self._appointment(id)

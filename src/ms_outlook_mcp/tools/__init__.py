@@ -785,6 +785,7 @@ def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
 
 class DeleteEvent(EventId):
     send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without sending the organizer anything (Exchange may still show them you declined); true declines it and tells them (needs sending to be allowed). Ignored for your own events, and for a meeting you already declined, which is deleted without a second answer.")
+    permanent: bool = Field(False, description="Windows: delete for good an event already in Deleted Items (an id from outlook_list_deleted_events, or the `id` a delete returned). It cannot be undone: ask the user first. An event still in a calendar is refused: delete it without this first.")
 
 
 @tool("outlook_delete_event", DeleteEvent, read_only=False)
@@ -796,8 +797,46 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     calendar without a message (declined on your side; Exchange may still
     show the organizer that), true declines it and tells the organizer. An occurrence's id deletes that occurrence only
     (Windows): it does not go to Deleted Items, so confirm with the user
-    first. A series_id deletes the whole series."""
-    return be.backend().delete_event(p.id, p.send_response)  # it checks sending, if it sends
+    first. A series_id deletes the whole series. On Windows the answer
+    gives the event's `id` in Deleted Items, for outlook_restore_event;
+    `permanent` with that id deletes it for good."""
+    return be.backend().delete_event(p.id, p.send_response, p.permanent)  # it checks sending, if it sends
+
+
+class ListDeletedEvents(Params):
+    subject: str | None = Field(None, description="Part of the subject.")
+    since: dt.datetime | None = Field(None, description="Events starting at or after this local time.")
+    until: dt.datetime | None = Field(None, description="Events starting before this local time.")
+    limit: int = Field(50, ge=1, le=500, description="How many to return, earliest first.")
+
+
+@tool("outlook_list_deleted_events", ListDeletedEvents)
+def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
+    """Windows: the events in Deleted Items, in every open mailbox, earliest
+    first: each with its id, times, subject and the folder it is in.
+    outlook_restore_event puts one back in a calendar; outlook_delete_event
+    with `permanent` deletes one for good. An occurrence deleted from a
+    series is not here: it never goes to Deleted Items."""
+    from ..errors import OutlookError
+    def local(t):  # a time with an offset, as this computer's local time
+        return t.astimezone().replace(tzinfo=None) if t is not None and t.tzinfo else t
+    since, until = local(p.since), local(p.until)
+    if since and until and since >= until:
+        raise OutlookError("`since` must be before `until`.")
+    return be.backend().list_deleted_events(p.subject, since, until, p.limit)
+
+
+class RestoreEvent(Params):
+    id: str = Field(description="An event id from outlook_list_deleted_events, or the `id` outlook_delete_event returned.")
+    calendar: str | None = Field(None, description="The calendar to put it in (a path from outlook_list_calendars); the default calendar of its mailbox if left out.")
+
+
+@tool("outlook_restore_event", RestoreEvent, read_only=False)
+def restore_event(p: RestoreEvent) -> dict[str, Any]:
+    """Windows: put an event from Deleted Items back in a calendar, as it was.
+    No one is told: a meeting you had declined comes back declined. The
+    answer gives its new id."""
+    return be.backend().restore_event(p.id, p.calendar)
 
 
 class RespondToMeeting(EventId):
