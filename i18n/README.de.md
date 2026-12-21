@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Schreibt wie Sie** – Ihre Signatur unter dem Text, die Schriftarten von Outlook selbst, und hebräische oder arabische Absätze werden automatisch von rechts nach links gesetzt. Ein Entwurf wird wenige Wörter auf einmal geändert, das zitierte Original bleibt erhalten
 - **Seriendruck** – Ein persönlicher Entwurf pro Zeile einer Liste, einer CSV-Datei oder einer Excel-Arbeitsmappe, mit einer Vorschau, bevor ein Entwurf erstellt wird
 - **Ein Kalender, der plant** – Frei/Gebucht für Personen und Räume und Besprechungszeiten, die allen passen, innerhalb der von Ihnen festgelegten Arbeitszeiten (auch mit einer Woche von Sonntag bis Donnerstag)
-- **Sichere Massenänderungen** – Wer viele Nachrichten verschiebt oder löscht, sieht zuerst, was betroffen wäre, und muss ab mehr als 10 die Anzahl bestätigen. Nichts wird endgültig gelöscht. Die einzige Ausnahme, unter Windows: Termine, die schon in Gelöschte Elemente liegen, wenn Sie den Server mit `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` starten
+- **Sichere Massenänderungen** – Wer viele Nachrichten verschiebt oder löscht, sieht zuerst, was betroffen wäre, und muss ab mehr als 10 die Anzahl bestätigen. Nachrichten, Ordner und ganze Termine werden nie endgültig gelöscht. Die einzige Ausnahme, unter Windows: Termine, die schon in Gelöschte Elemente liegen, wenn Sie den Server mit `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` starten
 - **Funktioniert offline** – Jedes Release enthält ein Paket mit eigenem Python für Rechner ohne Internetzugang
 
 ## 📋 Voraussetzungen

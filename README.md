@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Writes like you** — Your signature below the text, Outlook's own fonts, and Hebrew or Arabic paragraphs set right to left by themselves. A draft is changed a few words at a time, keeping the quoted original
 - **Mail merge** — One personal draft per row of a list, a CSV file or an Excel workbook, with a preview before any draft is made
 - **Calendar that schedules** — Free/busy for people and rooms, and meeting times that suit everyone, inside working hours you set (a Sunday-to-Thursday week too)
-- **Safe bulk changes** — Moving or deleting many messages shows what would go first, and needs the count confirmed above 10. Nothing is deleted for good. The one exception, on Windows: events already in Deleted Items, when you start the server with `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
+- **Safe bulk changes** — Moving or deleting many messages shows what would go first, and needs the count confirmed above 10. Messages, folders and whole events are never deleted for good. The one exception, on Windows: events already in Deleted Items, when you start the server with `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Works offline** — Every release has a bundle with its own Python for machines without internet access
 
 ## 📋 Requirements
