@@ -160,13 +160,21 @@ jobs:
           } > bundles.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "The release $TAG exists: replacing its files, keeping its notes."
+            echo "The release $TAG exists: replacing its files and its list of them."
             gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
-            # Files of an earlier naming (no version in the name) go, so the
-            # release holds only what SHA256SUMS.txt lists.
-            for asset in $(gh release view "$TAG" --json assets -q '.assets[].name' | grep '\.tar\.gz$'); do
-              [ -f "out/$asset" ] || { echo "Removing $asset"; gh release delete-asset "$TAG" "$asset" --yes; }
-            done
+            # Bundles of the earlier naming (no version in the name) go, as
+            # they are rebuilt under the new one. Nothing else is removed.
+            gh release view "$TAG" --json assets -q '.assets[].name' \
+              | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; } \
+              | while read -r asset; do
+                  echo "Removing $asset"
+                  gh release delete-asset "$TAG" "$asset" --yes
+                done
+            # The notes keep their text; the file list, always last, is
+            # written again so it names the files the release now has.
+            gh release view "$TAG" --json body -q .body | sed '/^\*\*Offline bundles\*\*/,$d' > notes.md
+            cat bundles.md >> notes.md
+            gh release edit "$TAG" --notes-file notes.md
             exit 0
           fi
 
