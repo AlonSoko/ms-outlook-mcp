@@ -1247,8 +1247,7 @@ class WinBackend:
             gone = False
         if gone:
             raise OutlookError("That event is in Deleted Items; nothing was done. "
-                               "outlook_restore_event puts it back in a calendar, and "
-                               "outlook_delete_event with `permanent` deletes it for good.")
+                               "outlook_restore_event puts it back in a calendar.")
         return item
 
     @staticmethod
@@ -1555,7 +1554,13 @@ class WinBackend:
                                "the events in Deleted Items, with their ids.") from None
         if not str(item.MessageClass).startswith("IPM.Appointment"):
             raise OutlookError(f"That item is not an event ({item.MessageClass}).")
-        if not self._in_deleted(item.Parent):
+        try:
+            there = self._in_deleted(item.Parent)
+        except Exception:  # noqa: BLE001 - its folder can't be read
+            raise OutlookError("Outlook can't tell which folder that event is in; nothing was "
+                               "done. outlook_list_deleted_events lists the events in "
+                               "Deleted Items.") from None
+        if not there:
             raise OutlookError("That event is not in Deleted Items; nothing was done. Only an "
                                "event already deleted is restored or deleted for good: "
                                "outlook_delete_event without `permanent` deletes it first.")
@@ -1586,8 +1591,13 @@ class WinBackend:
         skipped: list[int] = []
         unreachable: list[str] = []
         for s in self._stores():
-            bin_ = self._deleted_items(s)
-            if bin_ is None:
+            try:
+                bin_ = s.GetDefaultFolder(OL_FOLDER_DELETED)
+            except Exception:  # noqa: BLE001 - no Deleted Items here, or not reachable now
+                try:
+                    unreachable.append(s.DisplayName)
+                except Exception:  # noqa: BLE001
+                    unreachable.append("a store")
                 continue
             try:
                 for start, subj, a in self._deleted_rows(bin_, subject or None, True, skipped):
@@ -1664,13 +1674,13 @@ class WinBackend:
                     "note": "Only this occurrence; the rest of the series stays. It does not go to "
                             "Deleted Items: to bring it back, change the series in Outlook."}
         try:  # what Deleted Items holds by this subject now, to tell the new one apart
-            start, bin_ = iso(a.Start), self._deleted_items(a.Parent.Store)
-            before = {x.EntryID for _s, _t, x in self._deleted_rows(bin_, subject or "")}
+            start, bins = iso(a.Start), self._bins_for(a)
+            before = {x.EntryID for b in bins for _s, _t, x in self._deleted_rows(b, subject or "")}
         except Exception:  # noqa: BLE001 - the delete doesn't depend on it
-            bin_ = None
+            bins = []
         a.Delete()
         out = {"deleted": True, "subject": subject, "where": "Deleted Items"}
-        new = self._find_deleted(bin_, subject, start, before) if bin_ is not None else None
+        new = self._find_deleted(bins, subject, start, before) if bins else None
         if new:
             out["id"] = new  # for outlook_restore_event, or a permanent delete
         else:
@@ -1678,14 +1688,24 @@ class WinBackend:
                            "outlook_list_deleted_events finds it there.")
         return out
 
-    def _find_deleted(self, bin_, subject: str, start: str, before: set) -> str | None:
+    def _bins_for(self, a) -> list:
+        """The Deleted Items an event may go to: its own mailbox's, and for an
+        event in a shared or delegated calendar, the user's own too."""
+        bins = []
+        for store in (a.Parent.Store, self.session().DefaultStore):
+            b = self._deleted_items(store)
+            if b is not None and all(b.EntryID != x.EntryID for x in bins):
+                bins.append(b)
+        return bins
+
+    def _find_deleted(self, bins: list, subject: str, start: str, before: set) -> str | None:
         """The id an event just deleted has in Deleted Items: the one event
         there with its subject and start that wasn't there before. (A plain
         appointment's GlobalAppointmentID is made up anew at each read, so it
         can't be matched.) Exchange may take a moment to put it there."""
         for _ in range(8):
             try:
-                new = [x.EntryID for s, _t, x in self._deleted_rows(bin_, subject or "")
+                new = [x.EntryID for b in bins for s, _t, x in self._deleted_rows(b, subject or "")
                        if s == start and x.EntryID not in before]
             except Exception:  # noqa: BLE001 - not there to read yet
                 new = []
