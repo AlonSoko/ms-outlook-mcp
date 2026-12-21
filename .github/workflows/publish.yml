@@ -9,8 +9,9 @@ name: Publish
 # merged pull requests. A list of the bundles follows either way.
 #
 # Run by hand with a tag, it does the same for an earlier version: PyPI keeps
-# what it already has, and a release that exists gets the bundles replaced
-# and its notes left as they are.
+# what it already has. A release that exists gets its files replaced (the
+# bundles of the earlier, unversioned names removed) and the file list in its
+# notes written again; the rest of its notes stays as it is.
 #
 # The file name matters: PyPI's trusted publisher for this project names
 # publish.yml and the pypi environment.
@@ -147,7 +148,7 @@ jobs:
           git archive --format=tar.gz --prefix="$name-$VERSION/" -o "out/$name-$VERSION-source.tar.gz" "$TAG"
           (cd out && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
           {
-            echo
+            echo "<!-- files -->"
             echo "**Offline bundles**: a portable Python 3.12 with everything installed, so nothing is downloaded. Each has a README.txt with the steps."
             echo
             echo "- \`$name-$VERSION-offline-win-x64.tar.gz\`: Windows x64, classic Outlook"
@@ -156,7 +157,8 @@ jobs:
             echo
             echo "**Source**: \`$name-$VERSION-source.tar.gz\`, this version's source code."
             echo
-            echo "\`SHA256SUMS.txt\` has the checksums of all four."
+            echo "\`SHA256SUMS.txt\` has the checksums of these files."
+            echo "<!-- /files -->"
           } > bundles.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -164,17 +166,23 @@ jobs:
             gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
             # Bundles of the earlier naming (no version in the name) go, as
             # they are rebuilt under the new one. Nothing else is removed.
-            gh release view "$TAG" --json assets -q '.assets[].name' \
-              | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; } \
-              | while read -r asset; do
-                  echo "Removing $asset"
-                  gh release delete-asset "$TAG" "$asset" --yes
-                done
-            # The notes keep their text; the file list, always last, is
-            # written again so it names the files the release now has.
-            gh release view "$TAG" --json body -q .body | sed '/^\*\*Offline bundles\*\*/,$d' > notes.md
-            cat bundles.md >> notes.md
-            gh release edit "$TAG" --notes-file notes.md
+            old=$(gh release view "$TAG" --json assets -q '.assets[].name' \
+                  | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; })
+            for asset in $old; do
+              echo "Removing $asset"
+              gh release delete-asset "$TAG" "$asset" --yes </dev/null
+            done
+            # The file list in the notes is written again; the text before and
+            # after it stays. The list is the part between the markers, or in
+            # notes from before the markers, the lines from "**Offline
+            # bundles**" to the line about SHA256SUMS.txt. Notes with neither
+            # are left as they are.
+            gh release view "$TAG" --json body -q .body > old-notes.md
+            if python3 .github/scripts/replace-file-list.py old-notes.md bundles.md > notes.md; then
+              gh release edit "$TAG" --notes-file notes.md
+            else
+              echo "::warning::The notes of $TAG have no file list to replace: left as they are."
+            fi
             exit 0
           fi
 
@@ -194,6 +202,6 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" \
               ${previous:+-f previous_tag_name="$previous"} --jq .body > notes.md
           fi
-          cat bundles.md >> notes.md
+          { echo; cat bundles.md; } >> notes.md
           gh release create "$TAG" out/*.tar.gz out/SHA256SUMS.txt --verify-tag --latest="$latest" \
             --title "$name $VERSION" --notes-file notes.md
