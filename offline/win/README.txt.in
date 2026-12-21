@@ -70,7 +70,7 @@ entry), or in Windows before starting the client.
                              Off by default: the server makes drafts and
                              saves meetings, and you send them from Outlook.
   @FULLMODECOL@list every tool instead of the catalog's three
-@CONFIRM@
+@CONFIRM@@PERMANENT@
 
 What it does
 ------------

@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Escreve como você**: a sua assinatura abaixo do texto, as fontes do próprio Outlook, e parágrafos em hebraico ou árabe ficam da direita para a esquerda sozinhos. Um rascunho é alterado algumas palavras por vez, mantendo o original citado
 - **Mala direta**: um rascunho personalizado para cada linha de uma lista, de um arquivo CSV ou de uma pasta de trabalho do Excel, com uma prévia antes de qualquer rascunho ser criado
 - **Um calendário que agenda**: disponibilidade de pessoas e salas, e horários de reunião que servem para todos, dentro do horário de trabalho que você definir (inclusive uma semana de domingo a quinta)
-- **Mudanças em massa seguras**: mover ou excluir muitas mensagens mostra antes o que seria afetado e, acima de 10, exige que a quantidade seja confirmada. Nada é excluído permanentemente
+- **Mudanças em massa seguras**: mover ou excluir muitas mensagens mostra antes o que seria afetado e, acima de 10, exige que a quantidade seja confirmada. Nada é excluído permanentemente, a menos que você inicie o servidor com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funciona offline**: cada versão tem um pacote com o próprio Python para máquinas sem acesso à internet
 
 ## 📋 Requisitos
@@ -228,6 +228,7 @@ Variáveis de ambiente do servidor:
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Permite que o servidor envie e-mails, convites de reunião, atualizações, cancelamentos e respostas. Desligado por padrão: o servidor então cria rascunhos e salva reuniões, e você os envia pelo Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Lista cada ferramenta individualmente em vez das três ferramentas do catálogo. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Quantas mensagens uma única ação de mover ou excluir pode afetar antes de exigir `confirmed_count`. 0 pergunta sempre. |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: permite que `outlook_delete_event` com `permanent` remova um evento de Itens Excluídos. Desligado por padrão: nada é excluído permanentemente. |
 
 ### A lista de ferramentas: modo catálogo
 
@@ -295,7 +296,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
 - `outlook_list_calendars`, `outlook_search_events`: todos os calendários das caixas de correio abertas, e eventos buscados por palavras, assunto, local ou categoria em todos eles, cada um com seu calendário
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. No Windows cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém. No Windows cada participante diz o que há por trás dele: uma pessoa, sala ou grupo do catálogo de endereços (um grupo com o número de membros) ou um endereço externo; `address_book_only` recusa participantes que o catálogo de endereços não tem. Eventos também levam arquivos: `attachments` ao criar, `add_attachments` e `remove_attachments` ao alterar, e `event` em `outlook_read_attachment` e `outlook_save_attachment`. Uma reunião para a qual você foi convidado sai do seu calendário com `outlook_delete_event` e `send_response`: false a remove sem enviar nada ao organizador (o Exchange ainda pode mostrar a ele a recusa), true a recusa e avisa.
-- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): os eventos em Itens Excluídos, cada um com a pasta em que está, e um deles devolvido a um calendário. `outlook_delete_event` com `permanent` exclui um evento para sempre, e só um que já está em Itens Excluídos
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): os eventos em Itens Excluídos, cada um com a pasta em que está, e um deles devolvido a um calendário. Com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` com `permanent` remove um evento de Itens Excluídos, e só um que já está lá
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): enviam os convites ou uma atualização, ou cancelam; exigem `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceitar, provisório ou recusar; avisar o organizador exige `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: quando pessoas e salas estão ocupadas, e quando todas estão livres

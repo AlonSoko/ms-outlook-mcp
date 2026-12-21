@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Scrive come te**: la tua firma sotto il testo, i caratteri di Outlook e i paragrafi in ebraico o arabo impostati da destra a sinistra in automatico. Una bozza si modifica poche parole alla volta, mantenendo l'originale citato
 - **Stampa unione**: una bozza personalizzata per ogni riga di un elenco, di un file CSV o di una cartella di lavoro Excel, con un'anteprima prima di creare qualsiasi bozza
 - **Un calendario che pianifica**: disponibilità di persone e sale, e orari di riunione adatti a tutti, entro l'orario di lavoro che imposti (anche con una settimana da domenica a giovedì)
-- **Modifiche in blocco sicure**: spostare o eliminare molti messaggi mostra prima cosa verrebbe coinvolto, e oltre i 10 richiede di confermarne il numero. Nulla viene mai eliminato definitivamente
+- **Modifiche in blocco sicure**: spostare o eliminare molti messaggi mostra prima cosa verrebbe coinvolto, e oltre i 10 richiede di confermarne il numero. Nulla viene eliminato definitivamente, a meno che il server non venga avviato con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funziona offline**: ogni release include un pacchetto con il proprio Python per i computer senza accesso a Internet
 
 ## 📋 Requisiti
@@ -228,6 +228,7 @@ Variabili d'ambiente del server:
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Consente al server di inviare posta, inviti a riunioni, aggiornamenti, annullamenti e risposte. Disattivata per impostazione predefinita: il server allora crea bozze e salva le riunioni, e sei tu a inviarle da Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Elenca ogni strumento singolarmente invece dei tre strumenti del catalogo. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Quanti messaggi può coinvolgere un singolo spostamento o eliminazione prima di richiedere `confirmed_count`. 0 chiede conferma ogni volta. |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: consente a `outlook_delete_event` con `permanent` di togliere un evento da Posta eliminata. Disattivato per impostazione predefinita: nulla viene eliminato definitivamente. |
 
 ### L'elenco degli strumenti: modalità catalogo
 
@@ -295,7 +296,7 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_list_events`, `outlook_get_event`: gli eventi di un calendario in un intervallo di tempo e un singolo evento completo, con le risposte dei partecipanti
 - `outlook_list_calendars`, `outlook_search_events`: tutti i calendari delle cassette postali aperte, e gli eventi cercati per parole, oggetto, luogo o categoria in tutti, ciascuno con il suo calendario
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appuntamenti e, su Windows, riunioni con partecipanti, sale e ricorrenza; una riunione viene salvata, non inviata. Su Windows ogni occorrenza ha il proprio id (`<series_id>@<time>`). In una riunione a cui sei stato invitato cambiano solo le categorie, il promemoria, lo stato («mostra come») e il contrassegno privato della tua copia, senza avvisare nessuno. Su Windows ogni partecipante indica cosa c'è dietro: una persona, una sala o un gruppo della rubrica (un gruppo con il numero dei suoi membri) oppure un indirizzo esterno; `address_book_only` rifiuta i partecipanti che la rubrica non contiene. Anche gli eventi portano file: `attachments` alla creazione, `add_attachments` e `remove_attachments` alla modifica, ed `event` su `outlook_read_attachment` e `outlook_save_attachment`. Una riunione a cui sei stato invitato esce dal tuo calendario con `outlook_delete_event` e `send_response`: false la toglie senza inviare nulla all'organizzatore (Exchange può comunque mostrargli il rifiuto), true la rifiuta e glielo comunica.
-- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): gli eventi in Posta eliminata, ognuno con la cartella in cui si trova, e uno di essi rimesso in un calendario. `outlook_delete_event` con `permanent` elimina un evento per sempre, e solo uno che è già in Posta eliminata
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): gli eventi in Posta eliminata, ognuno con la cartella in cui si trova, e uno di essi rimesso in un calendario. Con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` con `permanent` toglie un evento da Posta eliminata, e solo uno che è già lì
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): inviano gli inviti o un aggiornamento, oppure annullano; richiedono `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accetta, provvisorio o rifiuta; avvisare l'organizzatore richiede `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: quando persone e sale sono occupate, e quando sono tutte libere

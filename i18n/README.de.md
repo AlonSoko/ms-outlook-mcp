@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Schreibt wie Sie** – Ihre Signatur unter dem Text, die Schriftarten von Outlook selbst, und hebräische oder arabische Absätze werden automatisch von rechts nach links gesetzt. Ein Entwurf wird wenige Wörter auf einmal geändert, das zitierte Original bleibt erhalten
 - **Seriendruck** – Ein persönlicher Entwurf pro Zeile einer Liste, einer CSV-Datei oder einer Excel-Arbeitsmappe, mit einer Vorschau, bevor ein Entwurf erstellt wird
 - **Ein Kalender, der plant** – Frei/Gebucht für Personen und Räume und Besprechungszeiten, die allen passen, innerhalb der von Ihnen festgelegten Arbeitszeiten (auch mit einer Woche von Sonntag bis Donnerstag)
-- **Sichere Massenänderungen** – Wer viele Nachrichten verschiebt oder löscht, sieht zuerst, was betroffen wäre, und muss ab mehr als 10 die Anzahl bestätigen. Nichts wird je endgültig gelöscht
+- **Sichere Massenänderungen** – Wer viele Nachrichten verschiebt oder löscht, sieht zuerst, was betroffen wäre, und muss ab mehr als 10 die Anzahl bestätigen. Nichts wird endgültig gelöscht, außer Sie starten den Server mit `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funktioniert offline** – Jedes Release enthält ein Paket mit eigenem Python für Rechner ohne Internetzugang
 
 ## 📋 Voraussetzungen
@@ -228,6 +228,7 @@ Umgebungsvariablen für den Server:
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Erlaubt dem Server, E-Mails, Besprechungseinladungen, Aktualisierungen, Absagen und Antworten zu senden. Standardmäßig aus: Der Server erstellt dann Entwürfe und speichert Besprechungen, und Sie senden sie aus Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Listet jedes Tool einzeln statt der drei Katalog-Tools. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Wie viele Nachrichten ein Verschieben oder Löschen umfassen darf, bevor es `confirmed_count` braucht. 0 fragt jedes Mal. |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: erlaubt `outlook_delete_event` mit `permanent`, einen Termin aus Gelöschte Elemente zu entfernen. Standardmäßig aus: Nichts wird endgültig gelöscht. |
 
 ### Die Tool-Liste: Katalogmodus
 
@@ -295,7 +296,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer
 - `outlook_list_calendars`, `outlook_search_events`: alle Kalender der geöffneten Postfächer, und Termine nach Wörtern, Betreff, Ort oder Kategorie in allen davon gesucht, jeweils mit ihrem Kalender
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: Termine und unter Windows Besprechungen mit Teilnehmern, Räumen und Serienmuster; eine Besprechung wird gespeichert, nicht gesendet. Unter Windows hat jedes Vorkommen eine eigene ID (`<series_id>@<time>`). Bei einer Besprechung, zu der Sie eingeladen wurden, ändern sich nur Kategorien, Erinnerung, Anzeigen-als und das Privat-Kennzeichen Ihrer eigenen Kopie, und niemand wird benachrichtigt. Unter Windows gibt jeder Teilnehmer an, was dahintersteht: eine Person, ein Raum oder eine Gruppe aus dem Adressbuch (eine Gruppe mit ihrer Mitgliederzahl) oder eine externe Adresse; `address_book_only` lehnt Teilnehmer ab, die das Adressbuch nicht kennt. Auch Termine tragen Dateien: `attachments` beim Erstellen, `add_attachments` und `remove_attachments` beim Ändern, und `event` bei `outlook_read_attachment` und `outlook_save_attachment`. Eine Besprechung, zu der Sie eingeladen wurden, entfernt `outlook_delete_event` mit `send_response` aus Ihrem Kalender: false ohne dem Organisator etwas zu senden (Exchange kann ihm die Absage trotzdem anzeigen), true lehnt ab und teilt es ihm mit.
-- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): die Termine in Gelöschte Elemente, jeder mit dem Ordner, in dem er liegt, und einer davon zurück in einen Kalender. `outlook_delete_event` mit `permanent` löscht einen Termin endgültig, und nur einen, der schon in Gelöschte Elemente liegt
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): die Termine in Gelöschte Elemente, jeder mit dem Ordner, in dem er liegt, und einer davon zurück in einen Kalender. Mit `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` entfernt `outlook_delete_event` mit `permanent` einen Termin aus Gelöschte Elemente, und nur einen, der schon dort liegt
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): senden die Einladungen oder eine Aktualisierung oder sagen ab; brauchen `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: zusagen, mit Vorbehalt oder absagen; den Organisator zu benachrichtigen braucht `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: wann Personen und Räume gebucht sind und wann alle frei sind

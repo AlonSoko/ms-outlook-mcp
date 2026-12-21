@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Writes like you** — Your signature below the text, Outlook's own fonts, and Hebrew or Arabic paragraphs set right to left by themselves. A draft is changed a few words at a time, keeping the quoted original
 - **Mail merge** — One personal draft per row of a list, a CSV file or an Excel workbook, with a preview before any draft is made
 - **Calendar that schedules** — Free/busy for people and rooms, and meeting times that suit everyone, inside working hours you set (a Sunday-to-Thursday week too)
-- **Safe bulk changes** — Moving or deleting many messages shows what would go first, and needs the count confirmed above 10. Nothing is ever deleted for good
+- **Safe bulk changes** — Moving or deleting many messages shows what would go first, and needs the count confirmed above 10. Nothing is deleted for good unless you start the server with `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Works offline** — Every release has a bundle with its own Python for machines without internet access
 
 ## 📋 Requirements
@@ -228,6 +228,7 @@ Environment variables for the server:
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Lets the server send mail, meeting invitations, updates, cancellations and answers. Off by default: the server then makes drafts and saves meetings, and you send them from Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Lists every tool by itself instead of the three catalog tools. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | How many messages one move or delete may take before it needs `confirmed_count`. 0 asks every time. |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: lets `outlook_delete_event` with `permanent` remove an event already in Deleted Items. Off by default: nothing is deleted for good. |
 
 ### The tool list: catalog mode
 
@@ -295,7 +296,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
 - `outlook_list_calendars`, `outlook_search_events`: every calendar in the open mailboxes, and events found by words, subject, location or category across all of them, each with the calendar it is in
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have. Events carry files too: `attachments` on create, `add_attachments` and `remove_attachments` on update, and `event` on `outlook_read_attachment` and `outlook_save_attachment`. A meeting you were invited to leaves your calendar through `outlook_delete_event` with `send_response`: false removes it without sending the organizer anything (Exchange may still show them you declined), true declines it and tells them.
-- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): the events in Deleted Items, each with the folder it is in, and one of them put back in a calendar. `outlook_delete_event` with `permanent` deletes an event for good, and only one already in Deleted Items
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): the events in Deleted Items, each with the folder it is in, and one of them put back in a calendar. With `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` with `permanent` removes an event from Deleted Items, and only one already there
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free

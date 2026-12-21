@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **あなたらしく書く** — 本文の下にあなたの署名、Outlook 自身のフォント、ヘブライ語やアラビア語の段落は自動で右から左に。下書きは数語ずつ変更でき、引用された元のメールはそのままです
 - **差し込みメール** — リスト、CSV ファイル、Excel ブックの 1 行ごとに個別の下書きを 1 通作ります。下書きを作る前にプレビューできます
 - **予定を組める予定表** — 人と会議室の空き時間情報と、全員に都合のよい会議の時間を、指定した勤務時間の中で探します（日曜〜木曜の週にも対応）
-- **安全な一括変更** — 多数のメッセージを移動・削除するときは、まず対象を示し、10 件を超えると件数の確認が必要です。完全に削除されることはありません
+- **安全な一括変更** — 多数のメッセージを移動・削除するときは、まず対象を示し、10 件を超えると件数の確認が必要です。`OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` を付けてサーバーを起動しない限り、完全に削除されることはありません
 - **オフラインで動く** — リリースごとに、インターネットに接続できないマシン向けに Python を同梱したバンドルがあります
 
 ## 📋 必要なもの
@@ -228,6 +228,7 @@ uv sync
 | `OUTLOOK_MCP_ALLOW_SEND=1` | メール、会議の招待、更新、キャンセル、返答の送信をサーバーに許可します。既定はオフで、そのときサーバーは下書きを作って会議を保存し、送信は Outlook からあなたが行います。 |
 | `OUTLOOK_TOOL_MODE=full` | 3 つのカタログ用ツールの代わりに、全ツールをそれぞれ一覧に出します。 |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | 1 回の移動や削除で、`confirmed_count` なしに扱えるメッセージの件数。0 にすると毎回確認します。 |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: `outlook_delete_event` に `permanent` を付けて、削除済みアイテムにある予定を消せるようにします。既定はオフで、完全に削除されるものはありません。 |
 
 ### ツール一覧: カタログモード
 
@@ -295,7 +296,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_list_events`, `outlook_get_event`: 予定表の期間内の予定と、1 件の予定の全体。出席者の返答付き
 - `outlook_list_calendars`、`outlook_search_events`: 開いているメールボックスのすべての予定表と、語句・件名・場所・分類で全予定表から探した予定（それぞれどの予定表にあるかつき）
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: 予定。Windows では出席者、会議室、定期的なパターンのある会議も。会議は保存するだけで送信しません。Windows では定期的な予定の各回に個別の ID があります（`<series_id>@<time>`）。招待された会議では、自分のコピーの分類、アラーム、公開方法、非公開の設定だけを変更でき、誰にも通知されません。Windows では各出席者について、アドレス帳の人、会議室、グループ（グループはメンバー数つき）か外部アドレスかを示します。`address_book_only` を指定すると、アドレス帳にない出席者を断ります。予定にもファイルを添付できます。作成時は `attachments`、変更時は `add_attachments` と `remove_attachments`、読み取りと保存は `outlook_read_attachment` と `outlook_save_attachment` に `event` を指定します。招待された会議は `outlook_delete_event` と `send_response` で予定表から外せます。false は開催者に何も送らずに外し（Exchange が開催者に辞退を表示することはあります）、true は辞退して開催者に伝えます。
-- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）: 削除済みアイテムにある予定（それぞれ、入っているフォルダー付き）と、その予定を予定表に戻す操作。`outlook_delete_event` に `permanent` を付けると予定を完全に削除します。対象は削除済みアイテムにある予定だけです
+- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）: 削除済みアイテムにある予定（それぞれ、入っているフォルダー付き）と、その予定を予定表に戻す操作。`OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` のときは、`outlook_delete_event` に `permanent` を付けると予定を削除済みアイテムから消します。対象は削除済みアイテムにある予定だけです
 - `outlook_send_meeting`, `outlook_cancel_meeting`（Windows）: 招待や更新の送信、またはキャンセル。`OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_respond_to_meeting`: 承諾、仮承諾、辞退。開催者に知らせるには `OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_get_free_busy`: 人と会議室の予定ありの時間と、全員が空いている時間

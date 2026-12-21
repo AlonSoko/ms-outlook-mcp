@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **Escribe como tú**: tu firma debajo del texto, las propias fuentes de Outlook, y los párrafos en hebreo o árabe se ponen de derecha a izquierda solos. Un borrador se cambia unas pocas palabras cada vez, conservando el original citado
 - **Combinación de correspondencia**: un borrador personal por cada fila de una lista, un archivo CSV o un libro de Excel, con una vista previa antes de crear ningún borrador
 - **Un calendario que programa**: disponibilidad de personas y salas, y horarios de reunión que convienen a todos, dentro del horario laboral que definas (también con una semana de domingo a jueves)
-- **Cambios masivos seguros**: mover o eliminar muchos mensajes muestra primero lo que se iría, y por encima de 10 requiere confirmar el número. Nunca se elimina nada de forma definitiva
+- **Cambios masivos seguros**: mover o eliminar muchos mensajes muestra primero lo que se iría, y por encima de 10 requiere confirmar el número. No se elimina nada de forma definitiva salvo que inicies el servidor con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`
 - **Funciona sin conexión**: cada versión incluye un paquete con su propio Python para equipos sin acceso a Internet
 
 ## 📋 Requisitos
@@ -228,6 +228,7 @@ Variables de entorno del servidor:
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Permite que el servidor envíe correo, invitaciones a reuniones, actualizaciones, cancelaciones y respuestas. Desactivado de forma predeterminada: el servidor entonces crea borradores y guarda las reuniones, y tú las envías desde Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Lista cada herramienta por separado en lugar de las tres herramientas del catálogo. |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | Cuántos mensajes puede abarcar un movimiento o una eliminación antes de necesitar `confirmed_count`. 0 pregunta siempre. |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: permite que `outlook_delete_event` con `permanent` quite un evento de Elementos eliminados. Desactivado por defecto: no se elimina nada de forma definitiva. |
 
 ### La lista de herramientas: modo catálogo
 
@@ -295,7 +296,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_list_events`, `outlook_get_event`: los eventos de un calendario en un intervalo de tiempo y un evento completo, con las respuestas de los asistentes
 - `outlook_list_calendars`, `outlook_search_events`: todos los calendarios de los buzones abiertos, y eventos buscados por palabras, asunto, ubicación o categoría en todos ellos, cada uno con su calendario
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: citas y, en Windows, reuniones con asistentes, salas y periodicidad; una reunión se guarda, no se envía. En Windows cada repetición tiene su propio id (`<series_id>@<time>`). En una reunión a la que te invitaron, solo cambian las categorías, el aviso, el estado («mostrar como») y la marca de privado de tu propia copia, sin avisar a nadie. En Windows cada asistente indica qué hay detrás: una persona, sala o grupo de la libreta de direcciones (un grupo con su número de miembros) o una dirección externa; `address_book_only` rechaza los asistentes que la libreta de direcciones no tiene. Los eventos también llevan archivos: `attachments` al crearlos, `add_attachments` y `remove_attachments` al cambiarlos, y `event` en `outlook_read_attachment` y `outlook_save_attachment`. Una reunión a la que te invitaron sale de tu calendario con `outlook_delete_event` y `send_response`: false la quita sin enviar nada al organizador (Exchange aún puede mostrarle que la rechazaste), true la rechaza y se lo comunica.
-- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): los eventos de Elementos eliminados, cada uno con la carpeta en la que está, y uno de ellos devuelto a un calendario. `outlook_delete_event` con `permanent` elimina un evento para siempre, y solo uno que ya está en Elementos eliminados
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): los eventos de Elementos eliminados, cada uno con la carpeta en la que está, y uno de ellos devuelto a un calendario. Con `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` con `permanent` quita un evento de Elementos eliminados, y solo uno que ya está ahí
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): envían las invitaciones o una actualización, o cancelan; necesitan `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceptar, provisional o rechazar; avisar al organizador necesita `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: cuándo están ocupadas las personas y las salas, y cuándo están todas libres

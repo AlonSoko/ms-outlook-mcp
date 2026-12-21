@@ -1561,36 +1561,63 @@ class WinBackend:
                                "outlook_delete_event without `permanent` deletes it first.")
         return item
 
-    def _deleted_rows(self, bin_, subject: str | None = None):
-        """The events in one Deleted Items folder, as (start, row, item)."""
+    def _deleted_rows(self, bin_, subject: str | None = None, contains: bool = False,
+                      skipped: list | None = None):
+        """The events in one Deleted Items folder, as (start, subject, item),
+        with only the start and subject read. `subject` narrows the search in
+        Outlook: exactly that subject, or with `contains` any containing it.
+        An item that can't be read goes in `skipped` instead."""
         flt = APPOINTMENTS
-        if subject is not None:  # exactly this subject
-            flt += " AND \"urn:schemas:httpmail:subject\" = '" + subject.replace("'", "''") + "'"
+        if subject is not None and not (contains and "%" in subject):
+            text = subject.replace("'", "''")
+            flt += (" AND \"urn:schemas:httpmail:subject\" "
+                    + (f"LIKE '%{text}%'" if contains else f"= '{text}'"))
         for a in bin_.Items.Restrict(flt):
-            row = self._event_row(a)
-            row["id"] = a.EntryID
-            row["folder"] = path_of(a.Parent)
-            yield row["start"] or "", row, a
+            try:
+                yield iso(a.Start) or "", a.Subject or "", a
+            except Exception:  # noqa: BLE001 - one item Outlook can't read
+                if skipped is not None:
+                    skipped.append(1)
 
     def list_deleted_events(self, subject: str | None, since, until, limit: int) -> dict[str, Any]:
         lo = since.isoformat(timespec="seconds") if since else ""
         hi = until.isoformat(timespec="seconds") if until else "9999"
-        found = []
+        found: list[dict[str, Any]] = []
+        skipped: list[int] = []
+        unreachable: list[str] = []
         for s in self._stores():
             bin_ = self._deleted_items(s)
             if bin_ is None:
                 continue
             try:
-                rows = list(self._deleted_rows(bin_))
-            except Exception:  # noqa: BLE001 - a store that isn't reachable now
-                continue
-            for start, row, _ in rows:
-                if subject and subject.casefold() not in (row["subject"] or "").casefold():
-                    continue
-                if lo <= start < hi:
+                for start, subj, a in self._deleted_rows(bin_, subject or None, True, skipped):
+                    if subject and subject.casefold() not in subj.casefold():
+                        continue
+                    if not lo <= start < hi:
+                        continue
+                    try:  # the whole row only for the events that match
+                        row = self._event_row(a)
+                        row["id"] = a.EntryID
+                        row["folder"] = path_of(a.Parent)
+                    except Exception:  # noqa: BLE001
+                        skipped.append(1)
+                        continue
                     found.append(row)
+            except Exception:  # noqa: BLE001 - a store that isn't reachable now
+                try:
+                    unreachable.append(path_of(bin_))
+                except Exception:  # noqa: BLE001
+                    unreachable.append("a Deleted Items folder")
         found.sort(key=lambda r: (r["start"] or "", r["subject"] or ""))
-        return {"count": min(len(found), limit), "more": len(found) > limit, "events": found[:limit]}
+        out: dict[str, Any] = {"count": min(len(found), limit), "more": len(found) > limit,
+                               "events": found[:limit]}
+        if skipped:
+            out["skipped"] = len(skipped)
+            out["note"] = (f"{len(skipped)} item(s) in Deleted Items could not be read and are "
+                           "not listed: look in Outlook for the event you expect.")
+        if unreachable:
+            out["unreachable"] = unreachable  # not searched: the event may be there
+        return out
 
     def restore_event(self, id: str, calendar: str | None) -> dict[str, Any]:
         a = self._deleted_event(id)
@@ -1609,7 +1636,10 @@ class WinBackend:
             a = self._deleted_event(id)
             subject = a.Subject
             a.Delete()
-            return {"deleted": True, "subject": subject, "where": "permanently deleted"}
+            return {"deleted": True, "subject": subject, "where": "removed from Deleted Items",
+                    "note": "Outlook no longer shows it. An Exchange mailbox may keep it in "
+                            "Recoverable Items for a while, where Outlook's Recover Deleted "
+                            "Items can still reach it."}
         a = self._appointment(id)
         if a.MeetingStatus == 1 and a.Recipients.Count and self._was_sent(a):
             raise OutlookError("This meeting's invitations were sent: cancel it with "
@@ -1635,7 +1665,7 @@ class WinBackend:
                             "Deleted Items: to bring it back, change the series in Outlook."}
         try:  # what Deleted Items holds by this subject now, to tell the new one apart
             start, bin_ = iso(a.Start), self._deleted_items(a.Parent.Store)
-            before = {x.EntryID for _s, _r, x in self._deleted_rows(bin_, subject or "")}
+            before = {x.EntryID for _s, _t, x in self._deleted_rows(bin_, subject or "")}
         except Exception:  # noqa: BLE001 - the delete doesn't depend on it
             bin_ = None
         a.Delete()
@@ -1643,6 +1673,9 @@ class WinBackend:
         new = self._find_deleted(bin_, subject, start, before) if bin_ is not None else None
         if new:
             out["id"] = new  # for outlook_restore_event, or a permanent delete
+        else:
+            out["note"] = ("Its id in Deleted Items couldn't be told apart: "
+                           "outlook_list_deleted_events finds it there.")
         return out
 
     def _find_deleted(self, bin_, subject: str, start: str, before: set) -> str | None:
@@ -1652,7 +1685,7 @@ class WinBackend:
         can't be matched.) Exchange may take a moment to put it there."""
         for _ in range(8):
             try:
-                new = [x.EntryID for s, _r, x in self._deleted_rows(bin_, subject or "")
+                new = [x.EntryID for s, _t, x in self._deleted_rows(bin_, subject or "")
                        if s == start and x.EntryID not in before]
             except Exception:  # noqa: BLE001 - not there to read yet
                 new = []
