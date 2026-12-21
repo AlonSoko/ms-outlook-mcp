@@ -1,35 +1,29 @@
 name: Code review
 
-# An AI code review of every push to a pull request. A newer push cancels the
-# review of the one before. The check fails when the review finds an Important
-# issue (a bug the change adds); nits only comment. If a finding is wrong, the
-# label review-override lets the check pass without another review.
+# An AI code review of every push to a pull request from this repository's
+# own branches (a fork's: claude-code-review-fork.yml). A newer push cancels
+# the review of the one before. The check, "review", fails when the review
+# finds an Important issue (a bug the change adds); nits only comment. If a
+# finding is wrong, the label review-override lets it pass. Adding or removing
+# a label reviews nothing: the review of the head commit is counted again.
 #
 # Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN (from `claude
-# setup-token`). Pull requests from this repository's own branches also use
-# the Claude GitHub app; a fork's pull request is reviewed without it.
+# setup-token`) and the Claude GitHub app.
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened, labeled]
-  # A pull request from a fork gets neither the secrets nor an OIDC token on
-  # pull_request, so its review runs here instead, as this repository, in the
-  # review-fork job below.
-  pull_request_target:
-    types: [opened, synchronize, ready_for_review, reopened, labeled]
+    types: [opened, synchronize, ready_for_review, reopened, labeled, unlabeled]
 
-# One review per pull request at a time; the event name keeps the run that is
-# skipped (pull_request or pull_request_target) from cancelling the real one.
 concurrency:
-  group: review-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  group: review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   review:
+    # A fork's pull request skips this job, and the skipped check passes: its
+    # review is "review-fork". A draft is reviewed once it is ready.
     if: >-
-      github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft &&
-      (github.event.action != 'labeled' || github.event.label.name == 'review-override')
+      !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -45,13 +39,9 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Passed by review-override
-        if: github.event.action == 'labeled'
-        run: echo "The label review-override was added, so this check passes without another review."
-
       - name: Review
         id: review
-        if: github.event.action != 'labeled'
+        if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -60,62 +50,9 @@ jobs:
       # The review hands back its findings as the session's final text and
       # posts nothing itself: the script posts it, and fails on an Important one.
       - name: Post the review and check its findings
-        if: github.event.action != 'labeled'
         env:
           GH_TOKEN: ${{ github.token }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
           PR: ${{ github.event.pull_request.number }}
-        run: .github/scripts/post-review.sh
-
-  review-fork:
-    # A fork's pull request, by someone who has had one merged here before; a
-    # first-time contributor's waits for a maintainer to mention @claude.
-    # This runs with the repository's secrets, so it follows the action's
-    # guidance for pull_request_target: the workspace is the base branch (so
-    # the script below is this repository's, not the fork's), the action pins
-    # the pull request's head, nothing from the fork is run, and the review
-    # may only read the pull request.
-    if: >-
-      github.event_name == 'pull_request_target' &&
-      github.event.pull_request.head.repo.full_name != github.repository &&
-      !github.event.pull_request.draft &&
-      contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
-               github.event.pull_request.author_association) &&
-      (github.event.action != 'labeled' || github.event.label.name == 'review-override')
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Passed by review-override
-        if: github.event.action == 'labeled'
-        run: echo "The label review-override was added, so this check passes without another review."
-
-      - name: Review
-        id: review
-        if: github.event.action != 'labeled'
-        uses: anthropics/claude-code-action@v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The author has no write access, which the action requires unless
-          # told otherwise; this job's condition is the gate. With it the
-          # action uses the workflow's own short-lived token.
-          allowed_non_write_users: '*'
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          allow_fork_prs: "true"
-          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
-          claude_args: >-
-            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
-
-      - name: Post the review and check its findings
-        if: github.event.action != 'labeled'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
-          PR: ${{ github.event.pull_request.number }}
+          RECHECK: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && '1' || '' }}
         run: .github/scripts/post-review.sh
