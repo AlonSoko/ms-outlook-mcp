@@ -41,6 +41,11 @@ CONFIRM = """  OUTLOOK_MCP_CONFIRM_OVER=10
                              before it needs your yes (confirmed_count after
                              a dry_run). 0 asks every time.
 """
+PERMANENT = """  OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1
+                             let outlook_delete_event with permanent
+                             remove an event already in Deleted Items. Off
+                             by default: nothing is deleted for good.
+"""
 ARM_NOTE = ("\n\nThis is the build for Windows on ARM (Snapdragon PCs, Windows in Parallels on\n"
             "Apple silicon). Classic Outlook runs natively there too.")
 
@@ -142,6 +147,7 @@ def main():
         "@PLATFORM@": args.platform,
         "@ARCH@": arch, "@ARCHNOTE@": ARM_NOTE if arch == "ARM64" else "",
         "@CONFIRM@": CONFIRM if version_tuple(version) >= (0, 4, 0) else "",
+        "@PERMANENT@": PERMANENT if version_tuple(version) >= (0, 9, 0) else "",
         # The setting that lists every tool: OUTLOOK_TOOL_MODE=full from 0.5.0,
         # OUTLOOK_MCP_TOOLS=all before.
         "@FULLMODE@": full_mode,

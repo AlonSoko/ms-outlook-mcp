@@ -245,7 +245,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   `MarkAsTask(olMarkNoDate)` then `TaskDueDate` gives a follow-up with a date;
   `MarkAsTask(olMarkComplete)` completes it; `ClearTaskFlag` clears it.
 - **Deleting is permanent inside Deleted Items** on both platforms, so the
-  server refuses messages and folders already there. A Windows folder's
+  server refuses messages and folders already there. Events are the exception
+  since 0.9.0 (below). A Windows folder's
   `Delete` moves it to Deleted Items; on the Mac the server moves the folder
   there instead of using `delete`.
 - **Mac moves between an Exchange account's folders keep the id**; the server
@@ -448,3 +449,20 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   inspector of the draft is closed with save. send_draft now does that first;
   a saved draft gets no second signature. Checked: new, signature, HTML,
   updated, reply, forward, list row, read receipt, meeting send and cancel.
+
+## Events in Deleted Items (2026-12-21)
+
+- **Windows**: an appointment in Deleted Items is found by its message class
+  (`IPM.Appointment%` on `PR_MESSAGE_CLASS`). `Move` to a calendar restores
+  it, a series with its recurrence. `Delete()` on it removes it from Deleted
+  Items; an Exchange mailbox may keep it in Recoverable Items for a while.
+  The server does that only with `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, and
+  only for an event already in Deleted Items.
+- **`Move` of an appointment into Deleted Items is not a delete**: Outlook
+  left the appointment in the calendar and made a mail copy.
+- **A plain appointment's `GlobalAppointmentID` is made up anew at each
+  read**, so it can't match the deleted copy. A delete finds it as the one
+  event in Deleted Items with the same subject and start that wasn't there
+  before.
+- **Mac**: a deleted event is out of scripts' reach: in no calendar, and
+  Deleted Items lists only messages to scripts.

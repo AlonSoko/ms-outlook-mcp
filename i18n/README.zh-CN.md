@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **像你一样书写** — 正文下方是你的签名，使用 Outlook 自己的字体，希伯来文或阿拉伯文段落会自动设为从右到左。草稿可以一次只改几个词，引用的原文保持不变
 - **邮件合并** — 为列表、CSV 文件或 Excel 工作簿的每一行生成一封个性化草稿，在生成任何草稿之前先预览
 - **能排期的日历** — 查看人员和会议室的忙闲状态，在你设定的工作时间内找出人人都合适的会议时间（也支持周日到周四的工作周）
-- **安全的批量操作** — 移动或删除大量邮件时会先列出将受影响的邮件，超过 10 封还需要确认数量。不会永久删除任何内容
+- **安全的批量操作** — 移动或删除大量邮件时会先列出将受影响的邮件，超过 10 封还需要确认数量。除非用 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 启动服务器，否则不会永久删除任何内容
 - **离线可用** — 每个版本都提供一个自带 Python 的包，适用于无法联网的机器
 
 ## 📋 环境要求
@@ -228,6 +228,7 @@ uv sync
 | `OUTLOOK_MCP_ALLOW_SEND=1` | 允许服务器发送邮件、会议邀请、更新、取消和答复。默认关闭：此时服务器只生成草稿和保存会议，由你在 Outlook 中发送。 |
 | `OUTLOOK_TOOL_MODE=full` | 单独列出每个工具，而不是三个目录工具。 |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | 一次移动或删除最多可处理多少封邮件，超过后需要 `confirmed_count`。设为 0 则每次都询问。 |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows：允许 `outlook_delete_event` 加 `permanent` 把事件从“已删除邮件”中移除。默认关闭：不会永久删除任何内容。 |
 
 ### 工具列表：目录模式
 
@@ -295,7 +296,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复
 - `outlook_list_calendars`、`outlook_search_events`：打开的邮箱中的所有日历，以及按文字、主题、地点或类别在所有日历中搜索到的事件（各附所在日历）
 - `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。在 Windows 上每次重复都有自己的 id（`<series_id>@<time>`）。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人。在 Windows 上，每个参与者都会说明背后是什么：通讯簿中的人员、会议室或组（组附带成员数），或者外部地址；`address_book_only` 会拒绝通讯簿中没有的参与者。事件也可以带文件：创建时用 `attachments`，修改时用 `add_attachments` 和 `remove_attachments`，读取和保存时在 `outlook_read_attachment` 和 `outlook_save_attachment` 中指定 `event`。受邀的会议可用 `outlook_delete_event` 加 `send_response` 从日历中移除：false 不向组织者发送任何内容（Exchange 仍可能向组织者显示你已拒绝），true 拒绝并告知组织者。
-- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：“已删除邮件”里的事件（每个都带所在文件夹），以及把其中一个放回日历。`outlook_delete_event` 加 `permanent` 会永久删除事件，但只限已在“已删除邮件”里的事件
+- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：“已删除邮件”里的事件（每个都带所在文件夹），以及把其中一个放回日历。设置 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 后，`outlook_delete_event` 加 `permanent` 会把事件从“已删除邮件”中移除，但只限已在那里的事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：发送邀请或更新，或取消会议；需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空

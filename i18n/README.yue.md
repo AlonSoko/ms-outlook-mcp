@@ -47,7 +47,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 - **寫出嚟似你本人** — 內文下面係你嘅簽名，用 Outlook 自己嘅字型，希伯來文或者阿拉伯文段落會自動設成由右至左。改草稿可以一次改幾隻字，引用嘅原文照樣保留
 - **合併郵件** — 清單、CSV 檔案或者 Excel 活頁簿入面每一行，各自整一封個人化草稿，整之前仲可以先預覽
 - **識排期嘅日曆** — 查人同會議室幾時得閒、幾時忙，喺你設定嘅辦公時間入面搵出個個都啱嘅會議時間（星期日至星期四嘅工作週都得）
-- **批量修改夠安全** — 搬或者刪大量郵件之前，會先列出邊啲會受影響，超過 10 封仲要確認數量。永遠唔會永久刪除任何嘢
+- **批量修改夠安全** — 搬或者刪大量郵件之前，會先列出邊啲會受影響，超過 10 封仲要確認數量。除非用 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 啟動伺服器，否則永遠唔會永久刪除任何嘢
 - **離線都用得** — 每個版本都有一個自帶 Python 嘅安裝包，俾上唔到網嘅機用
 
 ## 📋 系統要求
@@ -228,6 +228,7 @@ uv sync
 | `OUTLOOK_MCP_ALLOW_SEND=1` | 容許伺服器寄郵件、會議邀請、更新、取消同回覆。預設係關：咁伺服器只會整草稿同儲存會議，由你自己喺 Outlook 寄出。 |
 | `OUTLOOK_TOOL_MODE=full` | 逐個工具獨立列出，而唔係用三個目錄工具。 |
 | `OUTLOOK_MCP_CONFIRM_OVER=10` | 一次搬或者刪除最多可以處理幾多封郵件，超過就要 `confirmed_count`。設做 0 就次次都問。 |
+| `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows：容許 `outlook_delete_event` 加 `permanent` 將事件由「刪除的郵件」移除。預設關閉：唔會永久刪除任何嘢。 |
 
 ### 工具清單：目錄模式
 
@@ -295,7 +296,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆
 - `outlook_list_calendars`、`outlook_search_events`：開咗嘅郵箱入面所有日曆，同埋按文字、主題、地點或者類別喺所有日曆搵到嘅事件（每個附所在日曆）
 - `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。喺 Windows 每次重複都有自己嘅 id（`<series_id>@<time>`）。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
-- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：「刪除的郵件」入面嘅事件（每個都附埋所在嘅資料夾），同埋將其中一個放返入日曆。`outlook_delete_event` 加 `permanent` 會永久刪除事件，但只限已經喺「刪除的郵件」入面嘅事件
+- `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：「刪除的郵件」入面嘅事件（每個都附埋所在嘅資料夾），同埋將其中一個放返入日曆。設定咗 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 之後，`outlook_delete_event` 加 `permanent` 會將事件由「刪除的郵件」移除，但只限已經喺嗰度嘅事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：寄出邀請或者更新，或者取消會議；要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暫定或者拒絕；要通知召集人就要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人同會議室幾時忙，同埋幾時全部都得閒
