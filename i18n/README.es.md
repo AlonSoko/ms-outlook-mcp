@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->64<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
+  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->66<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 ## 📚 Todas las herramientas
 
 <details>
-<summary>Las <!--tools-->64<!--/tools--> herramientas, con sus límites por plataforma</summary>
+<summary>Las <!--tools-->66<!--/tools--> herramientas, con sus límites por plataforma</summary>
 
 - `outlook_get_status`: qué Outlook es, sus cuentas y sus almacenes
 - `outlook_list_folders`: rutas y tipos de carpetas, recuentos si se piden; en Windows la lista se conserva dos minutos (`refresh` la vuelve a recorrer), ya que recorrer un buzón compartido tarda segundos
@@ -295,6 +295,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_list_events`, `outlook_get_event`: los eventos de un calendario en un intervalo de tiempo y un evento completo, con las respuestas de los asistentes
 - `outlook_list_calendars`, `outlook_search_events`: todos los calendarios de los buzones abiertos, y eventos buscados por palabras, asunto, ubicación o categoría en todos ellos, cada uno con su calendario
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: citas y, en Windows, reuniones con asistentes, salas y periodicidad; una reunión se guarda, no se envía. En Windows cada repetición tiene su propio id (`<series_id>@<time>`). En una reunión a la que te invitaron, solo cambian las categorías, el aviso, el estado («mostrar como») y la marca de privado de tu propia copia, sin avisar a nadie. En Windows cada asistente indica qué hay detrás: una persona, sala o grupo de la libreta de direcciones (un grupo con su número de miembros) o una dirección externa; `address_book_only` rechaza los asistentes que la libreta de direcciones no tiene. Los eventos también llevan archivos: `attachments` al crearlos, `add_attachments` y `remove_attachments` al cambiarlos, y `event` en `outlook_read_attachment` y `outlook_save_attachment`. Una reunión a la que te invitaron sale de tu calendario con `outlook_delete_event` y `send_response`: false la quita sin enviar nada al organizador (Exchange aún puede mostrarle que la rechazaste), true la rechaza y se lo comunica.
+- `outlook_list_deleted_events`, `outlook_restore_event` (Windows): los eventos de Elementos eliminados, cada uno con la carpeta en la que está, y uno de ellos devuelto a un calendario. `outlook_delete_event` con `permanent` elimina un evento para siempre, y solo uno que ya está en Elementos eliminados
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): envían las invitaciones o una actualización, o cancelan; necesitan `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceptar, provisional o rechazar; avisar al organizador necesita `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: cuándo están ocupadas las personas y las salas, y cuándo están todas libres

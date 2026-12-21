@@ -1065,7 +1065,21 @@ class MacBackend:
     def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
         raise OutlookError(self.WINDOWS_ONLY.format(what="Cancelling a meeting"))
 
-    def delete_event(self, id: str, send_response: bool | None = None) -> dict[str, Any]:
+    # Outlook for Mac shows its scripts no event once it is deleted: it is in
+    # no calendar, and Deleted Items lists only messages (tried 2026-12-21).
+    DELETED_EVENTS = ("Outlook for Mac doesn't show deleted events to scripts: in Outlook, open "
+                      "Deleted Items to restore one or delete it for good.")
+
+    def list_deleted_events(self, subject, since, until, limit) -> dict[str, Any]:
+        raise OutlookError(self.DELETED_EVENTS)
+
+    def restore_event(self, id: str, calendar: str | None) -> dict[str, Any]:
+        raise OutlookError(self.DELETED_EVENTS)
+
+    def delete_event(self, id: str, send_response: bool | None = None,
+                     permanent: bool = False) -> dict[str, Any]:
+        if permanent:
+            raise OutlookError(self.DELETED_EVENTS)
         ev = self._event(id)
         if self._invited(ev):  # removing it is declining it
             from . import invited_removal
