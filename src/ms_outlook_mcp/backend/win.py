@@ -1710,11 +1710,17 @@ class WinBackend:
         searched: list[str] = []
         incomplete = False
 
-        def add(person: dict[str, Any], source: str) -> None:
-            # The same address is the same recipient; without one, a name of a kind.
+        def add(person: dict[str, Any], source: str, entry=None) -> None:
+            # The same address is the same recipient; without one, the same entry.
             email = person.get("email")
-            k = email.casefold() if email else "|".join(
-                str(person.get(f) or "") for f in ("name", "kind", "contact_id")).casefold()
+            if email:
+                k = email.casefold()
+            else:
+                try:
+                    k = "id|" + entry.ID if entry is not None else ""
+                except Exception:  # noqa: BLE001
+                    k = ""
+                k = k or "|".join(str(person.get(f) or "") for f in ("name", "kind", "contact_id")).casefold()
             if k in seen or len(found) >= limit:
                 return
             seen.add(k)
@@ -1734,11 +1740,11 @@ class WinBackend:
                 if hit(r["name"], r.get("email")):
                     add(self._recent_summary(ns, r), "recent recipients")
 
-        r = ns.CreateRecipient(query)
         try:
+            r = ns.CreateRecipient(query)
             if r.Resolve():  # an address, an alias, or a name only one entry matches
-                add(self._entry_summary(r.AddressEntry), "address book")
-        except Exception:  # noqa: BLE001
+                add(self._entry_summary(r.AddressEntry), "address book", r.AddressEntry)
+        except Exception:  # noqa: BLE001 - not resolved: the searches below still run
             pass
 
         try:
@@ -1754,7 +1760,9 @@ class WinBackend:
             nonlocal incomplete
             t0 = time.monotonic()
             passes = ("name", "address") if by_address else ("name",)
+            ran = []
             for which in passes:
+                ran.append(which)
                 before = len(found)
                 for i in range(1, n + 1):
                     if len(found) >= limit:
@@ -1767,7 +1775,7 @@ class WinBackend:
                     try:
                         e = gal.Item(i)
                         if hit(e.Name if which == "name" else self._book_address(e)):
-                            add(self._entry_summary(e), "address book")
+                            add(self._entry_summary(e), "address book", e)
                     except Exception as ex:  # noqa: BLE001 - keep what was found so far
                         incomplete = True
                         searched.append(f"address book ({n:,} entries): any part of the {which}, stopped "
@@ -1775,8 +1783,8 @@ class WinBackend:
                         return
                 if len(found) > before:
                     break  # names matched: no need for the addresses
-            searched.append(f"address book ({n:,} entries): any part of the "
-                            + (" or ".join(passes) if len(passes) > 1 else "name"))
+            searched.append(f"address book ({n:,} entries): any part of the " + " or ".join(ran)
+                            + (" (names matched, so addresses were not read)" if len(ran) < len(passes) else ""))
 
         prefix_only = gal is not None and n > GAL_SCAN_LIMIT and match != "anywhere"
         if gal is not None and not prefix_only:
@@ -1797,7 +1805,7 @@ class WinBackend:
                     e = gal.Item(i)
                     if not e.Name.casefold().startswith(q) or len(found) >= limit:
                         break
-                    add(self._entry_summary(e), "address book")
+                    add(self._entry_summary(e), "address book", e)
             except Exception as ex:  # noqa: BLE001 - keep what was found so far
                 incomplete = True
                 searched.append(f"address book ({n:,} entries): names from their start, stopped by "

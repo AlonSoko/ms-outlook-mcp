@@ -55,6 +55,9 @@ def parse(blob: bytes) -> list[dict[str, Any]]:
             else:  # 8-byte values (times, 64-bit numbers) and the rest: kept raw
                 row[tag] = value
         rows.append(row)
+    # Rows end with a short trailer; anything else means a value was misread.
+    if not 0 <= len(blob) - pos <= 16:
+        raise ValueError("the recent-recipients list is not in a format this server knows")
     return rows
 
 

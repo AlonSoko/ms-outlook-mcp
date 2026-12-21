@@ -216,7 +216,9 @@ def test_an_outlook_error_in_the_book_keeps_what_was_found(monkeypatch):
 def test_names_without_an_address_stay_apart(monkeypatch):
     book = Book([Entry("John Smith", ""), Entry("John Smith", "")])
     b = win_backend(Session(book))
-    b._entry_summary = lambda e: {"name": e.Name, "kind": "person", "contact_id": str(id(e))}
+    b._entry_summary = lambda e: {"name": e.Name, "kind": "person"}
+    for i, e in enumerate(book.entries):
+        e.ID = f"entry-{i}"
     assert b.find_people("smith", 20, None, "auto")["count"] == 2
 
 
