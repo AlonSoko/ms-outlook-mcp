@@ -991,7 +991,7 @@ class FindPeople(Params):
     match: Literal["auto", "start", "anywhere"] = Field("auto", description=(
         "Windows, address books over 3,000 entries: \"start\" finds only names that start with the "
         "query (fast); \"anywhere\" reads the whole book for any part of a name or address (up to "
-        "20 s); \"auto\" does \"start\", then \"anywhere\" if nothing at all was found. Smaller books, "
+        "20 s, names first, then addresses if no name matched); \"auto\" does \"start\", then \"anywhere\" if nothing at all was found. Smaller books, "
         "your contacts and the recent recipients always match any part."))
     account: str | None = Field(None, description=ACCOUNT_DOC)
 
