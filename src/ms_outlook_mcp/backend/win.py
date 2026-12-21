@@ -1660,17 +1660,22 @@ class WinBackend:
                            phone=u.BusinessTelephoneNumber)
         return clean(out)
 
-    def _recent_recipients(self, ns) -> list[dict[str, Any]] | None:
-        """Outlook's recent recipients (the To box's suggestions), or None
-        when it keeps no such list here."""
+    def _recent_recipients(self, ns) -> tuple[list[dict[str, Any]] | None, str]:
+        """Outlook's recent recipients (the To box's suggestions), and what
+        was searched; None when there is no list, or none this server reads."""
+        import struct
         from ..autocomplete import recipients
         try:
             # 2: olIdentifyByMessageClass. A missing list comes back new and
             # unsaved, and reading it then fails: nothing is created.
             st = ns.GetDefaultFolder(OL_FOLDER_INBOX).GetStorage("IPM.Configuration.Autocomplete", 2)
-            return recipients(bytes(st.PropertyAccessor.GetProperty(PR_ROAMING_BINARYSTREAM)))
-        except Exception:  # noqa: BLE001 - no list, or one this server cannot read
-            return None
+            blob = bytes(st.PropertyAccessor.GetProperty(PR_ROAMING_BINARYSTREAM))
+        except Exception:  # noqa: BLE001 - no list
+            return None, "recent recipients: Outlook keeps none here"
+        try:
+            return recipients(blob), "recent recipients: any part of the name or address"
+        except (ValueError, struct.error, UnicodeError):
+            return None, "recent recipients: not read, the list is in a format this server does not know"
 
     def _recent_summary(self, ns, r: dict[str, Any]) -> dict[str, Any]:
         """A recent recipient with what the address book knows of it."""
@@ -1706,7 +1711,10 @@ class WinBackend:
         incomplete = False
 
         def add(person: dict[str, Any], source: str) -> None:
-            k = (person.get("email") or person.get("name") or "").casefold()
+            # The same address is the same recipient; without one, a name of a kind.
+            email = person.get("email")
+            k = email.casefold() if email else "|".join(
+                str(person.get(f) or "") for f in ("name", "kind", "contact_id")).casefold()
             if k in seen or len(found) >= limit:
                 return
             seen.add(k)
@@ -1717,11 +1725,9 @@ class WinBackend:
             return any(isinstance(t, str) and q in t.casefold() for t in texts)
 
         # Outlook's recent recipients: what the user actually writes to.
-        recent = self._recent_recipients(ns)
-        if recent is None:
-            searched.append("recent recipients: Outlook keeps none here")
-        else:
-            searched.append("recent recipients: any part of the name or address")
+        recent, what = self._recent_recipients(ns)
+        searched.append(what)
+        if recent is not None:
             for r in recent:
                 if len(found) >= limit:
                     break
@@ -1743,22 +1749,34 @@ class WinBackend:
             searched.append("address book: none in this profile")
 
         def scan() -> None:
-            """Every entry, any part of the name (or the address), within a time limit."""
+            """Every entry, any part of the name, within a time limit; then, if
+            no name matched, the addresses (a second COM read per entry)."""
             nonlocal incomplete
-            what = "any part of the name or address" if by_address else "any part of the name"
             t0 = time.monotonic()
-            for i in range(1, n + 1):
-                if len(found) >= limit:
-                    break
-                if time.monotonic() - t0 > GAL_SCAN_SECONDS:
-                    incomplete = True
-                    searched.append(f"address book ({n:,} entries): {what}, but only the first "
-                                    f"{i - 1:,} entries in the {GAL_SCAN_SECONDS} s allowed")
-                    return
-                e = gal.Item(i)
-                if hit(e.Name) or (by_address and hit(self._book_address(e))):
-                    add(self._entry_summary(e), "address book")
-            searched.append(f"address book ({n:,} entries): {what}")
+            passes = ("name", "address") if by_address else ("name",)
+            for which in passes:
+                before = len(found)
+                for i in range(1, n + 1):
+                    if len(found) >= limit:
+                        break
+                    if time.monotonic() - t0 > GAL_SCAN_SECONDS:
+                        incomplete = True
+                        searched.append(f"address book ({n:,} entries): any part of the {which}, but only "
+                                        f"the first {i - 1:,} entries in the {GAL_SCAN_SECONDS} s allowed")
+                        return
+                    try:
+                        e = gal.Item(i)
+                        if hit(e.Name if which == "name" else self._book_address(e)):
+                            add(self._entry_summary(e), "address book")
+                    except Exception as ex:  # noqa: BLE001 - keep what was found so far
+                        incomplete = True
+                        searched.append(f"address book ({n:,} entries): any part of the {which}, stopped "
+                                        f"at entry {i:,} by an error from Outlook: {ex}")
+                        return
+                if len(found) > before:
+                    break  # names matched: no need for the addresses
+            searched.append(f"address book ({n:,} entries): any part of the "
+                            + (" or ".join(passes) if len(passes) > 1 else "name"))
 
         prefix_only = gal is not None and n > GAL_SCAN_LIMIT and match != "anywhere"
         if gal is not None and not prefix_only:
@@ -1767,18 +1785,24 @@ class WinBackend:
             # A large book (sorted by name): the names that start with the query.
             # GetNext after Item(text) does not continue from that entry, so this
             # finds the first by bisection and reads on from there.
-            lo, hi = 1, n + 1
-            while lo < hi:
-                mid = (lo + hi) // 2
-                if gal.Item(mid).Name.casefold() < q:
-                    lo = mid + 1
-                else:
-                    hi = mid
-            for i in range(lo, min(n, lo + 500) + 1):
-                e = gal.Item(i)
-                if not e.Name.casefold().startswith(q) or len(found) >= limit:
-                    break
-                add(self._entry_summary(e), "address book")
+            try:
+                lo, hi = 1, n + 1
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if gal.Item(mid).Name.casefold() < q:
+                        lo = mid + 1
+                    else:
+                        hi = mid
+                for i in range(lo, min(n, lo + 500) + 1):
+                    e = gal.Item(i)
+                    if not e.Name.casefold().startswith(q) or len(found) >= limit:
+                        break
+                    add(self._entry_summary(e), "address book")
+            except Exception as ex:  # noqa: BLE001 - keep what was found so far
+                incomplete = True
+                searched.append(f"address book ({n:,} entries): names from their start, stopped by "
+                                f"an error from Outlook: {ex}")
+                prefix_only = False  # reported; no whole-book read after an error
 
         # Your own contacts, by any part of the name, company or address.
         try:
