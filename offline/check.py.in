@@ -33,8 +33,11 @@ step("server", lambda: f"@NAME@ {@MODULE@.__version__}, {len(TOOLS)} tools")
 
 
 def every_tool():
-    if hasattr(server, "tool_mode"):  # 0.5.0 on
+    # build.py picks the setting by version, and this follows the same choice.
+    if "@FULLMODE@" == "OUTLOOK_TOOL_MODE=full":  # 0.5.0 on
         return server.tool_mode() == "full"
+    # Before 0.5.0 the server read it the same way: stripped, any case,
+    # "catalog" by default and "all" for every tool.
     return os.environ.get("OUTLOOK_MCP_TOOLS", "catalog").strip().lower() == "all"
 
 

@@ -9,6 +9,7 @@ It runs with the bundle's own Python, so the MCP client it uses is the one
 the bundle ships.
 """
 import asyncio
+import re
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -44,7 +45,7 @@ async def main(bundle: Path):
     installed = metadata.version(name)
     # Before 0.4.3 the server sent no version of its own in the handshake (the
     # mcp package's version or nothing), so only the installed one is checked.
-    early = tuple(int(n) for n in installed.split(".")[:3]) < (0, 4, 3)
+    early = tuple(int(n) for n in re.findall(r"\d+", installed)[:3]) < (0, 4, 3)
     if early:
         print(f"note: {installed} predates the version in the handshake")
     elif info.version != installed:
