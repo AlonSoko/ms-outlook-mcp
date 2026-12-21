@@ -42,6 +42,12 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: The commit under review
+        id: commit
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "short=${SHA:0:7}" >> "$GITHUB_OUTPUT"
+
       - name: Review
         id: review
         if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
@@ -49,9 +55,15 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # Claude posts the review itself, so it shows as claude[bot]. The
+          # Claude app's token is revoked when this step ends, so a later step
+          # could only post as github-actions[bot].
+          claude_args: >-
+            --allowedTools "Bash(gh pr comment:*)"
+            --append-system-prompt "When the review is finished, post it on pull request #${{ github.event.pull_request.number }} with one gh pr comment call that reads the body from standard input (--body-file - with a heredoc). The comment's first line is '## Code review of ${{ steps.commit.outputs.short }}', then a blank line, then the review exactly as you would return it, with each numbered finding marked Important or Nit. Post nothing else."
 
-      # The review hands back its findings as the session's final text and
-      # posts nothing itself: the script posts it, and fails on an Important one.
+      # The script checks the review Claude posted, posts the session's text
+      # itself if Claude did not, and fails on an Important finding.
       - name: Post the review and check its findings
         env:
           GH_TOKEN: ${{ github.token }}
