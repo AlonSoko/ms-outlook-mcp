@@ -1,27 +1,35 @@
 name: Code review
 
-# An AI code review of every pull request, once, when it is opened or made
-# ready (not on every push). For another review after changes, comment
-# "@claude review this pull request" (claude.yml).
+# An AI code review of every push to a pull request. A newer push cancels the
+# review of the one before. The check fails when the review finds an Important
+# issue (a bug the change adds); nits only comment. If a finding is wrong, the
+# label review-override lets the check pass without another review.
 #
 # Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN (from `claude
 # setup-token`). Pull requests from this repository's own branches also use
 # the Claude GitHub app; a fork's pull request is reviewed without it.
 on:
   pull_request:
-    types: [opened, ready_for_review, reopened]
+    types: [opened, synchronize, ready_for_review, reopened, labeled]
   # A pull request from a fork gets neither the secrets nor an OIDC token on
   # pull_request, so its review runs here instead, as this repository, in the
   # review-fork job below.
   pull_request_target:
-    types: [opened, ready_for_review, reopened]
+    types: [opened, synchronize, ready_for_review, reopened, labeled]
+
+# One review per pull request at a time; the event name keeps the run that is
+# skipped (pull_request or pull_request_target) from cancelling the real one.
+concurrency:
+  group: review-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   review:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      (github.event.action != 'labeled' || github.event.label.name == 'review-override')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -37,46 +45,43 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Passed by review-override
+        if: github.event.action == 'labeled'
+        run: echo "The label review-override was added, so this check passes without another review."
+
       - name: Review
         id: review
+        if: github.event.action != 'labeled'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
 
       # The review hands back its findings as the session's final text and
-      # posts nothing itself, so this step posts that text.
-      - name: Post the review
+      # posts nothing itself: the script posts it, and fails on an Important one.
+      - name: Post the review and check its findings
+        if: github.event.action != 'labeled'
         env:
           GH_TOKEN: ${{ github.token }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
           PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
-            echo "::error::The review did not run, so there is nothing to post. The step above, Review, says why."
-            exit 1
-          fi
-          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
-          if [ ! -s review.md ]; then
-            echo "::error::The review ended without any text to post."
-            exit 1
-          fi
-          { echo "## Code review"; echo; cat review.md; } > body.md
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md
+        run: .github/scripts/post-review.sh
 
   review-fork:
     # A fork's pull request, by someone who has had one merged here before; a
     # first-time contributor's waits for a maintainer to mention @claude.
     # This runs with the repository's secrets, so it follows the action's
-    # guidance for pull_request_target: the workspace is the base branch, the
-    # action pins the pull request's head, nothing from the fork is run, and
-    # the review may only read the pull request.
+    # guidance for pull_request_target: the workspace is the base branch (so
+    # the script below is this repository's, not the fork's), the action pins
+    # the pull request's head, nothing from the fork is run, and the review
+    # may only read the pull request.
     if: >-
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.head.repo.full_name != github.repository &&
       !github.event.pull_request.draft &&
       contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
-               github.event.pull_request.author_association)
+               github.event.pull_request.author_association) &&
+      (github.event.action != 'labeled' || github.event.label.name == 'review-override')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -87,8 +92,13 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Passed by review-override
+        if: github.event.action == 'labeled'
+        run: echo "The label review-override was added, so this check passes without another review."
+
       - name: Review
         id: review
+        if: github.event.action != 'labeled'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -102,20 +112,10 @@ jobs:
           claude_args: >-
             --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
 
-      - name: Post the review
+      - name: Post the review and check its findings
+        if: github.event.action != 'labeled'
         env:
           GH_TOKEN: ${{ github.token }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
           PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ -z "$EXECUTION_FILE" ] || [ ! -f "$EXECUTION_FILE" ]; then
-            echo "::error::The review did not run, so there is nothing to post. The step above, Review, says why."
-            exit 1
-          fi
-          jq -r '[.[] | select(.type == "result")][-1].result // empty' "$EXECUTION_FILE" > review.md
-          if [ ! -s review.md ]; then
-            echo "::error::The review ended without any text to post."
-            exit 1
-          fi
-          { echo "## Code review"; echo; cat review.md; } > body.md
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md
+        run: .github/scripts/post-review.sh
