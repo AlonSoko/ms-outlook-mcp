@@ -148,8 +148,16 @@ def test_windows_lists_every_mailbox_s_deleted_events_in_order(monkeypatch):
     from ms_outlook_mcp.backend.win import WinBackend
     monkeypatch.setattr(winmod, "path_of", lambda f: f"{f}/Deleted Items")
     b = object.__new__(WinBackend)
-    b._stores = lambda: ["ana", "broken", "shared"]
-    b._deleted_items = lambda s: s
+    class Store:
+        def __init__(self, name):
+            self.DisplayName = name
+
+        def GetDefaultFolder(self, n):
+            assert n == 3
+            if self.DisplayName == "calendar feed":
+                raise RuntimeError("no such folder")
+            return self.DisplayName
+    b._stores = lambda: [Store(n) for n in ("ana", "broken", "calendar feed", "shared")]
     bins = {
         "ana": [("2027-01-05T09:00:00", "Planning"), ("2027-03-01T09:00:00", "Review"), ("2027-01-06T09:00:00", "bad plan")],
         "shared": [("2027-01-02T09:00:00", "Team plan"), ("2026-12-01T09:00:00", "Old plan")],
@@ -174,7 +182,7 @@ def test_windows_lists_every_mailbox_s_deleted_events_in_order(monkeypatch):
     out = b.list_deleted_events("plan", dt.datetime(2027, 1, 1), None, 50)
     assert [e["subject"] for e in out["events"]] == ["Team plan", "Planning"]
     assert out["events"][0]["folder"] == "shared/Deleted Items" and out["more"] is False
-    assert out["skipped"] == 1 and out["unreachable"] == ["broken/Deleted Items"]
+    assert out["skipped"] == 1 and out["unreachable"] == ["broken/Deleted Items", "calendar feed"]
     out = b.list_deleted_events(None, None, dt.datetime(2027, 2, 1), 2)
     assert [e["subject"] for e in out["events"]] == ["Old plan", "Team plan"] and out["more"] is True
 
@@ -192,11 +200,13 @@ def test_windows_a_deleted_event_s_new_id_is_given_when_it_can_be_told_apart(the
     appt.MeetingStatus, appt.RecurrenceState = 0, 0
     b = win(appt)
     b._appointment = lambda id: appt
-    b._deleted_items = lambda s: "bin"
+    b._bins_for = lambda a: ["bin", "own bin"]
     asked = []
 
     def rows(bin_, subject=None, contains=False, skipped=None):
         asked.append((bin_, subject))
+        if bin_ == "bin":  # the shared calendar's own: the event lands in the user's
+            return iter([])
         now = ["OLD"] if not appt.deleted else there
         other = type("X", (), {"EntryID": "ELSEWHEN"})()  # same subject, another time
         return iter([("2027-01-05T09:00:00", {}, type("X", (), {"EntryID": i})()) for i in now]
@@ -206,7 +216,7 @@ def test_windows_a_deleted_event_s_new_id_is_given_when_it_can_be_told_apart(the
     assert appt.deleted and out["where"] == "Deleted Items"
     assert out.get("id") == expected
     assert ("couldn't be told apart" in out.get("note", "")) is (expected is None)
-    assert asked[0] == ("bin", "Plan")
+    assert asked[:2] == [("bin", "Plan"), ("own bin", "Plan")]
 
 
 def test_mac_says_deleted_events_are_out_of_its_reach():
@@ -240,3 +250,52 @@ def test_windows_narrows_the_search_in_outlook_and_skips_an_unreadable_item():
     assert asked == [APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" LIKE '%Bob''s plan%'",
                      APPOINTMENTS + " AND \"urn:schemas:httpmail:subject\" = 'Bob''s plan'",
                      APPOINTMENTS]  # a % can't go in LIKE: filtered afterwards instead
+
+
+def test_windows_looks_in_the_user_s_own_deleted_items_too():
+    from ms_outlook_mcp.backend.win import WinBackend
+
+    class Bin:
+        def __init__(self, id):
+            self.EntryID = id
+    stores = {"shared": Bin("S"), "own": Bin("O")}
+    b = object.__new__(WinBackend)
+    b._deleted_items = lambda store: stores.get(store)
+    b.session = lambda: type("NS", (), {"DefaultStore": "own"})()
+    item = type("A", (), {"Parent": type("F", (), {"Store": "shared"})()})()
+    assert [x.EntryID for x in b._bins_for(item)] == ["S", "O"]
+    item.Parent.Store = "own"  # the user's own calendar: one place to look
+    assert [x.EntryID for x in b._bins_for(item)] == ["O"]
+    item.Parent.Store = "a feed"  # no Deleted Items of its own
+    assert [x.EntryID for x in b._bins_for(item)] == ["O"]
+
+
+def test_windows_an_event_whose_folder_cant_be_read_is_refused_clearly():
+    item = Item()
+    b = win(item)
+
+    def unreadable(f):
+        raise RuntimeError("COM error")
+    b._in_deleted = unreadable
+    for f in (lambda: b.restore_event("1", None), lambda: b.delete_event("1", None, True)):
+        with pytest.raises(OutlookError, match="can't tell which folder.*nothing was done"):
+            f()
+    assert not item.deleted and item.moved_to is None
+
+
+def test_windows_a_deleted_event_s_id_points_only_to_restoring():
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+    item = Item()
+    b._item = lambda id: item
+    b._in_deleted = lambda f: True
+    with pytest.raises(OutlookError) as e:
+        b._appointment("1")
+    assert "outlook_restore_event" in str(e.value) and "permanent" not in str(e.value)
+
+
+def test_the_setting_is_not_asked_for_on_the_mac(rec, monkeypatch):
+    monkeypatch.delenv("OUTLOOK_MCP_ALLOW_PERMANENT_DELETE")
+    rec.platform = "macos"  # its backend refuses with the reason
+    call("outlook_delete_event", {"id": "7", "permanent": True})
+    assert rec.calls == [("delete_event", "7", None, True)]

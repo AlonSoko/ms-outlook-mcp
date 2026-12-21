@@ -802,7 +802,9 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     apart (otherwise outlook_list_deleted_events finds it), for
     outlook_restore_event; `permanent` with that id removes it from Deleted
     Items, if the server allows it."""
-    if p.permanent and not permanent_delete_allowed():
+    # The Mac can't reach deleted events at all, and its backend says so: the
+    # setting would make no difference there.
+    if p.permanent and be.backend().platform != "macos" and not permanent_delete_allowed():
         from ..errors import OutlookError
         raise OutlookError(f"Deleting for good is turned off for this server, so nothing was "
                            f"deleted. The event stays in Deleted Items: the user can delete it "
