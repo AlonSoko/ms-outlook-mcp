@@ -1,20 +1,37 @@
-"""Print release notes with their file list replaced; exit 1 if there is none.
+"""Print release notes with their file list replaced.
 
-Usage: replace-file-list.py NOTES NEW_LIST. The list is the text between
-<!-- files --> and <!-- /files -->, or, in notes written before those markers,
-the lines from "**Offline bundles**" to the line about SHA256SUMS.txt.
+Usage: replace-file-list.py NOTES NEW_LIST
+
+The list is the text between <!-- files --> and <!-- /files -->. Notes
+written before those markers have it as a "**Offline bundles**" paragraph,
+then the bundle lines ("- `...-offline-...`"), then, from 0.4.3 on, the line
+"`SHA256SUMS.txt` has their checksums."; that exact wording is matched.
+
+Exit 0 with the new notes on stdout, 3 when the notes have no file list.
+Any other failure is an error.
 """
 import re
 import sys
 
-notes = open(sys.argv[1], encoding="utf-8").read()
-new = open(sys.argv[2], encoding="utf-8").read().strip("\n")
-for pattern in (
-    r"<!-- files -->.*?<!-- /files -->",
-    r"^\*\*Offline bundles\*\*.*?^.*SHA256SUMS\.txt` has [^\n]*",
-):
-    found = re.search(pattern, notes, re.S | re.M)
+PATTERNS = (
+    re.compile(r"<!-- files -->.*?<!-- /files -->", re.S),
+    re.compile(
+        r"^\*\*Offline bundles\*\*[^\n]*\n\n"
+        r"(?:- `[^`\n]*-offline-[^`\n]*`[^\n]*(?:\n|$))+"
+        r"(?:\n`SHA256SUMS\.txt` has their checksums\.[^\n]*)?",
+        re.M,
+    ),
+)
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    notes = f.read()
+with open(sys.argv[2], encoding="utf-8") as f:
+    new = f.read().strip("\n")
+sys.stdout.reconfigure(encoding="utf-8")
+for pattern in PATTERNS:
+    found = pattern.search(notes)
     if found:
-        sys.stdout.write(notes[: found.start()] + new + notes[found.end():])
+        end = notes[found.end():]
+        sys.stdout.write(notes[: found.start()] + new + ("\n" + end if end and not end.startswith("\n") else end))
         sys.exit(0)
-sys.exit(1)
+sys.exit(3)
