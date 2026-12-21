@@ -1539,14 +1539,21 @@ class WinBackend:
         a.Delete()
         return out
 
-    def delete_event(self, id: str) -> dict[str, Any]:
+    def delete_event(self, id: str, send_response: bool | None = None) -> dict[str, Any]:
+        from . import INVITED_DELETE, REMOVED_QUIETLY
         a = self._appointment(id)
         if a.MeetingStatus == 1 and a.Recipients.Count and self._was_sent(a):
             raise OutlookError("This meeting's invitations were sent: cancel it with "
                                "outlook_cancel_meeting so the attendees are told.")
-        if a.MeetingStatus == 3 and a.ResponseStatus != 4:
-            raise OutlookError("You were invited to this meeting: decline it with "
-                               "outlook_respond_to_meeting instead.")
+        if a.MeetingStatus == 3:  # you were invited: removing it is declining it
+            if send_response is None:
+                raise OutlookError(INVITED_DELETE)
+            out = self.respond_to_meeting(id, "decline", "", send_response)
+            out = {"deleted": True, "subject": out["subject"], "start": out["start"],
+                   "organizer_told": send_response}
+            if not send_response:
+                out["note"] = REMOVED_QUIETLY
+            return out
         subject = a.Subject
         if a.RecurrenceState in (2, 3):
             start = iso(a.Start)

@@ -551,3 +551,29 @@ def test_windows_search_events_finds_the_earliest_and_every_occurrence_of_a_matc
     assert [e["subject"] for e in out["events"]] == ["Zephyr standup", "Renamed one", "Zephyr standup", "Zephyr early"]
     assert out["more"] is True  # "Zephyr late" is the fifth
     assert ("sort", "[Start]", True) in log  # occurrences in order, expanded before sorting
+
+
+@pytest.mark.parametrize("send", [None, False, True])
+def test_windows_deleting_an_invited_meeting_asks_whether_to_tell_the_organizer(send):
+    from ms_outlook_mcp.backend import REMOVED_QUIETLY
+    from ms_outlook_mcp.backend.win import WinBackend
+    appt, calls = FakeAppointment(3), []
+    appt.Subject = "Planning"
+    b = object.__new__(WinBackend)
+    b._appointment = lambda id: appt
+    b.respond_to_meeting = lambda id, r, c, s: calls.append((r, s)) or {"subject": "Planning", "start": "2027-01-05T09:00:00"}
+    if send is None:
+        with pytest.raises(OutlookError, match="send_response false removes it quietly"):
+            b.delete_event("1", send)
+        assert calls == []
+        return
+    out = b.delete_event("1", send)
+    assert calls == [("decline", send)] and out["deleted"] and out["organizer_told"] is send
+    assert (out.get("note") == REMOVED_QUIETLY) is (not send)
+
+
+def test_deleting_and_telling_needs_sending_allowed(monkeypatch):
+    from ms_outlook_mcp.tools import call
+    monkeypatch.delenv("OUTLOOK_MCP_ALLOW_SEND", raising=False)
+    with pytest.raises(OutlookError, match="Sending is turned off"):
+        call("outlook_delete_event", {"id": "1", "send_response": True})

@@ -1065,14 +1065,22 @@ class MacBackend:
     def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
         raise OutlookError(self.WINDOWS_ONLY.format(what="Cancelling a meeting"))
 
-    def delete_event(self, id: str) -> dict[str, Any]:
+    def delete_event(self, id: str, send_response: bool | None = None) -> dict[str, Any]:
+        from . import INVITED_DELETE, REMOVED_QUIETLY
         ev = self._event(id)
+        if self._invited(ev):  # removing it is declining it
+            if send_response is None:
+                raise OutlookError(INVITED_DELETE)
+            out = self.respond_to_meeting(id, "decline", "", send_response)
+            out = {"deleted": True, "subject": out["subject"], "start": out["start"],
+                   "organizer_told": send_response}
+            if not send_response:
+                out["note"] = REMOVED_QUIETLY
+            return out
         org = ev.organizer.get()
         if isinstance(org, str) and org and ev.attendees.get():
-            mine = ev.account.get().email_address.get().casefold() in org.casefold()
-            raise OutlookError("This is a meeting: " + ("cancel it from Windows or in Outlook so the attendees are told."
-                                                        if mine else "decline it with outlook_respond_to_meeting instead (send_response "
-                                                             "false for one that was cancelled: it leaves the calendar)."))
+            raise OutlookError("This is a meeting you organized: cancel it from Windows or in "
+                               "Outlook so the attendees are told.")
         subject = ev.subject.get()
         ev.delete()
         return {"deleted": True, "subject": subject, "where": "Deleted Items"}

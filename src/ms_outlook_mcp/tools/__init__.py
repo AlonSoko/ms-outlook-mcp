@@ -776,20 +776,30 @@ class CancelMeeting(EventId):
 @tool("outlook_cancel_meeting", CancelMeeting, read_only=False)
 def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
     """Cancel a meeting you organized: attendees get a cancellation and it
-    leaves your calendar. Needs sending to be allowed."""
+    leaves your calendar. Needs sending to be allowed. A meeting you were
+    invited to is not yours to cancel: outlook_delete_event removes it from
+    your calendar, quietly or telling the organizer."""
     _need_send("the cancellation")
     return be.backend().cancel_meeting(p.id, p.message)
 
 
-@tool("outlook_delete_event", EventId, read_only=False)
-def delete_event(p: EventId) -> dict[str, Any]:
+class DeleteEvent(EventId):
+    send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without telling the organizer; true declines it and tells them (needs sending to be allowed).")
+
+
+@tool("outlook_delete_event", DeleteEvent, read_only=False)
+def delete_event(p: DeleteEvent) -> dict[str, Any]:
     """Delete an appointment, or a meeting whose invitations were never sent
-    (it goes to Deleted Items). A sent meeting is refused: cancel it with
-    outlook_cancel_meeting, or decline one you were invited to. An
-    occurrence's id deletes that occurrence only (Windows): it does not go
-    to Deleted Items, so confirm with the user first. A series_id deletes the
-    whole series."""
-    return be.backend().delete_event(p.id)
+    (it goes to Deleted Items). A meeting you organized and sent is refused:
+    outlook_cancel_meeting cancels it and tells the attendees. A meeting you
+    were invited to needs `send_response`: false removes it from your
+    calendar quietly (declined on your side, nothing sent), true declines it
+    and tells the organizer. An occurrence's id deletes that occurrence only
+    (Windows): it does not go to Deleted Items, so confirm with the user
+    first. A series_id deletes the whole series."""
+    if p.send_response:
+        _need_send("the answer")
+    return be.backend().delete_event(p.id, p.send_response)
 
 
 class RespondToMeeting(EventId):
@@ -801,7 +811,8 @@ class RespondToMeeting(EventId):
 @tool("outlook_respond_to_meeting", RespondToMeeting, read_only=False)
 def respond_to_meeting(p: RespondToMeeting) -> dict[str, Any]:
     """Accept, tentatively accept or decline a meeting you were invited to (by its
-    event id, or the invitation's message id)."""
+    event id, or the invitation's message id). Declining takes it off your
+    calendar; with send_response false the organizer is not told."""
     if p.send_response:
         _need_send("the answer")
     return be.backend().respond_to_meeting(p.id, p.response, p.comment, p.send_response)
