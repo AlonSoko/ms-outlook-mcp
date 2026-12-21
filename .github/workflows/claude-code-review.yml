@@ -13,8 +13,10 @@ on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened, labeled, unlabeled]
 
+# A newer push cancels the review of the one before. A label change has its
+# own group, so it never cancels a review; it waits for that review instead.
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
+  group: review-${{ github.event.pull_request.number }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && 'labels' || 'push' }}
   cancel-in-progress: true
 
 jobs:
