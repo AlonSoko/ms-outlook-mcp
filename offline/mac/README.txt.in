@@ -26,6 +26,10 @@ Install
 
    Any folder works; run-@NAME@.sh finds the rest from where it is.
 
+   Upgrading from an earlier version: quit the MCP client and delete the old
+   ~/Tools/@NAME@-offline folder first. Extracting over it would leave the
+   old version's files beside the new ones.
+
    A browser marks what it downloads as "from the internet", tar passes the
    mark on to every file it extracts, and macOS then refuses to run the
    Python inside. Clear the mark once:

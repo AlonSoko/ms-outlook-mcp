@@ -141,6 +141,11 @@ jobs:
         run: |
           git fetch --quiet --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
           name=$(grep -m1 '^name = ' pyproject.toml | cut -d'"' -f2)
+
+          # The source of this version, from the tag, as one folder
+          # <name>-<version>; then the checksums of every file attached.
+          git archive --format=tar.gz --prefix="$name-$VERSION/" -o "out/$name-$VERSION-source.tar.gz" "$TAG"
+          (cd out && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
           {
             echo
             echo "**Offline bundles**: a portable Python 3.12 with everything installed, so nothing is downloaded. Each has a README.txt with the steps."
@@ -149,12 +154,19 @@ jobs:
             echo "- \`$name-$VERSION-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
             echo "- \`$name-$VERSION-offline-macos-arm64.tar.gz\`: macOS on Apple silicon, legacy Outlook"
             echo
-            echo "\`SHA256SUMS.txt\` has their checksums."
+            echo "**Source**: \`$name-$VERSION-source.tar.gz\`, this version's source code."
+            echo
+            echo "\`SHA256SUMS.txt\` has the checksums of all four."
           } > bundles.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "The release $TAG exists: replacing its bundles, keeping its notes."
+            echo "The release $TAG exists: replacing its files, keeping its notes."
             gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
+            # Files of an earlier naming (no version in the name) go, so the
+            # release holds only what SHA256SUMS.txt lists.
+            for asset in $(gh release view "$TAG" --json assets -q '.assets[].name' | grep '\.tar\.gz$'); do
+              [ -f "out/$asset" ] || { echo "Removing $asset"; gh release delete-asset "$TAG" "$asset" --yes; }
+            done
             exit 0
           fi
 

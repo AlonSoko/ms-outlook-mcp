@@ -125,7 +125,7 @@ uv tool install ms-outlook-mcp
 
 ### الحزم دون اتصال
 
-للأجهزة التي لا تتصل بالإنترنت، في كل [إصدار](https://github.com/AlonSoko/ms-outlook-mcp/releases) حزمة فيها Python محمولة وكل ما يلزم مثبتًا مسبقًا، لـWindows x64 وWindows على ARM وmacOS على Apple silicon: `ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. فكّوا ضغطها، وشغّلوا `check.cmd` (Windows) أو `check.command` (Mac)، ثم وجّهوا العميل إلى `run-ms-outlook-mcp.cmd` أو `run-ms-outlook-mcp.sh`. الخطوات مشروحة في ملف README.txt المرفق بها.
+للأجهزة التي لا تتصل بالإنترنت، في كل [إصدار](https://github.com/AlonSoko/ms-outlook-mcp/releases) حزمة فيها Python محمولة وكل ما يلزم مثبتًا مسبقًا، لـWindows x64 وWindows على ARM وmacOS على Apple silicon: `ms-outlook-mcp-X.Y.Z-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. فكّوا ضغطها، وشغّلوا `check.cmd` (Windows) أو `check.command` (Mac)، ثم وجّهوا العميل إلى `run-ms-outlook-mcp.cmd` أو `run-ms-outlook-mcp.sh`. الخطوات مشروحة في ملف README.txt المرفق بها.
 
 ### من الشيفرة المصدرية
 

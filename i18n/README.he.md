@@ -125,7 +125,7 @@ uv tool install ms-outlook-mcp
 
 ### חבילות לא מקוונות
 
-למחשבים בלי גישה לאינטרנט, לכל [גרסה](https://github.com/AlonSoko/ms-outlook-mcp/releases) יש חבילה עם Python נייד וכל מה שצריך כבר מותקן, ל־Windows x64, ל־Windows על ARM ול־macOS על Apple silicon: `ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. חלצו אותה, הריצו את `check.cmd` (Windows) או את `check.command` (Mac), והפנו את הלקוח ל־`run-ms-outlook-mcp.cmd` או ל־`run-ms-outlook-mcp.sh`. השלבים מפורטים בקובץ README.txt שלה.
+למחשבים בלי גישה לאינטרנט, לכל [גרסה](https://github.com/AlonSoko/ms-outlook-mcp/releases) יש חבילה עם Python נייד וכל מה שצריך כבר מותקן, ל־Windows x64, ל־Windows על ARM ול־macOS על Apple silicon: `ms-outlook-mcp-X.Y.Z-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`. חלצו אותה, הריצו את `check.cmd` (Windows) או את `check.command` (Mac), והפנו את הלקוח ל־`run-ms-outlook-mcp.cmd` או ל־`run-ms-outlook-mcp.sh`. השלבים מפורטים בקובץ README.txt שלה.
 
 ### מקוד המקור
 
