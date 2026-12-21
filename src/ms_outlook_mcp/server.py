@@ -87,7 +87,9 @@ by words, subject, location or category in every calendar
 outlook_send_meeting to invite (sending, so it needs the setting above).
 outlook_find_time suggests times when everyone (and a room) is free;
 outlook_get_free_busy shows each calendar, outlook_list_rooms the rooms.
-outlook_find_people searches the address book. Rules, out-of-office and
+outlook_resolve_recipient turns a name or part of one into one address, as
+the To box does (recent recipients first); outlook_find_people lists every
+match. Rules, out-of-office and
 signatures are under outlook_list_rules, outlook_get_auto_reply and
 outlook_list_signatures. Some things only one platform can do: the tool's
 description says so, and the tool says why when it refuses.

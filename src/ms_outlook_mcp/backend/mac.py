@@ -1150,7 +1150,8 @@ class MacBackend:
             return "contact"
         return "person"
 
-    def find_people(self, query: str, limit: int, account: str | None = None) -> dict[str, Any]:
+    def find_people(self, query: str, limit: int, account: str | None = None,
+                    match: str = "auto") -> dict[str, Any]:
         import appscript
         from . import clean
         k = appscript.k
@@ -1167,7 +1168,8 @@ class MacBackend:
             if key in seen:
                 continue
             seen.add(key)
-            found.append(clean({"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r)}))
+            found.append(clean({"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r),
+                                "source": "address book"}))
         # The account's own contacts.
         book = self._book(None, acct)
         q = query.casefold()
@@ -1187,8 +1189,13 @@ class MacBackend:
                         continue
                     found.append(clean({"name": names[i], "email": addrs[0] if addrs else None, "kind": "contact",
                                         "company": companies[i] if isinstance(companies[i], str) else None,
-                                        "contact_id": str(cid)}))
-        return {"query": query, "account": acct.name.get(), "count": len(found), "people": found}
+                                        "contact_id": str(cid), "source": "contacts"}))
+        searched = ["address book: Exchange's name lookup, which matches names, aliases and "
+                    "addresses from the start of a word",
+                    "contacts: any part of the name, company or address",
+                    "recent recipients: not readable in Outlook for Mac"]
+        return {"query": query, "account": acct.name.get(), "count": len(found), "people": found,
+                "searched": searched}
 
     def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
         import appscript

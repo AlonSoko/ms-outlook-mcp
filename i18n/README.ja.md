@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->63<!--/tools--> ツールの MCP サーバー</strong>
+  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->64<!--/tools--> ツールの MCP サーバー</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 ## 📚 全ツール一覧
 
 <details>
-<summary>全 <!--tools-->63<!--/tools--> ツールとプラットフォームごとの制限</summary>
+<summary>全 <!--tools-->64<!--/tools--> ツールとプラットフォームごとの制限</summary>
 
 - `outlook_get_status`: どの Outlook か、そのアカウントとストア
 - `outlook_list_folders`: フォルダーのパスと種類、求めに応じて件数。共有メールボックスをたどるには数秒かかるため、Windows では一覧を 2 分間保持します（`refresh` でたどり直します）
@@ -300,7 +300,8 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_get_free_busy`: 人と会議室の予定ありの時間と、全員が空いている時間
 - `outlook_find_time`: 全員に都合のよい会議の時間
 - `outlook_list_rooms`（Windows）: アドレス帳の会議室の一覧
-- `outlook_find_people`, `outlook_get_person`: 組織のアドレス帳とあなたの連絡先。人の詳細（Windows）、グループのメンバー（両方）
+- `outlook_find_people`, `outlook_get_person`: Outlook の最近の宛先（Windows）、組織のアドレス帳、あなたの連絡先。名前やアドレスのどの部分でも一致します（大きなアドレス帳では `match`）。各結果には見つかった場所が付きます。人の詳細（Windows）、グループのメンバー（両方）
+- `outlook_resolve_recipient`: ユーザーが入力したものを、宛先欄と同じように 1 つのアドレスにします。最近の宛先、連絡先、アドレス帳の順に調べ、どこで見つかったかを返します
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: あなた自身の連絡先
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: 1 回の呼び出しで最大 100 件、メッセージごとに結果を返します
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: Mac では名前の変更や削除がメッセージにも及びます。Windows ではメッセージに古い名前が残ります

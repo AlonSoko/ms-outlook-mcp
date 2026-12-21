@@ -986,29 +986,84 @@ ACCOUNT_DOC = ("Mac: which account's directory and contacts to use (name or addr
 
 
 class FindPeople(Params):
-    query: str = Field(min_length=1, description="A name, part of a name, or an address.")
+    query: str = Field(min_length=1, description="A name, part of a name, or part of an address.")
     limit: int = Field(20, ge=1, le=100)
+    match: Literal["auto", "start", "anywhere"] = Field("auto", description=(
+        "Windows, address books over 3,000 entries: \"start\" finds only names that start with the "
+        "query (fast); \"anywhere\" reads the whole book for any part of a name or address (up to "
+        "20 s); \"auto\" does \"start\", then \"anywhere\" if nothing at all was found. Smaller books, "
+        "your contacts and the recent recipients always match any part."))
     account: str | None = Field(None, description=ACCOUNT_DOC)
+
+
+def _not_found_note(out: dict[str, Any]) -> str:
+    note = "No match. Searched " + "; ".join(out.get("searched") or []) + ". "
+    if out.get("incomplete"):
+        note += "Not every address book entry was read in the time allowed. "
+    return note + "Try another part of the name, or the full address."
 
 
 @tool("outlook_find_people", FindPeople)
 def find_people(p: FindPeople) -> dict[str, Any]:
-    """Look people, groups and rooms up in the organization's address book (and
-    your contacts): name, address, kind, and on Windows job title, department,
-    office and phone. Your contacts match on any part of the name, company or
-    address. On Windows, in the address book an address must be given whole
-    and a name matches from its start (any part of it when the book has at
-    most 3,000 entries); on the Mac the address book is searched through
-    Exchange's name lookup."""
-    b = be.backend()
-    out = b.find_people(p.query, p.limit, p.account)
+    """Look people, groups and rooms up: Outlook's recent recipients (the
+    suggestions under To, on Windows), the organization's address book and
+    your contacts. Each result has name, address, kind, `source` (which of the
+    three found it) and on Windows job title, department, office and phone.
+    The recent recipients and contacts match any part of a name or address;
+    the address book, see `match` (on the Mac, Exchange's name lookup: the
+    start of any word of a name, alias or address). `searched` says what was
+    compared. To turn what the user typed into one address, use
+    outlook_resolve_recipient."""
+    out = be.backend().find_people(p.query, p.limit, p.account, p.match)
     if not out.get("count"):
-        out["note"] = "No match in the address book or your contacts. " + (
-            "In the address book an address is matched only whole, and in a large book a name "
-            "only from its start, so a name that begins with something else (a number, a "
-            "prefix) is found only from there. " if b.platform == "windows" else "") + (
-            "Try the full address, or the display name's first words.")
+        out["note"] = _not_found_note(out)
     return out
+
+
+class ResolveRecipient(Params):
+    query: str = Field(min_length=1, description="What the user typed: a name, part of one, or part of an address.")
+    account: str | None = Field(None, description=ACCOUNT_DOC)
+
+
+SOURCE_ORDER = ("recent recipients", "contacts", "address book")
+
+
+@tool("outlook_resolve_recipient", ResolveRecipient)
+def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
+    """Turn a name or part of one into one recipient, the way the To box
+    does: Outlook's recent recipients first (Windows), then your contacts,
+    then the address book. Gives the recipient's address, name, kind and
+    `source` (which answered); when more than one fits and none is the clear
+    choice, `candidates` instead, to ask the user which. A recent recipient
+    that alone matches is chosen even when the address book has others: it
+    is the one the user writes to."""
+    out = be.backend().find_people(p.query, 10, p.account, "auto")
+    people = out.get("people") or []
+    q = p.query.strip().casefold()
+    base = {"query": p.query, "searched": out.get("searched") or []}
+    if not people:
+        return {**base, "resolved": False, "note": _not_found_note(out)}
+    exact = [x for x in people if q in ((x.get("email") or "").casefold(), (x.get("name") or "").casefold())]
+    pick = None
+    if len({(x.get("email") or x.get("name")).casefold() for x in exact}) == 1:
+        pick = exact[0]
+    elif len(people) == 1:
+        pick = people[0]
+    else:
+        for source in SOURCE_ORDER:
+            same = [x for x in (exact or people) if x.get("source") == source]
+            if same:
+                if len(same) == 1:
+                    pick = same[0]
+                break
+    if pick is None:
+        return {**base, "resolved": False, "candidates": people,
+                "note": "More than one fits: ask the user which one they mean."}
+    others = len(people) - 1
+    res = {**base, "resolved": True, "recipient": pick, "source": pick.get("source")}
+    if others:
+        res["others_matching"] = others
+    return res
 
 
 class GetPerson(Params):

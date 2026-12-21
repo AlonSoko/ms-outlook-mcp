@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->63<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
+  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->64<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 ## 📚 全部工具
 
 <details>
-<summary>全部 <!--tools-->63<!--/tools--> 个工具及其平台限制</summary>
+<summary>全部 <!--tools-->64<!--/tools--> 个工具及其平台限制</summary>
 
 - `outlook_get_status`：哪个 Outlook、其中的账户和存储
 - `outlook_list_folders`：文件夹路径和类型，可按需给出计数；在 Windows 上列表会保留两分钟（`refresh` 重新遍历），因为遍历一个共享邮箱需要几秒钟
@@ -300,7 +300,8 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空
 - `outlook_find_time`：人人都合适的会议时间
 - `outlook_list_rooms`（Windows）：通讯簿中的会议室列表
-- `outlook_find_people`、`outlook_get_person`：组织的通讯簿和你的联系人；某人的详细信息（Windows）、某个组的成员（两个平台）
+- `outlook_find_people`、`outlook_get_person`：Outlook 的最近收件人（Windows）、组织的通讯簿和你的联系人，匹配姓名或地址的任意部分（大型通讯簿用 `match`）；每个结果都注明在哪里找到；某人的详细信息（Windows）、某个组的成员（两个平台）
+- `outlook_resolve_recipient`：像“收件人”框那样，把用户输入的内容确定为一个地址：先查最近收件人，再查联系人，最后查通讯簿，并说明是哪一处给出的
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己的联系人
 - `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次调用最多 100 封邮件，逐封给出结果
 - `outlook_list_categories`、`outlook_create_category`、`outlook_update_category`、`outlook_delete_category`：在 Mac 上重命名或删除也会作用到邮件；在 Windows 上邮件保留旧名称

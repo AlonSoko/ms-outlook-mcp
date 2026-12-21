@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->63<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->64<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 ## 📚 Every Tool
 
 <details>
-<summary>All <!--tools-->63<!--/tools--> tools, with their platform limits</summary>
+<summary>All <!--tools-->64<!--/tools--> tools, with their platform limits</summary>
 
 - `outlook_get_status`: which Outlook, its accounts and stores
 - `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk
@@ -300,7 +300,8 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
 - `outlook_find_time`: meeting times that suit everyone
 - `outlook_list_rooms` (Windows): the address book's room list
-- `outlook_find_people`, `outlook_get_person`: the organization's address book and your contacts; a person's details (Windows), a group's members (both)
+- `outlook_find_people`, `outlook_get_person`: Outlook's recent recipients (Windows), the organization's address book and your contacts, matching any part of a name or address (`match` for large address books); each result says where it was found; a person's details (Windows), a group's members (both)
+- `outlook_resolve_recipient`: what the user typed, made into one address the way the To box does it: recent recipients first, then contacts, then the address book, saying which one answered
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: your own contacts
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a call, answered per message
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: on the Mac a rename or deletion reaches the messages too; on Windows messages keep the old name

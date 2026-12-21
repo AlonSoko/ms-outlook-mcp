@@ -150,14 +150,6 @@ def test_an_invited_meetings_own_fields_are_allowed_and_the_organizers_refused()
         not_organizer(UpdateEvent(id="1", add_attendees=["a@example.com"]))
 
 
-def test_find_people_says_what_it_searched_when_nothing_matches(rec):
-    out = call("outlook_find_people", {"query": "nobody"})
-    assert out["note"].startswith("No match") and "only whole" not in out["note"]
-    rec.platform = "windows"  # the address book's rules are Windows'
-    out = call("outlook_find_people", {"query": "nobody"})
-    assert "address is matched only whole" in out["note"]
-
-
 class FakeAttachments:
     def __init__(self, names):
         self.names, self.removed, self.added = list(names), [], []

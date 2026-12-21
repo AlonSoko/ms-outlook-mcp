@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Il tuo Outlook, guidato da un agente di IA su Windows e macOS:<br>un server MCP con <!--tools-->63<!--/tools--> strumenti per posta, calendario, persone, attività e impostazioni.</strong>
+  <strong>Il tuo Outlook, guidato da un agente di IA su Windows e macOS:<br>un server MCP con <!--tools-->64<!--/tools--> strumenti per posta, calendario, persone, attività e impostazioni.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 ## 📚 Tutti gli strumenti
 
 <details>
-<summary>Tutti i <!--tools-->63<!--/tools--> strumenti, con i loro limiti per piattaforma</summary>
+<summary>Tutti i <!--tools-->64<!--/tools--> strumenti, con i loro limiti per piattaforma</summary>
 
 - `outlook_get_status`: quale Outlook, i suoi account e archivi
 - `outlook_list_folders`: percorsi e tipi di cartelle, con i conteggi su richiesta; su Windows l'elenco viene conservato per due minuti (`refresh` lo ripercorre), perché percorrere una cassetta postale condivisa richiede alcuni secondi
@@ -300,7 +300,8 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_get_free_busy`: quando persone e sale sono occupate, e quando sono tutte libere
 - `outlook_find_time`: orari di riunione adatti a tutti
 - `outlook_list_rooms` (Windows): l'elenco delle sale della rubrica
-- `outlook_find_people`, `outlook_get_person`: la rubrica dell'organizzazione e i tuoi contatti; i dati di una persona (Windows), i membri di un gruppo (entrambe)
+- `outlook_find_people`, `outlook_get_person`: i destinatari recenti di Outlook (Windows), la rubrica dell'organizzazione e i tuoi contatti, su qualsiasi parte di un nome o di un indirizzo (`match` per le rubriche grandi); ogni risultato dice dove è stato trovato; i dati di una persona (Windows), i membri di un gruppo (entrambe)
+- `outlook_resolve_recipient`: ciò che l'utente ha scritto, ridotto a un solo indirizzo come fa il campo A: prima i destinatari recenti, poi i contatti, poi la rubrica, indicando quale ha risposto
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: i tuoi contatti
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: fino a 100 messaggi per chiamata, con risposta messaggio per messaggio
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: sul Mac una rinomina o un'eliminazione si riflette anche sui messaggi; su Windows i messaggi mantengono il vecchio nome
