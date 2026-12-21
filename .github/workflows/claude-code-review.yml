@@ -59,8 +59,8 @@ jobs:
           # Claude app's token is revoked when this step ends, so a later step
           # could only post as github-actions[bot].
           claude_args: >-
-            --allowedTools "Bash(gh pr comment:*)"
-            --append-system-prompt "When the review is finished, post it on pull request #${{ github.event.pull_request.number }} with one gh pr comment call that reads the body from standard input (--body-file - with a heredoc). The comment's first line is '## Code review of ${{ steps.commit.outputs.short }}', then a blank line, then the review exactly as you would return it, with each numbered finding marked Important or Nit. Post nothing else."
+            --allowedTools "Bash(gh pr comment ${{ github.event.pull_request.number }} --body-file -:*)"
+            --append-system-prompt "When the review is finished, post it on pull request #${{ github.event.pull_request.number }} with one gh pr comment call that reads the body from standard input (--body-file - with a heredoc). Run it exactly as gh pr comment ${{ github.event.pull_request.number }} --body-file - followed by the heredoc. The comment's first line is '## Code review of ${{ steps.commit.outputs.short }}', then a blank line, then the review exactly as you would return it, with each numbered finding marked Important or Nit. Post nothing else."
 
       # The script checks the review Claude posted, posts the session's text
       # itself if Claude did not, and fails on an Important finding.
@@ -68,6 +68,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          REVIEW_OUTCOME: ${{ steps.review.outcome }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           RECHECK: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && '1' || '' }}
         run: .github/scripts/post-review.sh

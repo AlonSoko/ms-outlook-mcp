@@ -64,6 +64,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          REVIEW_OUTCOME: ${{ steps.review.outcome }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           RECHECK: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && '1' || '' }}
         run: .github/scripts/post-review.sh

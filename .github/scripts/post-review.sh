@@ -10,7 +10,8 @@
 # With RECHECK=1 (a label was added or removed) nothing is reviewed or posted:
 # the review already posted for the head commit is counted again.
 #
-# Env: EXECUTION_FILE (the review session's log), PR, GH_TOKEN, GITHUB_REPOSITORY.
+# Env: EXECUTION_FILE (the review session's log), REVIEW_OUTCOME (the review
+# step's outcome), SHA (the commit reviewed), PR, GH_TOKEN, GITHUB_REPOSITORY.
 set -euo pipefail
 
 count_important() {  # each finding is a numbered line marked with its severity
@@ -19,7 +20,9 @@ count_important() {  # each finding is a numbered line marked with its severity
 count_numbered() { grep -cE '^[0-9]+\. ' "$1" || true; }
 count_marked() { grep -cE '^[0-9]+\. +(🔴|🟡|\*\*(Important|Nit)|(Important|Nit)([^[:alpha:]]|$))' "$1" || true; }
 
-sha=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid -q .headRefOid)
+# The commit the review was started for (SHA, from the event), so a push
+# during the review does not change which review is looked for.
+sha=${SHA:-$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid -q .headRefOid)}
 header="## Code review of ${sha:0:7}"
 
 find_review() {  # the last review of the head commit, by Claude or by this script
@@ -46,7 +49,8 @@ else
     # that changes it (it must match the default branch's copy). Only someone
     # who can push here opens one: a fork's pull request runs the default
     # branch's workflows.
-    if gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only | grep -qE '^\.github/(workflows/claude-code-review|scripts/post-review)'; then
+    files=$(gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" --name-only)
+    if [ "${REVIEW_OUTCOME:-}" = success ] && grep -qE '^\.github/(workflows/claude-code-review|scripts/post-review)' <<< "$files"; then
       echo "::warning::This pull request changes the review itself, which the Claude action will not run on it. Ask for a review by commenting '@claude review this pull request', and read it before merging."
       exit 0
     fi
