@@ -145,7 +145,9 @@ def main():
         # The setting that lists every tool: OUTLOOK_TOOL_MODE=full from 0.5.0,
         # OUTLOOK_MCP_TOOLS=all before.
         "@FULLMODE@": full_mode,
-        "@FULLMODECOL@": full_mode.ljust(27),
+        # In the README's table of settings, after two spaces: a column of 27,
+        # as wide as "OUTLOOK_MCP_ALLOW_SEND=1   ".
+        "@FULLMODECOL@": f"{full_mode:<26} ",
     }
     fill(KIT / "check.py.in", bundle / "check.py", values, crlf=False)
     shutil.copy2(src / "README.md", bundle / "README.md")
