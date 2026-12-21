@@ -7,14 +7,16 @@ written before those markers have it as a "**Offline bundles**" paragraph,
 then the bundle lines ("- `...-offline-...`"), then, from 0.4.3 on, the line
 "`SHA256SUMS.txt` has their checksums."; that exact wording is matched.
 
-Exit 0 with the new notes on stdout, 3 when the notes have no file list.
+Line ends are written as LF. Exit 0 with the new notes on stdout, 3 when the notes have no file list.
 Any other failure is an error.
 """
 import re
 import sys
 
 PATTERNS = (
-    re.compile(r"<!-- files -->.*?<!-- /files -->", re.S),
+    # Each marker on a line of its own, the opener the last one before the
+    # closer, so a stray opener earlier in the notes is not taken.
+    re.compile(r"^<!-- files -->\n(?:(?!^<!-- files -->$).)*?^<!-- /files -->$", re.S | re.M),
     re.compile(
         r"^\*\*Offline bundles\*\*[^\n]*\n\n"
         r"(?:- `[^`\n]*-offline-[^`\n]*`[^\n]*(?:\n|$))+"
@@ -23,8 +25,9 @@ PATTERNS = (
     ),
 )
 
-with open(sys.argv[1], encoding="utf-8") as f:
-    notes = f.read()
+# Notes edited in the browser can come back with CRLF line ends.
+with open(sys.argv[1], encoding="utf-8", newline="") as f:
+    notes = f.read().replace("\r\n", "\n")
 with open(sys.argv[2], encoding="utf-8") as f:
     new = f.read().strip("\n")
 sys.stdout.reconfigure(encoding="utf-8")
