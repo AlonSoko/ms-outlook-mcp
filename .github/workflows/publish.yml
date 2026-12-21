@@ -196,6 +196,12 @@ jobs:
               echo "Removing $asset"
               gh release delete-asset "$TAG" "$asset" --yes </dev/null
             done
+            # The release must now hold exactly the new files.
+            have=$(gh release view "$TAG" --json assets -q '.assets[].name' | sort)
+            want=$(echo $files SHA256SUMS.txt | tr ' ' '\n' | sort)
+            if [ "$have" != "$want" ]; then
+              echo "::error::$TAG holds:"; echo "$have"; echo "::error::but should hold:"; echo "$want"; exit 1
+            fi
             exit 0
           fi
 
