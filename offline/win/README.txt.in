@@ -26,6 +26,10 @@ Install
 
    Any folder works; run-@NAME@.cmd finds the rest from where it is.
 
+   Upgrading from an earlier version: quit the MCP client and delete the old
+   C:\Tools\@NAME@-offline folder first. Extracting over it would leave the
+   old version's files beside the new ones.
+
 2. Open "Outlook (classic)" and run check.cmd. It checks Python, the server
    and its tools, then reaches Outlook, and ends with "All good." (With
    Outlook closed the last line says so; that is not a failure.)

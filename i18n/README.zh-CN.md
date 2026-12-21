@@ -123,7 +123,7 @@ uv tool install ms-outlook-mcp
 
 ### 离线包
 
-对于无法联网的机器，每个[版本](https://github.com/AlonSoko/ms-outlook-mcp/releases)都提供一个包，内含便携版 Python 和已安装好的全部依赖，适用于 Windows x64、ARM 版 Windows 和 Apple 芯片的 macOS：`ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`。解压后运行 `check.cmd`（Windows）或 `check.command`（Mac），再让客户端使用 `run-ms-outlook-mcp.cmd` 或 `run-ms-outlook-mcp.sh`。包内的 README.txt 列出了具体步骤。
+对于无法联网的机器，每个[版本](https://github.com/AlonSoko/ms-outlook-mcp/releases)都提供一个包，内含便携版 Python 和已安装好的全部依赖，适用于 Windows x64、ARM 版 Windows 和 Apple 芯片的 macOS：`ms-outlook-mcp-X.Y.Z-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`。解压后运行 `check.cmd`（Windows）或 `check.command`（Mac），再让客户端使用 `run-ms-outlook-mcp.cmd` 或 `run-ms-outlook-mcp.sh`。包内的 README.txt 列出了具体步骤。
 
 ### 从源码运行
 
