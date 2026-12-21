@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->63<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
+  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->64<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -278,7 +278,7 @@ uv sync
 ## 📚 כל הכלים
 
 <details>
-<summary>כל <!--tools-->63<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
+<summary>כל <!--tools-->64<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
 
 - `outlook_get_status`: איזה Outlook, החשבונות והמאגרים שלו
 - `outlook_list_folders`: נתיבי התיקיות והסוגים שלהן, וספירות לפי בקשה; ב־Windows הרשימה נשמרת לשתי דקות (`refresh` עובר עליהן שוב), כי מעבר על תיבת דואר משותפת לוקח שניות
@@ -302,7 +302,8 @@ uv sync
 - `outlook_get_free_busy`: מתי אנשים וחדרים תפוסים, ומתי כולם פנויים
 - `outlook_find_time`: מועדי פגישה שמתאימים לכולם
 - `outlook_list_rooms` (Windows): רשימת החדרים בפנקס הכתובות
-- `outlook_find_people`, ‏`outlook_get_person`: פנקס הכתובות של הארגון ואנשי הקשר שלכם; הפרטים של אדם (Windows), חברי קבוצה (בשתיהן)
+- `outlook_find_people`, ‏`outlook_get_person`: הנמענים האחרונים של Outlook (Windows), פנקס הכתובות של הארגון ואנשי הקשר שלכם, לפי כל חלק של שם או כתובת (‎`match`‎ לפנקסים גדולים); כל תוצאה מציינת היכן נמצאה; הפרטים של אדם (Windows), חברי קבוצה (בשתיהן)
+- `outlook_resolve_recipient`: מה שהמשתמש הקליד, ככתובת אחת, כמו בשדה "אל": קודם הנמענים האחרונים, אחר כך אנשי הקשר ואז פנקס הכתובות, עם ציון המקור שענה
 - `outlook_list_contacts`, ‏`outlook_get_contact`, ‏`outlook_create_contact`, ‏`outlook_update_contact`, ‏`outlook_delete_contact`: אנשי הקשר שלכם
 - `outlook_mark_read`, ‏`outlook_flag_messages`, ‏`outlook_set_categories`, ‏`outlook_move_messages`, ‏`outlook_delete_messages`: עד 100 הודעות בקריאה, עם תשובה לכל הודעה
 - `outlook_list_categories`, ‏`outlook_create_category`, ‏`outlook_update_category`, ‏`outlook_delete_category`: ב־Mac שינוי שם או מחיקה מגיעים גם להודעות; ב־Windows ההודעות שומרות את השם הישן

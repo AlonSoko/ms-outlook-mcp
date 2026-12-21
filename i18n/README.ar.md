@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->63<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
+  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->64<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -278,7 +278,7 @@ uv sync
 ## 📚 كل الأدوات
 
 <details>
-<summary>كل الأدوات الـ<!--tools-->63<!--/tools-->، مع حدودها على كل منصة</summary>
+<summary>كل الأدوات الـ<!--tools-->64<!--/tools-->، مع حدودها على كل منصة</summary>
 
 - `outlook_get_status`: نسخة Outlook وحساباتها ومخازنها
 - `outlook_list_folders`: مسارات المجلدات وأنواعها، والأعداد عند الطلب؛ على Windows تُحفظ القائمة دقيقتين (`refresh` يمر عليها من جديد)، لأن المرور على صندوق بريد مشترك يستغرق ثواني
@@ -302,7 +302,8 @@ uv sync
 - `outlook_get_free_busy`: متى يكون الأشخاص والقاعات مشغولين، ومتى يكون الجميع متفرغين
 - `outlook_find_time`: مواعيد اجتماعات تناسب الجميع
 - `outlook_list_rooms` (Windows): قائمة القاعات في دفتر العناوين
-- `outlook_find_people`، ‏`outlook_get_person`: دفتر عناوين المؤسسة وجهات اتصالكم؛ تفاصيل الشخص (Windows)، وأعضاء المجموعة (على المنصتين)
+- `outlook_find_people`، ‏`outlook_get_person`: المستلمون الأخيرون في Outlook (Windows) ودفتر عناوين المؤسسة وجهات اتصالكم، بمطابقة أي جزء من الاسم أو العنوان (‏`match` للدفاتر الكبيرة)؛ وتذكر كل نتيجة أين وُجدت؛ تفاصيل الشخص (Windows)، وأعضاء المجموعة (على المنصتين)
+- `outlook_resolve_recipient`: ما كتبه المستخدم، محوَّلًا إلى عنوان واحد كما يفعل حقل "إلى": المستلمون الأخيرون أولًا، ثم جهات الاتصال، ثم دفتر العناوين، مع ذكر المصدر الذي أجاب
 - `outlook_list_contacts`، ‏`outlook_get_contact`، ‏`outlook_create_contact`، ‏`outlook_update_contact`، ‏`outlook_delete_contact`: جهات اتصالكم الخاصة
 - `outlook_mark_read`، ‏`outlook_flag_messages`، ‏`outlook_set_categories`، ‏`outlook_move_messages`، ‏`outlook_delete_messages`: حتى 100 رسالة في الاستدعاء، مع إجابة عن كل رسالة
 - `outlook_list_categories`، ‏`outlook_create_category`، ‏`outlook_update_category`، ‏`outlook_delete_category`: على Mac تصل إعادة التسمية أو الحذف إلى الرسائل أيضًا؛ وعلى Windows تحتفظ الرسائل بالاسم القديم

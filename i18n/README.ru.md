@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Ваш собственный Outlook под управлением ИИ-агента в Windows и macOS —<br>MCP-сервер для почты, календаря, контактов, задач и настроек (инструментов: <!--tools-->63<!--/tools-->).</strong>
+  <strong>Ваш собственный Outlook под управлением ИИ-агента в Windows и macOS —<br>MCP-сервер для почты, календаря, контактов, задач и настроек (инструментов: <!--tools-->64<!--/tools-->).</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Outlook защищает управление собой через скрипт
 ## 📚 Все инструменты
 
 <details>
-<summary>Все инструменты (<!--tools-->63<!--/tools-->) с ограничениями по платформам</summary>
+<summary>Все инструменты (<!--tools-->64<!--/tools-->) с ограничениями по платформам</summary>
 
 - `outlook_get_status`: какой Outlook, его учётные записи и хранилища
 - `outlook_list_folders`: пути и типы папок, по запросу — количество элементов; в Windows список хранится две минуты (`refresh` обходит папки заново), так как обход общего ящика занимает секунды
@@ -300,7 +300,8 @@ Outlook защищает управление собой через скрипт
 - `outlook_get_free_busy`: когда заняты люди и переговорные и когда свободны все
 - `outlook_find_time`: время встречи, удобное всем
 - `outlook_list_rooms` (Windows): список переговорных из адресной книги
-- `outlook_find_people`, `outlook_get_person`: адресная книга организации и ваши контакты; сведения о человеке (Windows), участники группы (обе платформы)
+- `outlook_find_people`, `outlook_get_person`: недавние получатели Outlook (Windows), адресная книга организации и ваши контакты, с поиском по любой части имени или адреса (`match` для больших адресных книг); у каждого результата указано, где он найден; сведения о человеке (Windows), участники группы (обе платформы)
+- `outlook_resolve_recipient`: введённое пользователем, сведённое к одному адресу, как в поле «Кому»: сначала недавние получатели, затем контакты, затем адресная книга, с указанием, какой источник ответил
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: ваши собственные контакты
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: до 100 сообщений за вызов, с ответом по каждому сообщению
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: на Mac переименование или удаление затрагивает и сообщения; в Windows у сообщений остаётся старое имя

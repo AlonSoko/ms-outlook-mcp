@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->63<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
+  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->64<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 ## 📚 Todas as ferramentas
 
 <details>
-<summary>As <!--tools-->63<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
+<summary>As <!--tools-->64<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
 
 - `outlook_get_status`: qual Outlook, as contas e os repositórios dele
 - `outlook_list_folders`: caminhos e tipos das pastas, contagens se pedidas; no Windows a lista é guardada por dois minutos (`refresh` percorre de novo), já que percorrer uma caixa de correio compartilhada leva segundos
@@ -300,7 +300,8 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_get_free_busy`: quando pessoas e salas estão ocupadas, e quando todas estão livres
 - `outlook_find_time`: horários de reunião que servem para todos
 - `outlook_list_rooms` (Windows): a lista de salas do catálogo de endereços
-- `outlook_find_people`, `outlook_get_person`: o catálogo de endereços da organização e os seus contatos; os dados de uma pessoa (Windows), os membros de um grupo (ambos)
+- `outlook_find_people`, `outlook_get_person`: os destinatários recentes do Outlook (Windows), o catálogo de endereços da organização e os seus contatos, com qualquer parte de um nome ou endereço (`match` para catálogos grandes); cada resultado diz onde foi encontrado; os dados de uma pessoa (Windows), os membros de um grupo (ambos)
+- `outlook_resolve_recipient`: o que o usuário digitou, transformado em um só endereço como faz o campo Para: primeiro os destinatários recentes, depois os contatos, depois o catálogo, dizendo qual respondeu
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: os seus próprios contatos
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: até 100 mensagens por chamada, com resposta mensagem por mensagem
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: no Mac, renomear ou excluir chega também às mensagens; no Windows, as mensagens mantêm o nome antigo

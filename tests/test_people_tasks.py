@@ -40,7 +40,7 @@ def rec():
 
 
 def test_reading_tools_are_read_only():
-    for name in ("outlook_find_people", "outlook_get_person", "outlook_list_contacts",
+    for name in ("outlook_find_people", "outlook_resolve_recipient", "outlook_get_person", "outlook_list_contacts",
                  "outlook_get_contact", "outlook_list_tasks", "outlook_get_task"):
         assert TOOLS[name].read_only
     for name in ("outlook_create_contact", "outlook_update_contact", "outlook_delete_contact",
@@ -50,7 +50,7 @@ def test_reading_tools_are_read_only():
 
 def test_find_people_passes_the_account(rec):
     call("outlook_find_people", {"query": "Ana", "account": "x@example.com"})
-    assert rec.calls == [("find_people", "Ana", 20, "x@example.com")]
+    assert rec.calls == [("find_people", "Ana", 20, "x@example.com", "auto")]
     with pytest.raises(ValidationError):
         call("outlook_find_people", {"query": ""})
 

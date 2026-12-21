@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>喺 Windows 同 macOS 上面，由 AI agent 幫你操作你自己嘅 Outlook —<br>一個有 <!--tools-->63<!--/tools--> 個工具嘅 MCP 伺服器，電郵、日曆、聯絡人、工作同設定全部包晒。</strong>
+  <strong>喺 Windows 同 macOS 上面，由 AI agent 幫你操作你自己嘅 Outlook —<br>一個有 <!--tools-->64<!--/tools--> 個工具嘅 MCP 伺服器，電郵、日曆、聯絡人、工作同設定全部包晒。</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 ## 📚 所有工具
 
 <details>
-<summary>全部 <!--tools-->63<!--/tools--> 個工具，連平台限制</summary>
+<summary>全部 <!--tools-->64<!--/tools--> 個工具，連平台限制</summary>
 
 - `outlook_get_status`：邊個 Outlook、入面嘅帳戶同儲存區
 - `outlook_list_folders`：資料夾路徑同類型，要嘅話連數量；喺 Windows 張清單會保留兩分鐘（`refresh` 會重新行一次），因為行一個共用郵箱要幾秒
@@ -300,7 +300,8 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_get_free_busy`：人同會議室幾時忙，同埋幾時全部都得閒
 - `outlook_find_time`：個個都啱嘅會議時間
 - `outlook_list_rooms`（Windows）：通訊錄入面嘅會議室清單
-- `outlook_find_people`、`outlook_get_person`：機構嘅通訊錄同你嘅聯絡人；某人嘅詳細資料（Windows）、群組成員（兩個平台都得）
+- `outlook_find_people`、`outlook_get_person`：Outlook 嘅最近收件人（Windows）、機構嘅通訊錄同你嘅聯絡人，名或者地址任何一部分都搵得到（大通訊錄用 `match`）；每個結果都講明喺邊度搵到；某人嘅詳細資料（Windows）、群組成員（兩個平台都得）
+- `outlook_resolve_recipient`：好似「收件人」格咁，將用戶打嘅嘢變成一個地址：先查最近收件人，再查聯絡人，最後查通訊錄，講明係邊度答嘅
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己嘅聯絡人
 - `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次呼叫最多 100 封郵件，逐封回覆結果
 - `outlook_list_categories`、`outlook_create_category`、`outlook_update_category`、`outlook_delete_category`：喺 Mac 改名或者刪除會連郵件都一齊改；喺 Windows 郵件會保留舊名

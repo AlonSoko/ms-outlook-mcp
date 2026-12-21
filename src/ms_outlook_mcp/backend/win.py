@@ -23,8 +23,10 @@ OL_MARK_COMPLETE = 5
 DEFAULT_FOLDER_KINDS = (3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 19, 20, 21, 22, 23, 25, 28, 30)
 OL_FOLDER_CONTACTS = 10
 GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
+GAL_SCAN_SECONDS = 20  # the longest a whole large address book is read for one search
 OL_FOLDER_TASKS = 13
 PR_DISPLAY_TYPE_EX = "http://schemas.microsoft.com/mapi/proptag/0x39050003"
+PR_ROAMING_BINARYSTREAM = "http://schemas.microsoft.com/mapi/proptag/0x7C090102"
 PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-000000000046}/"
 DASL_EMAIL1 = PSETID_ADDRESS + "8083001F"
 IMPORTANCE = {0: "low", 1: "normal", 2: "high"}
@@ -1658,71 +1660,154 @@ class WinBackend:
                            phone=u.BusinessTelephoneNumber)
         return clean(out)
 
-    def find_people(self, query: str, limit: int, account: str | None = None) -> dict[str, Any]:
-        ns = self.session()
-        found, seen = [], set()
+    def _recent_recipients(self, ns) -> list[dict[str, Any]] | None:
+        """Outlook's recent recipients (the To box's suggestions), or None
+        when it keeps no such list here."""
+        from ..autocomplete import recipients
+        try:
+            # 2: olIdentifyByMessageClass. A missing list comes back new and
+            # unsaved, and reading it then fails: nothing is created.
+            st = ns.GetDefaultFolder(OL_FOLDER_INBOX).GetStorage("IPM.Configuration.Autocomplete", 2)
+            return recipients(bytes(st.PropertyAccessor.GetProperty(PR_ROAMING_BINARYSTREAM)))
+        except Exception:  # noqa: BLE001 - no list, or one this server cannot read
+            return None
 
-        def add(entry):
-            key = (entry.Name, entry.Address)
-            if key not in seen and len(found) < limit:
-                seen.add(key)
-                found.append(self._entry_summary(entry))
+    def _recent_summary(self, ns, r: dict[str, Any]) -> dict[str, Any]:
+        """A recent recipient with what the address book knows of it."""
+        from . import clean
+        if r.get("email"):
+            try:
+                rr = ns.CreateRecipient(r["email"])
+                if rr.Resolve() and rr.AddressEntry.Type == "EX":
+                    return self._entry_summary(rr.AddressEntry)
+            except Exception:  # noqa: BLE001 - keep what the list says
+                pass
+        return clean({"name": r["name"], "email": r.get("email"), "kind": "group" if r["group"] else "person"})
+
+    @staticmethod
+    def _book_address(entry) -> str:
+        """The SMTP address of an address book entry, read cheaply."""
+        try:
+            if entry.Type == "EX":
+                return entry.PropertyAccessor.GetProperty(PR_SMTP_ADDRESS) or ""
+            return entry.Address or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def find_people(self, query: str, limit: int, account: str | None = None,
+                    match: str = "auto") -> dict[str, Any]:
+        import time
+        ns = self.session()
+        q = query.strip().casefold()
+        by_address = q.isascii() and not any(c.isspace() for c in q)
+        found: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        searched: list[str] = []
+        incomplete = False
+
+        def add(person: dict[str, Any], source: str) -> None:
+            k = (person.get("email") or person.get("name") or "").casefold()
+            if k in seen or len(found) >= limit:
+                return
+            seen.add(k)
+            person["source"] = source
+            found.append(person)
+
+        def hit(*texts) -> bool:
+            return any(isinstance(t, str) and q in t.casefold() for t in texts)
+
+        # Outlook's recent recipients: what the user actually writes to.
+        recent = self._recent_recipients(ns)
+        if recent is None:
+            searched.append("recent recipients: Outlook keeps none here")
+        else:
+            searched.append("recent recipients: any part of the name or address")
+            for r in recent:
+                if len(found) >= limit:
+                    break
+                if hit(r["name"], r.get("email")):
+                    add(self._recent_summary(ns, r), "recent recipients")
 
         r = ns.CreateRecipient(query)
-        if r.Resolve():  # address, alias, or a name only one entry matches
-            add(r.AddressEntry)
-        # The organization's address book. GetNext after Item(text) does not
-        # continue from that entry, so: a small list is read whole and matched on
-        # any part of the name; a large one (sorted by name) is searched for the
-        # names that start with the query.
-        q = query.casefold()
+        try:
+            if r.Resolve():  # an address, an alias, or a name only one entry matches
+                add(self._entry_summary(r.AddressEntry), "address book")
+        except Exception:  # noqa: BLE001
+            pass
+
         try:
             gal = ns.GetGlobalAddressList().AddressEntries
             n = gal.Count
-            if n <= GAL_SCAN_LIMIT:
-                for i in range(1, n + 1):
-                    if len(found) >= limit:
-                        break
-                    e = gal.Item(i)
-                    if q in e.Name.casefold():
-                        add(e)
-            else:
-                lo, hi = 1, n + 1
-                while lo < hi:  # first entry whose name is >= the query
-                    mid = (lo + hi) // 2
-                    if gal.Item(mid).Name.casefold() < q:
-                        lo = mid + 1
-                    else:
-                        hi = mid
-                for i in range(lo, min(n, lo + 500) + 1):
-                    e = gal.Item(i)
-                    if not e.Name.casefold().startswith(q) or len(found) >= limit:
-                        break
-                    add(e)
         except Exception:  # noqa: BLE001 - no address book (a PST-only profile)
-            pass
+            gal, n = None, 0
+            searched.append("address book: none in this profile")
+
+        def scan() -> None:
+            """Every entry, any part of the name (or the address), within a time limit."""
+            nonlocal incomplete
+            what = "any part of the name or address" if by_address else "any part of the name"
+            t0 = time.monotonic()
+            for i in range(1, n + 1):
+                if len(found) >= limit:
+                    break
+                if time.monotonic() - t0 > GAL_SCAN_SECONDS:
+                    incomplete = True
+                    searched.append(f"address book ({n:,} entries): {what}, but only the first "
+                                    f"{i - 1:,} entries in the {GAL_SCAN_SECONDS} s allowed")
+                    return
+                e = gal.Item(i)
+                if hit(e.Name) or (by_address and hit(self._book_address(e))):
+                    add(self._entry_summary(e), "address book")
+            searched.append(f"address book ({n:,} entries): {what}")
+
+        prefix_only = gal is not None and n > GAL_SCAN_LIMIT and match != "anywhere"
+        if gal is not None and not prefix_only:
+            scan()
+        elif prefix_only:
+            # A large book (sorted by name): the names that start with the query.
+            # GetNext after Item(text) does not continue from that entry, so this
+            # finds the first by bisection and reads on from there.
+            lo, hi = 1, n + 1
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if gal.Item(mid).Name.casefold() < q:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            for i in range(lo, min(n, lo + 500) + 1):
+                e = gal.Item(i)
+                if not e.Name.casefold().startswith(q) or len(found) >= limit:
+                    break
+                add(self._entry_summary(e), "address book")
+
         # Your own contacts, by any part of the name, company or address.
         try:
             from ..search import like
+            from . import clean
             f = ns.GetDefaultFolder(OL_FOLDER_CONTACTS)
             flt = ('@SQL=' + " OR ".join(like(c, query) for c in (
                 "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1)))
+            searched.append("contacts: any part of the name, company or address")
             for c in f.Items.Restrict(flt):
                 if len(found) >= limit:
                     break
-                key = (c.FullName, getattr(c, "Email1Address", None))
-                if key in seen:
-                    continue
-                seen.add(key)
                 if str(c.MessageClass).startswith("IPM.DistList"):
-                    found.append({"name": c.DLName, "kind": "contact group", "contact_id": c.EntryID})
+                    add({"name": c.DLName, "kind": "contact group", "contact_id": c.EntryID}, "contacts")
                 else:
-                    from . import clean
-                    found.append(clean({"name": c.FullName, "email": c.Email1Address, "kind": "contact",
-                                        "company": c.CompanyName, "contact_id": c.EntryID}))
+                    add(clean({"name": c.FullName, "email": c.Email1Address, "kind": "contact",
+                               "company": c.CompanyName, "contact_id": c.EntryID}), "contacts")
         except Exception:  # noqa: BLE001
             pass
-        return {"query": query, "count": len(found), "people": found}
+
+        if prefix_only:
+            if match == "auto" and not found:
+                scan()  # nothing starts with it: read the whole book after all
+            else:
+                searched.append(f"address book ({n:,} entries): names from their start")
+        out = {"query": query, "count": len(found), "people": found, "searched": searched}
+        if incomplete:
+            out["incomplete"] = True
+        return out
 
     def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
         from . import clean

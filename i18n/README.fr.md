@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->63<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
+  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->64<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 ## 📚 Tous les outils
 
 <details>
-<summary>Les <!--tools-->63<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
+<summary>Les <!--tools-->64<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
 
 - `outlook_get_status` : quel Outlook, ses comptes et ses magasins
 - `outlook_list_folders` : chemins et types des dossiers, nombres de messages sur demande ; sous Windows la liste est conservée deux minutes (`refresh` la reparcourt), car parcourir une boîte aux lettres partagée prend plusieurs secondes
@@ -300,7 +300,8 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_get_free_busy` : quand les personnes et les salles sont occupées, et quand toutes sont libres
 - `outlook_find_time` : créneaux de réunion qui conviennent à tous
 - `outlook_list_rooms` (Windows) : la liste des salles du carnet d'adresses
-- `outlook_find_people`, `outlook_get_person` : le carnet d'adresses de l'organisation et vos contacts ; les coordonnées d'une personne (Windows), les membres d'un groupe (les deux)
+- `outlook_find_people`, `outlook_get_person` : les destinataires récents d'Outlook (Windows), le carnet d'adresses de l'organisation et vos contacts, sur n'importe quelle partie d'un nom ou d'une adresse (`match` pour les grands carnets) ; chaque résultat indique où il a été trouvé ; les coordonnées d'une personne (Windows), les membres d'un groupe (les deux)
+- `outlook_resolve_recipient` : ce que l'utilisateur a saisi, ramené à une seule adresse comme le fait le champ À : d'abord les destinataires récents, puis les contacts, puis le carnet d'adresses, en indiquant lequel a répondu
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact` : vos propres contacts
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages` : jusqu'à 100 messages par appel, avec une réponse par message
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category` : sur Mac, un renommage ou une suppression s'applique aussi aux messages ; sous Windows, les messages gardent l'ancien nom

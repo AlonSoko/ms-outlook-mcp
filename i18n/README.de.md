@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->63<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
+  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->64<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
 </p>
 
 <p align="center">
@@ -276,7 +276,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 ## 📚 Alle Tools
 
 <details>
-<summary>Alle <!--tools-->63<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
+<summary>Alle <!--tools-->64<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
 
 - `outlook_get_status`: welches Outlook, seine Konten und Speicher
 - `outlook_list_folders`: Ordnerpfade und -typen, auf Wunsch mit Anzahlen; unter Windows wird die Liste zwei Minuten lang behalten (`refresh` durchläuft sie neu), da das Durchlaufen eines freigegebenen Postfachs Sekunden dauert
@@ -300,7 +300,8 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_get_free_busy`: wann Personen und Räume gebucht sind und wann alle frei sind
 - `outlook_find_time`: Besprechungszeiten, die allen passen
 - `outlook_list_rooms` (Windows): die Raumliste des Adressbuchs
-- `outlook_find_people`, `outlook_get_person`: das Adressbuch der Organisation und Ihre Kontakte; die Details einer Person (Windows), die Mitglieder einer Gruppe (beide)
+- `outlook_find_people`, `outlook_get_person`: die zuletzt verwendeten Empfänger von Outlook (Windows), das Adressbuch der Organisation und Ihre Kontakte, mit Treffern auf jeden Teil eines Namens oder einer Adresse (`match` für große Adressbücher); jedes Ergebnis nennt seine Quelle; die Details einer Person (Windows), die Mitglieder einer Gruppe (beide)
+- `outlook_resolve_recipient`: das Eingegebene als eine Adresse, wie im Feld „An“: zuerst die zuletzt verwendeten Empfänger, dann die Kontakte, dann das Adressbuch, mit der Angabe, welche Quelle geantwortet hat
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: Ihre eigenen Kontakte
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: bis zu 100 Nachrichten pro Aufruf, Antwort für jede Nachricht einzeln
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: auf dem Mac wirkt sich ein Umbenennen oder Löschen auch auf die Nachrichten aus; unter Windows behalten die Nachrichten den alten Namen
