@@ -1,0 +1,62 @@
+name: Code review (fork)
+
+# The review of a pull request from a fork, by someone who has had one merged
+# here before; a first-time contributor's waits for a maintainer to mention
+# @claude. Same rules as claude-code-review.yml; its check is "review-fork".
+#
+# A fork's pull request gets neither the secrets nor an OIDC token on
+# pull_request, so this runs on pull_request_target, as this repository, with
+# its secrets. It follows the action's guidance for that: the workspace is the
+# base branch (so the script below is this repository's, not the fork's), the
+# action pins the pull request's head, nothing from the fork is run, and the
+# review may only read the pull request.
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review, reopened, labeled, unlabeled]
+
+concurrency:
+  group: review-fork-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review-fork:
+    # This repository's own pull requests skip this job (their review is
+    # "review"); so do first-time contributors'.
+    if: >-
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      !github.event.pull_request.draft &&
+      contains(fromJSON('["CONTRIBUTOR", "COLLABORATOR", "MEMBER", "OWNER"]'),
+               github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Review
+        id: review
+        if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The author has no write access, which the action requires unless
+          # told otherwise; this job's condition is the gate. With it the
+          # action uses the workflow's own short-lived token.
+          allowed_non_write_users: '*'
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          allow_fork_prs: "true"
+          prompt: '/code-review high https://github.com/${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          claude_args: >-
+            --allowedTools "Read,Grep,Glob,Bash(gh pr diff:*),Bash(gh pr view:*)"
+
+      - name: Post the review and check its findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          PR: ${{ github.event.pull_request.number }}
+          RECHECK: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && '1' || '' }}
+        run: .github/scripts/post-review.sh

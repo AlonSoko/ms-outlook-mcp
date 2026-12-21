@@ -1,8 +1,7 @@
 name: Claude
 
 # Answers "@claude ..." in an issue, a pull request or a review comment: a
-# question, or a fix pushed to the pull request's branch. Every push to a pull
-# request is reviewed by claude-code-review.yml, without asking.
+# question, another review, or a fix pushed to the pull request's branch.
 # Uses the Claude GitHub app and the repository secret CLAUDE_CODE_OAUTH_TOKEN.
 #
 # Only people with write access to this repository can start it: the action
