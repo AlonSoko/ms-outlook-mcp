@@ -10,19 +10,20 @@
 set -euo pipefail
 
 count_important() {  # each finding is a numbered line marked with its severity
-  grep -cE '^[0-9]+\. +(🔴|\*\*Important|Important)' "$1" || true
+  grep -cE '^[0-9]+\. +(🔴|\*\*Important|Important([^[:alpha:]]|$))' "$1" || true
 }
 count_numbered() { grep -cE '^[0-9]+\. ' "$1" || true; }
-count_marked() { grep -cE '^[0-9]+\. +(🔴|🟡|\*\*(Important|Nit)|Important|Nit)' "$1" || true; }
+count_marked() { grep -cE '^[0-9]+\. +(🔴|🟡|\*\*(Important|Nit)|(Important|Nit)([^[:alpha:]]|$))' "$1" || true; }
 
 sha=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json headRefOid -q .headRefOid)
 header="## Code review of ${sha:0:7}"
 
 if [ "${RECHECK:-}" = 1 ]; then
-  # The review of this commit may still be running: wait for it, up to 25 minutes.
-  for _ in $(seq 1 50); do
+  # The review of this commit may still be running (up to 30 minutes): wait for it.
+  for _ in $(seq 1 80); do
     gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-      -q "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$header\")))] | last | .body // empty" \
+      | jq -rs --arg h "$header" \
+          '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($h)))] | last | .body // empty' \
       > review.md
     [ -s review.md ] && break
     sleep 30
@@ -45,8 +46,8 @@ else
   gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file review.md
 fi
 
-if [ "$(count_numbered review.md)" -gt 0 ] && [ "$(count_marked review.md)" -eq 0 ]; then
-  echo "::error::The review lists findings, but none is marked Important or Nit in a way this script knows: its format may have changed. Read the review comment, and update count_important in .github/scripts/post-review.sh."
+if [ "$(count_marked review.md)" -lt "$(count_numbered review.md)" ]; then
+  echo "::error::The review lists findings that are not marked Important or Nit in a way this script knows: its format may have changed. Read the review comment, and update the patterns in .github/scripts/post-review.sh."
   exit 1
 fi
 important=$(count_important review.md)
