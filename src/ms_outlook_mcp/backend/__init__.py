@@ -423,9 +423,10 @@ OUTSIDE_NOTE = ("Not in your address book: {who}. Outlook sends to these as plai
 INVITED_DELETE = ("You were invited to this meeting. To take it off your calendar, say "
                   "whether the organizer is told: send_response false removes it quietly "
                   "(nothing is sent), true declines it and tells them.")
-REMOVED_QUIETLY = ("Declined on your side only: nothing was sent and the organizer is not told. "
-                   "If the organizer changes the meeting later, Outlook may put it back on your "
-                   "calendar.")
+REMOVED_QUIETLY = ("Declined on your side: nothing was sent, so the organizer gets no message, "
+                   "but Exchange may show you as declined in the organizer's tracking a few "
+                   "minutes later. If the organizer changes the meeting, Outlook may put it back "
+                   "on your calendar.")
 
 
 def invited_removal(be, id: str, send_response: bool | None, gone) -> dict:
