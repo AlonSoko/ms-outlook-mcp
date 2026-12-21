@@ -123,7 +123,7 @@ uv tool install ms-outlook-mcp
 
 ### 離線安裝包
 
-俾上唔到網嘅機用：每個[版本](https://github.com/AlonSoko/ms-outlook-mcp/releases)都有一個安裝包，入面有便攜版 Python 同裝好晒嘅所有嘢，有 Windows x64、ARM 版 Windows 同 Apple 晶片 macOS 三款：`ms-outlook-mcp-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`。解壓之後行 `check.cmd`（Windows）或者 `check.command`（Mac），再叫用戶端用 `run-ms-outlook-mcp.cmd` 或者 `run-ms-outlook-mcp.sh`。詳細步驟喺包入面嘅 README.txt。
+俾上唔到網嘅機用：每個[版本](https://github.com/AlonSoko/ms-outlook-mcp/releases)都有一個安裝包，入面有便攜版 Python 同裝好晒嘅所有嘢，有 Windows x64、ARM 版 Windows 同 Apple 晶片 macOS 三款：`ms-outlook-mcp-<version>-offline-<win-x64|win-arm64|macos-arm64>.tar.gz`。解壓之後行 `check.cmd`（Windows）或者 `check.command`（Mac），再叫用戶端用 `run-ms-outlook-mcp.cmd` 或者 `run-ms-outlook-mcp.sh`。詳細步驟喺包入面嘅 README.txt。
 
 ### 由原始碼安裝
 

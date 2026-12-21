@@ -22,7 +22,7 @@ Install
    holds one folder, @NAME@-offline, so this makes ~/Tools/@NAME@-offline.
    In Terminal, in the folder with the archive:
 
-     mkdir -p ~/Tools && tar -xzf @NAME@-offline-@PLATFORM@.tar.gz -C ~/Tools
+     mkdir -p ~/Tools && tar -xzf @NAME@-@VERSION@-offline-@PLATFORM@.tar.gz -C ~/Tools
 
    Any folder works; run-@NAME@.sh finds the rest from where it is.
 

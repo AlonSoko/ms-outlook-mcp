@@ -145,9 +145,9 @@ jobs:
             echo
             echo "**Offline bundles**: a portable Python 3.12 with everything installed, so nothing is downloaded. Each has a README.txt with the steps."
             echo
-            echo "- \`$name-offline-win-x64.tar.gz\`: Windows x64, classic Outlook"
-            echo "- \`$name-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
-            echo "- \`$name-offline-macos-arm64.tar.gz\`: macOS on Apple silicon, legacy Outlook"
+            echo "- \`$name-$VERSION-offline-win-x64.tar.gz\`: Windows x64, classic Outlook"
+            echo "- \`$name-$VERSION-offline-win-arm64.tar.gz\`: Windows on ARM (Snapdragon PCs, Windows in Parallels on Apple silicon)"
+            echo "- \`$name-$VERSION-offline-macos-arm64.tar.gz\`: macOS on Apple silicon, legacy Outlook"
             echo
             echo "\`SHA256SUMS.txt\` has their checksums."
           } > bundles.md
