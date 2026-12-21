@@ -134,6 +134,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.tag }}
+      # The scripts come from the commit this workflow runs on, so an earlier
+      # tag is released with today's.
+      - uses: actions/checkout@v4
+        with:
+          path: kit
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v4
         with:
           name: offline-bundles
@@ -164,25 +170,25 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "The release $TAG exists: replacing its files and its list of them."
             gh release upload "$TAG" out/*.tar.gz out/SHA256SUMS.txt --clobber
-            # Bundles of the earlier naming (no version in the name) go, as
-            # they are rebuilt under the new one. Nothing else is removed.
+            # The file list in the notes is written again; the text before and
+            # after it stays (replace-file-list.py says how the list is found).
+            gh release view "$TAG" --json body -q .body > old-notes.md
+            rc=0; python3 kit/.github/scripts/replace-file-list.py old-notes.md bundles.md > notes.md || rc=$?
+            if [ "$rc" = 3 ]; then
+              # Notes that don't list the files keep them all, old names too.
+              echo "::warning::The notes of $TAG have no file list: notes and earlier files left as they are."
+              exit 0
+            fi
+            [ "$rc" = 0 ] || exit "$rc"
+            gh release edit "$TAG" --notes-file notes.md
+            # Then the bundles of the earlier naming (no version in the name)
+            # go, as they were rebuilt under the new one. Nothing else goes.
             old=$(gh release view "$TAG" --json assets -q '.assets[].name' \
                   | { grep -E "^$name-offline-(win-x64|win-arm64|macos-arm64)\.tar\.gz\$" || true; })
             for asset in $old; do
               echo "Removing $asset"
               gh release delete-asset "$TAG" "$asset" --yes </dev/null
             done
-            # The file list in the notes is written again; the text before and
-            # after it stays. The list is the part between the markers, or in
-            # notes from before the markers, the lines from "**Offline
-            # bundles**" to the line about SHA256SUMS.txt. Notes with neither
-            # are left as they are.
-            gh release view "$TAG" --json body -q .body > old-notes.md
-            if python3 .github/scripts/replace-file-list.py old-notes.md bundles.md > notes.md; then
-              gh release edit "$TAG" --notes-file notes.md
-            else
-              echo "::warning::The notes of $TAG have no file list to replace: left as they are."
-            fi
             exit 0
           fi
 
