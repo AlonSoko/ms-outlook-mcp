@@ -784,7 +784,7 @@ def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
 
 
 class DeleteEvent(EventId):
-    send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without telling the organizer; true declines it and tells them (needs sending to be allowed). Ignored for your own events, and for a meeting you already declined, which is deleted without a second answer.")
+    send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without sending the organizer anything (Exchange may still show them you declined); true declines it and tells them (needs sending to be allowed). Ignored for your own events, and for a meeting you already declined, which is deleted without a second answer.")
 
 
 @tool("outlook_delete_event", DeleteEvent, read_only=False)
@@ -793,8 +793,8 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     (it goes to Deleted Items). A meeting you organized and sent is refused:
     outlook_cancel_meeting cancels it and tells the attendees. A meeting you
     were invited to needs `send_response`: false removes it from your
-    calendar quietly (declined on your side, nothing sent), true declines it
-    and tells the organizer. An occurrence's id deletes that occurrence only
+    calendar without a message (declined on your side; Exchange may still
+    show the organizer that), true declines it and tells the organizer. An occurrence's id deletes that occurrence only
     (Windows): it does not go to Deleted Items, so confirm with the user
     first. A series_id deletes the whole series."""
     return be.backend().delete_event(p.id, p.send_response)  # it checks sending, if it sends
@@ -810,7 +810,8 @@ class RespondToMeeting(EventId):
 def respond_to_meeting(p: RespondToMeeting) -> dict[str, Any]:
     """Accept, tentatively accept or decline a meeting you were invited to (by its
     event id, or the invitation's message id). Declining takes it off your
-    calendar; with send_response false the organizer is not told."""
+    calendar. With send_response false nothing is sent, though Exchange may
+    still show the organizer your answer in their tracking."""
     if p.send_response:
         _need_send("the answer")
     return be.backend().respond_to_meeting(p.id, p.response, p.comment, p.send_response)
