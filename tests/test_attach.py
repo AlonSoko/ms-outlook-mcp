@@ -16,7 +16,10 @@ OPEN = P(False, "S-1", True)
 @pytest.mark.parametrize("me, outlooks, says", [
     (ME, [], "Classic Outlook is not running"),
     (ME, [P(True, "S-1", True)], "it runs as administrator and this server is not"),
-    (ME, [P(None, None, True)], "it runs as administrator and this server is not"),
+    (ME, [P(None, None, True)], None),  # unknown is no reason to refuse
+    (ME, [P(False, "S-1", None)], None),
+    (ME, [P(False, "S-1", True, hung=True)], "open but not responding"),
+    (ME, [P(False, "S-1", True, here=False)], "only in another one"),
     (P(True, "S-1"), [OPEN], "this server runs as administrator and Outlook is not"),
     (ME, [P(False, "S-2", True)], "under another Windows user"),
     (ME, [P(False, "S-1", False)], "has no window yet"),
@@ -76,3 +79,70 @@ def test_both_errors_are_told(com, monkeypatch):
     com.fail = ComError(-2146959355, "Server execution failed")
     with pytest.raises(OutlookError, match="0x800401E3 Operation unavailable, then 0x80080005"):
         win.WinBackend().app()
+
+
+class Win32Error(Exception):
+    def __init__(self, winerror, strerror="x"):
+        self.winerror, self.strerror = winerror, strerror
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    """pywin32's process and window calls, for this process (1) and an Outlook (2)."""
+    w = types.SimpleNamespace(classes={10: "Other", 11: win.OUTLOOK_WINDOW}, denied=None, hung=False,
+                              processes=[(1, 1, "python.exe", "S-1"), (1, 2, "OUTLOOK.EXE", "S-1")])
+
+    def open_process(access, inherit, pid):
+        if pid == 2 and w.denied:
+            raise Win32Error(w.denied)
+        return pid
+
+    def class_name(hwnd):
+        if w.classes[hwnd] is None:
+            raise Win32Error(1400, "Invalid window handle.")
+        return w.classes[hwnd]
+
+    def enum_processes(server, version, reserved):
+        if w.processes is None:
+            raise Win32Error(5, "Access is denied.")
+        return w.processes
+    fakes = {
+        "pywintypes": dict(error=Win32Error, com_error=ComError),
+        "win32api": dict(OpenProcess=open_process, GetCurrentProcessId=lambda: 1),
+        "win32con": dict(TOKEN_QUERY=8),
+        "win32gui": dict(EnumWindows=lambda f, x: [f(h, x) for h in w.classes], GetClassName=class_name),
+        "win32process": dict(GetWindowThreadProcessId=lambda hwnd: (0, 2)),
+        "win32security": dict(OpenProcessToken=lambda p, a: p, GetTokenInformation=lambda t, i: 0,
+                              TokenElevation=20, ConvertSidToStringSid=lambda s: s),
+        "win32ts": dict(ProcessIdToSessionId=lambda pid: 1, WTSEnumerateProcesses=enum_processes),
+    }
+    for name, members in fakes.items():
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**members))
+    import ctypes
+    user32 = types.SimpleNamespace(IsHungAppWindow=lambda hwnd: w.hung)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
+    return w
+
+
+def test_what_windows_says_of_the_processes(windows):
+    assert win.outlook_processes() == (P(False, "S-1"), [P(False, "S-1", True)])
+    windows.denied, windows.hung = 5, True
+    assert win.outlook_processes()[1] == [P(True, "S-1", True, hung=True)]
+    windows.denied = 87  # any other failure says nothing of its level
+    assert win.outlook_processes()[1][0].elevated is None
+    windows.processes[1] = (2, 2, "outlook.exe", None)
+    assert win.outlook_processes()[1][0].here is False
+
+
+def test_a_window_closed_while_listed_is_passed_over(windows):
+    windows.classes = {11: None}
+    assert win.outlook_processes()[1][0].window is False
+    windows.classes = {}
+    assert win.outlook_processes()[1][0].window is None
+
+
+def test_windows_refusing_the_check_is_told_plainly(com, windows):
+    windows.processes = None
+    with pytest.raises(OutlookError, match="would not say whether it is open .Access is denied"):
+        win.WinBackend().app()
+    assert com.dispatched == 0
