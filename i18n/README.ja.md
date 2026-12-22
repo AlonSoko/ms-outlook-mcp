@@ -250,7 +250,7 @@ uv sync
 
 ## 🛡️ Outlook のセキュリティ確認
 
-Outlook は、信頼していないプログラムからのスクリプト操作を警戒します。Outlook が確認のダイアログを出すと、誰かが答えるまで呼び出しは止まります。そのため、確認に当たった呼び出しは待ち、60 秒たつと「Outlook did not answer」で失敗します。Outlook で確認に答えてから、もう一度試してください。
+Outlook は、信頼していないプログラムからのスクリプト操作を警戒します。Outlook が確認のダイアログを出すと、誰かが答えるまで呼び出しは止まります。そのため、確認に当たった呼び出しは待ち、60 秒たつと「Outlook did not answer」で失敗します。Outlook で確認に答えてから、もう一度試してください。待っていた変更（新しい予定、送信するメールなど）は、答えたあとに実行されることがあります。そのため、サーバーはそのまま再実行はしません。間を置かずにもう一度呼び出すと、最初の呼び出しの結果が返ります。
 
 **Windows（クラシック Outlook）。** プログラムがアドレスやアドレス帳を読むとき、または送信するとき、Outlook は「A program is trying to access e-mail address information stored in Outlook」（または「...to send e-mail on your behalf」）と確認します。これはコンピューターが保護されていないと Outlook が判断したときだけです。File > Options > Trust Center > Trust Center Settings > Programmatic Access を参照してください。この節の確認や設定の名前は英語版 Outlook の表示のままです。日本語版では同じ項目が日本語で表示されます。
 

@@ -250,7 +250,7 @@ Una IA que usa estas herramientas puede leer tu correo, tu calendario y tus cont
 
 ## 🛡️ Avisos de seguridad de Outlook
 
-Outlook protege sus scripts frente a los programas en los que no confía. Un aviso que muestra bloquea la llamada hasta que alguien lo responde, así que una llamada que se topa con uno espera y, pasados 60 s, falla con "Outlook did not answer". Responde al aviso en Outlook y vuelve a intentarlo.
+Outlook protege sus scripts frente a los programas en los que no confía. Un aviso que muestra bloquea la llamada hasta que alguien lo responde, así que una llamada que se topa con uno espera y, pasados 60 s, falla con "Outlook did not answer". Responde al aviso en Outlook y vuelve a intentarlo. Un cambio que estaba esperando (un evento nuevo, un correo por enviar) aún puede completarse cuando respondas, así que el servidor no lo ejecuta de nuevo sin más: si repites la llamada poco después, devuelve el resultado de la primera.
 
 **Windows (Outlook clásico).** Outlook pregunta "A program is trying to access e-mail address information stored in Outlook" (o "...to send e-mail on your behalf") cuando un programa lee direcciones o la libreta de direcciones, o envía. Solo lo hace cuando no considera que el equipo esté protegido: consulta File > Options > Trust Center > Trust Center Settings > Programmatic Access. Los nombres de avisos y opciones de esta sección son los de Outlook en inglés; un Outlook en español muestra los mismos elementos en español.
 

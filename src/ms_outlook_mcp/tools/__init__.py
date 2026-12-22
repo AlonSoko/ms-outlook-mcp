@@ -14,6 +14,8 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .. import backend as be
+from .. import late
+from ..errors import OutlookError
 
 
 class Params(BaseModel):
@@ -421,7 +423,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
         except OutlookError as exc:
             failed.append({"row": d["row"], "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - one row's COM/AppleScript error; go on
-            from ..server import unexpected
+            from ..errors import unexpected
             failed.append({"row": d["row"], "error": unexpected(exc)})
     out["made"] = len(made)
     out["drafts"] = made
@@ -1688,11 +1690,12 @@ def _check_files(paths: list[str]) -> None:
             raise OutlookError(f"{path!r} can't be read ({e.strerror}); nothing was changed.") from None
 
 
-def call(name: str, arguments: dict[str, Any] | None) -> Any:
+def call(name: str, arguments: dict[str, Any] | None, caller: late.Caller | None = None) -> Any:
     """Validate `arguments` for tool `name` and run it on the Outlook worker."""
-    from ..errors import OutlookError
     t = TOOLS.get(name)
     if t is None:
         raise OutlookError(f"No tool named {name!r}. Tools: {', '.join(sorted(TOOLS))}.")
     params = t.params.model_validate(arguments or {})
-    return be.worker().call(t.run, params)
+    if t.read_only:
+        return be.worker().call(t.run, params)
+    return late.run(name, params, lambda: be.worker().call(t.run, params), caller or late.Caller())

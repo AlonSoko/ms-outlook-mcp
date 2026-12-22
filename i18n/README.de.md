@@ -250,7 +250,7 @@ Eine KI, die diese Tools nutzt, kann Ihre E-Mails, Ihren Kalender und Ihre Konta
 
 ## 🛡️ Outlooks Sicherheitsabfragen
 
-Outlook schützt seine Skriptschnittstelle vor Programmen, denen es nicht vertraut. Eine angezeigte Abfrage blockiert den Aufruf, bis jemand sie beantwortet. Ein Aufruf, der auf eine solche Abfrage trifft, wartet also und schlägt nach 60 s mit „Outlook did not answer“ fehl. Beantworten Sie die Abfrage in Outlook und versuchen Sie es erneut.
+Outlook schützt seine Skriptschnittstelle vor Programmen, denen es nicht vertraut. Eine angezeigte Abfrage blockiert den Aufruf, bis jemand sie beantwortet. Ein Aufruf, der auf eine solche Abfrage trifft, wartet also und schlägt nach 60 s mit „Outlook did not answer“ fehl. Beantworten Sie die Abfrage in Outlook und versuchen Sie es erneut. Eine wartende Änderung (ein neuer Termin, eine zu sendende E-Mail) kann nach Ihrer Antwort noch durchgehen. Deshalb führt der Server sie nicht einfach noch einmal aus: Eine baldige Wiederholung des Aufrufs liefert das Ergebnis des ersten.
 
 **Windows (klassisches Outlook).** Outlook fragt „A program is trying to access e-mail address information stored in Outlook“ (oder „...to send e-mail on your behalf“), wenn ein Programm Adressen oder das Adressbuch liest oder etwas sendet. Das tut es nur, wenn es den Computer nicht für geschützt hält: siehe File > Options > Trust Center > Trust Center Settings > Programmatic Access. Die Namen der Abfragen und Optionen in diesem Abschnitt sind die des englischen Outlook; ein deutsches Outlook zeigt dieselben Elemente auf Deutsch.
 
