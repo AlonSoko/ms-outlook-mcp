@@ -67,6 +67,10 @@ OTHER_USER = ("Outlook is open under another Windows user than this server, and 
               "apart. Run both as the same user.")
 NO_WINDOW = ("Outlook is running but has no window yet: it is starting, closing, or waiting on a "
              "sign-in or a profile choice. Look at Outlook, then try again.")
+NOT_ANSWERING = ("Outlook is open but not responding. A dialog may be open in it (a sign-in, a password, "
+                 "a message box), or it is busy: look at Outlook, then try again.")
+OTHER_SESSION = ("Classic Outlook is not running in this Windows session, only in another one (another "
+                 "sign-in to this computer, such as remote desktop). Open it in this one.")
 OUTLOOK_WINDOW = "rctrl_renwnd32"
 
 
@@ -121,11 +125,15 @@ def code_of(exc) -> str:
 class Process:
     elevated: bool | None  # None: Windows would not say
     user: str | None
-    window: bool = False  # Outlook's: it has a main or an item window
+    window: bool | None = False  # Outlook's: a main or an item window; None: no windows to be seen from here
+    hung: bool = False
+    here: bool = True  # in this Windows session
 
 
 def outlook_processes() -> tuple[Process, list[Process]]:
-    """This process, and every classic Outlook in its Windows session."""
+    """This process, and every classic Outlook on the computer."""
+    import ctypes
+
     import pywintypes
     import win32api
     import win32con
@@ -139,25 +147,35 @@ def outlook_processes() -> tuple[Process, list[Process]]:
             process = win32api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
             token = win32security.OpenProcessToken(process, win32con.TOKEN_QUERY)
             return bool(win32security.GetTokenInformation(token, win32security.TokenElevation))
-        except pywintypes.error:
-            return None
+        except pywintypes.error as exc:
+            # Refused: it is above us. Anything else says nothing.
+            return True if exc.winerror == 5 and pid != me else None
 
-    windows: set[int] = set()
+    me = win32api.GetCurrentProcessId()
+    windows: dict[int, bool] = {}  # Outlook's process: all its windows hang
+    seen = 0
 
     def note(hwnd, _):
-        if win32gui.GetClassName(hwnd) == OUTLOOK_WINDOW:
-            windows.add(win32process.GetWindowThreadProcessId(hwnd)[1])
+        nonlocal seen
+        seen += 1
+        try:
+            if win32gui.GetClassName(hwnd) == OUTLOOK_WINDOW:
+                pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+                windows[pid] = windows.get(pid, True) and bool(ctypes.windll.user32.IsHungAppWindow(hwnd))
+        except pywintypes.error:  # closed meanwhile
+            pass
         return True
     win32gui.EnumWindows(note, None)
 
-    me, found = win32api.GetCurrentProcessId(), []
+    found: list[Process] = []
     session, user = win32ts.ProcessIdToSessionId(me), None
     for where, pid, name, sid in win32ts.WTSEnumerateProcesses(None, 1, 0):
         owner = win32security.ConvertSidToStringSid(sid) if sid else None
         if pid == me:
             user = owner
-        elif where == session and name.casefold() == "outlook.exe":
-            found.append(Process(elevated(pid), owner, pid in windows))
+        elif name.casefold() == "outlook.exe":
+            found.append(Process(elevated(pid), owner, pid in windows if seen else None,
+                                 windows.get(pid, False), where == session))
     return Process(elevated(me), user), found
 
 
@@ -166,11 +184,13 @@ def why_not_attached(me: Process, outlooks: list[Process]) -> str | None:
     explains it, so another way to attach is worth trying."""
     if not outlooks:
         return NOT_RUNNING
+    outlooks = [o for o in outlooks if o.here]
+    if not outlooks:
+        return OTHER_SESSION
     same_user = [o for o in outlooks if None in (o.user, me.user) or o.user == me.user]
     if not same_user:
         return OTHER_USER
-    # Windows hides the level of a process above ours.
-    level = [o for o in same_user if bool(me.elevated) == (o.elevated is not False)]
+    level = [o for o in same_user if None in (o.elevated, me.elevated) or o.elevated == me.elevated]
     if not level:
         if me.elevated:
             return OTHER_LEVEL.format("this server runs", "Outlook",
@@ -178,8 +198,11 @@ def why_not_attached(me: Process, outlooks: list[Process]) -> str | None:
                                       "terminal) normally, not as administrator.")
         return OTHER_LEVEL.format("it runs", "this server",
                                   "Close Outlook and open it normally, not as administrator.")
-    if not any(o.window for o in level):
+    level = [o for o in level if o.window is not False]
+    if not level:
         return NO_WINDOW
+    if all(o.hung for o in level):
+        return NOT_ANSWERING
     return None
 
 
@@ -218,12 +241,17 @@ class WinBackend:
             self._app = win32com.client.GetActiveObject("Outlook.Application")
         except pywintypes.com_error as exc:
             # Not in the running object table, which does not mean not running.
-            problem = why_not_attached(*outlook_processes())
+            try:
+                problem = why_not_attached(*outlook_processes())
+            except pywintypes.error as why:  # such as a window closed while listed
+                problem = (f"Could not connect to Outlook ({code_of(exc)}), and Windows would not say "
+                           f"whether it is open ({why.strerror}). If it is, try again.")
             if problem:
                 raise OutlookError(problem) from None
             try:
                 # With an Outlook open at our level, this gives that one: it
-                # never runs twice for a user.
+                # never runs twice for a user. If a dialog holds it all the
+                # same, the worker's time limit ends the wait.
                 self._app = win32com.client.Dispatch("Outlook.Application")
             except pywintypes.com_error as second:
                 raise OutlookError(
