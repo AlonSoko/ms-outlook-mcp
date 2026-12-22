@@ -8,6 +8,7 @@ that no one sees (Phase 0, docs/PROBES.md).
 from __future__ import annotations
 
 import datetime as dt
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -68,8 +69,9 @@ OTHER_USER = ("Outlook is open under another Windows user than this server, and 
 UNKNOWN = ("Outlook seems to be open, but Windows would not say how it runs, so this server does not try "
            "to connect: that could start a second, hidden Outlook. Run both Outlook and the program that "
            "runs this server normally, not as administrator, as the same user and on the same desktop.")
-NO_WINDOW = ("Outlook is running but has no window yet: it is starting, closing, or waiting on a "
-             "sign-in or a profile choice. Look at Outlook, then try again.")
+NO_WINDOW = ("Outlook is running but shows no window here: it is starting, closing, or waiting on a "
+             "sign-in or a profile choice, or it is on another desktop than this server. Look at Outlook, "
+             "then try again.")
 NOT_ANSWERING = ("Outlook is open but not responding. A dialog may be open in it (a sign-in, a password, "
                  "a message box), or it is busy: look at Outlook, then try again.")
 OTHER_SESSION = ("Classic Outlook is not running in this Windows session, only in another one (another "
@@ -217,11 +219,21 @@ class WinBackend:
     FOLDER_CACHE_SECONDS = 120
 
     def __init__(self) -> None:
-        self._app = None
+        self._mine = threading.local()
         # Per store: (when, [{"path", "id", "type", "mail"}]) for every folder
         # not hidden. Walking a shared mailbox's tree costs a server trip a
         # folder, so a walk is kept for FOLDER_CACHE_SECONDS.
         self._trees: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+    @property
+    def _app(self):
+        """This thread's Outlook. A COM object belongs to the thread that got
+        it, and a worker given up on (worker.py) may still be getting one."""
+        return getattr(self._mine, "app", None)
+
+    @_app.setter
+    def _app(self, app) -> None:
+        self._mine.app = app
 
     def setup_thread(self) -> None:
         import pythoncom
@@ -255,10 +267,10 @@ class WinBackend:
             if problem:
                 raise OutlookError(problem) from None
             try:
-                # With an Outlook open at our level, this gives that one: it
-                # never runs twice for a user. Only one that closed since it
-                # was looked at, a moment ago, would be started by this. If a dialog holds it all the
-                # same, the worker's time limit ends the wait.
+                # An Outlook is open at our level, and it never runs twice for
+                # a user, so this gives that one. Were it closed in the moment
+                # since the check, this would start a hidden one. If a dialog
+                # holds it, the worker's time limit ends the wait.
                 self._app = win32com.client.Dispatch("Outlook.Application")
             except pywintypes.com_error as second:
                 raise OutlookError(
