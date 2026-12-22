@@ -250,7 +250,7 @@ uv sync
 
 ## 🛡️ Outlook 的安全提示
 
-Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示会阻塞调用，直到有人作答，所以遇到提示的调用会一直等待，60 秒后以 "Outlook did not answer" 失败。请在 Outlook 中回应提示，然后重试。
+Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示会阻塞调用，直到有人作答，所以遇到提示的调用会一直等待，60 秒后以 "Outlook did not answer" 失败。请在 Outlook 中回应提示，然后重试。正在等待的更改（新事件、要发送的邮件）在你回应后仍可能完成，因此服务器不会直接再执行一次：短时间内重复调用会返回第一次的结果。
 
 **Windows（经典版 Outlook）。** 当程序读取地址、通讯簿或发送邮件时，Outlook 会询问"A program is trying to access e-mail address information stored in Outlook"（或 "...to send e-mail on your behalf"）。只有当它认为这台电脑未受保护时才会这样：参见 File > Options > Trust Center > Trust Center Settings > Programmatic Access。本节中提示和设置的名称照英文版 Outlook 的显示书写；中文版 Outlook 中同样的项目以中文显示。
 

@@ -7,7 +7,8 @@ worker thread, in order.
 - A call waits up to QUEUE_WAIT to start, then up to its own budget to finish.
 - A call the caller gave up on before it started is never run later.
 - A call stuck inside Outlook past its budget is abandoned with its thread,
-  and a fresh thread takes over the queue behind it.
+  and a fresh thread takes over the queue behind it. It can still finish, when
+  the dialog that held it is answered: OutlookTimeout carries its future.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ..errors import OutlookError
+from ..errors import OutlookError, OutlookTimeout
 
 logger = logging.getLogger(__name__)
 
@@ -114,10 +115,9 @@ class Worker:
                     for j in rest:
                         if j is not None:
                             self._queue.put(j)
-            raise OutlookError(
+            raise OutlookTimeout(
                 f"Outlook did not answer within {limit:.0f} s. A dialog may be open in "
-                "Outlook (a sign-in, a security prompt or a message box): look at "
-                "Outlook, close it, then try again.") from None
+                "Outlook (a sign-in, a security prompt or a message box).", job.future) from None
 
     def stop(self) -> None:
         with self._lock:

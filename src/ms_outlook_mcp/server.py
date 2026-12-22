@@ -34,8 +34,9 @@ from mcp.types import ToolAnnotations
 from pydantic import ValidationError
 
 from . import __version__
-from .errors import OutlookError
+from .errors import OutlookError, unexpected
 from .extract import Picture
+from .late import Caller
 from .tools import TOOLS, Params, call
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr,
@@ -100,8 +101,16 @@ description says so, and the tool says why when it refuses.
 ## When something fails
 
 "Outlook did not answer within 60 s" means a dialog is open in Outlook (a
-sign-in, a security prompt, a message box): ask the user to answer it, then
-try again. Other errors are Outlook's own words: pass them on.
+sign-in, a security prompt, a message box): only a person can answer it, so
+ask the user to, then make the same call again. A change that was waiting may
+go through once the dialog is answered, so the first time the same call runs
+nothing and tells how that one ended; make it once more only if it is still
+needed.
+Outlook shows its security prompt to any program that drives it, a script of
+your own too, so a script is no way around it. When a tool can't do something,
+say so rather than scripting Outlook. If the prompts keep coming, point the
+user to "Outlook's security prompts" in this server's README.
+Other errors are Outlook's own words: pass them on.
 """
 
 
@@ -113,24 +122,14 @@ def readable(exc: ValidationError) -> str:
     return "Invalid arguments: " + "; ".join(parts)
 
 
-def unexpected(exc: Exception) -> str:
-    """An error the tool did not foresee, in words: Outlook's own message for a
-    COM error (its excepinfo), else the exception's text."""
-    info = getattr(exc, "excepinfo", None)
-    if isinstance(info, tuple) and len(info) > 2 and info[2]:
-        return f"Outlook reported: {str(info[2]).strip()}"
-    if type(exc).__name__ == "CommandError":  # appscript: an Apple event failed
-        lines = [x.strip() for x in str(exc).splitlines()]
-        msg = next((x[len("MESSAGE:"):].strip() for x in lines if x.startswith("MESSAGE:")), None)
-        code = next((x[len("OSERROR:"):].strip() for x in lines if x.startswith("OSERROR:")), None)
-        if msg or code:
-            return f"Outlook reported: {msg or 'an error'}" + (f" ({code})" if code else "")
-    return f"Outlook reported: {type(exc).__name__}: {exc}"
-
-
-async def run_tool(name: str, arguments: dict[str, Any] | None, pictures: bool = True) -> Any:
+async def run_tool(name: str, arguments: dict[str, Any] | None, pictures: bool = True,
+                   caller: Caller | None = None) -> Any:
+    caller = caller or Caller()
     try:
-        result = await anyio.to_thread.run_sync(call, name, arguments, abandon_on_cancel=True)
+        result = await anyio.to_thread.run_sync(call, name, arguments, caller, abandon_on_cancel=True)
+    except anyio.get_cancelled_exc_class():
+        caller.leave()
+        raise
     except OutlookError as exc:
         raise ToolError(str(exc)) from None
     except ValidationError as exc:
@@ -219,7 +218,7 @@ def build(mode: str | None = None) -> Server:
         """Run several Outlook tools in order: steps = [{"tool": name, "params": {...}}].
         Each step's result or error is returned; with stop_on_error the first
         error ends the run."""
-        results = []
+        results, caller = [], Caller()
         for i, step in enumerate(steps):
             name = step.get("tool") if isinstance(step, dict) else None
             if not isinstance(name, str):
@@ -228,8 +227,8 @@ def build(mode: str | None = None) -> Server:
                     break
                 continue
             try:
-                results.append({"step": i, "tool": name,
-                                "result": await run_tool(name, step.get("params"), pictures=False)})
+                result = await run_tool(name, step.get("params"), pictures=False, caller=caller)
+                results.append({"step": i, "tool": name, "result": result})
             except ToolError as exc:
                 results.append({"step": i, "tool": name, "error": str(exc)})
                 if stop_on_error:

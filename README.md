@@ -250,7 +250,7 @@ An AI using these tools can read your mail, calendar and contacts, and write dra
 
 ## 🛡️ Outlook's security prompts
 
-Outlook guards its scripting against programs it doesn't trust. A prompt it shows blocks the call until someone answers it, so a call that runs into one waits and, after 60 s, fails with "Outlook did not answer". Answer the prompt in Outlook and try again.
+Outlook guards its scripting against programs it doesn't trust. A prompt it shows blocks the call until someone answers it, so a call that runs into one waits and, after 60 s, fails with "Outlook did not answer". Answer the prompt in Outlook and try again. A change that was waiting (a new event, a mail to send) can still go through once you answer, so the server doesn't just run it again: repeating the call soon after returns the first one's outcome.
 
 **Windows (classic Outlook).** Outlook asks "A program is trying to access e-mail address information stored in Outlook" (or "...to send e-mail on your behalf") when a program reads addresses, the address book, or sends. It does this only when it doesn't consider the computer protected: see File > Options > Trust Center > Trust Center Settings > Programmatic Access.
 

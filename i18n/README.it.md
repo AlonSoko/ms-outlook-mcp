@@ -250,7 +250,7 @@ Un'IA che usa questi strumenti può leggere la tua posta, il tuo calendario e i 
 
 ## 🛡️ Avvisi di sicurezza di Outlook
 
-Outlook protegge la propria automazione dai programmi di cui non si fida. Un avviso che mostra blocca la chiamata finché qualcuno non risponde, quindi una chiamata che ne incontra uno resta in attesa e, dopo 60 s, fallisce con "Outlook did not answer". Rispondi all'avviso in Outlook e riprova.
+Outlook protegge la propria automazione dai programmi di cui non si fida. Un avviso che mostra blocca la chiamata finché qualcuno non risponde, quindi una chiamata che ne incontra uno resta in attesa e, dopo 60 s, fallisce con "Outlook did not answer". Rispondi all'avviso in Outlook e riprova. Una modifica in attesa (un nuovo evento, un'e-mail da inviare) può ancora andare a buon fine dopo la risposta, quindi il server non la esegue semplicemente di nuovo: ripetendo la chiamata poco dopo si ottiene l'esito della prima.
 
 **Windows (Outlook classico).** Outlook chiede "A program is trying to access e-mail address information stored in Outlook" (oppure "...to send e-mail on your behalf") quando un programma legge indirizzi o la rubrica, oppure invia. Lo fa solo quando non considera il computer protetto: vedi File > Options > Trust Center > Trust Center Settings > Programmatic Access. I nomi di avvisi e opzioni in questa sezione sono quelli di Outlook in inglese; un Outlook in italiano mostra gli stessi elementi in italiano.
 

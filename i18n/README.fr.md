@@ -250,7 +250,7 @@ Une IA qui utilise ces outils peut lire votre courrier, votre calendrier et vos 
 
 ## 🛡️ Alertes de sécurité d'Outlook
 
-Outlook protège son interface de script contre les programmes auxquels il ne fait pas confiance. Une alerte qu'il affiche bloque l'appel jusqu'à ce que quelqu'un y réponde : un appel qui en rencontre une attend donc et, au bout de 60 s, échoue avec « Outlook did not answer ». Répondez à l'alerte dans Outlook et réessayez.
+Outlook protège son interface de script contre les programmes auxquels il ne fait pas confiance. Une alerte qu'il affiche bloque l'appel jusqu'à ce que quelqu'un y réponde : un appel qui en rencontre une attend donc et, au bout de 60 s, échoue avec « Outlook did not answer ». Répondez à l'alerte dans Outlook et réessayez. Une modification en attente (un nouvel événement, un message à envoyer) peut encore aboutir une fois que vous avez répondu ; le serveur ne la relance donc pas simplement : répéter l'appel peu après renvoie le résultat du premier.
 
 **Windows (Outlook classique).** Outlook demande « A program is trying to access e-mail address information stored in Outlook » (ou « ...to send e-mail on your behalf ») lorsqu'un programme lit des adresses ou le carnet d'adresses, ou envoie un message. Il ne le fait que s'il ne considère pas l'ordinateur comme protégé : voir File > Options > Trust Center > Trust Center Settings > Programmatic Access. Les noms d'alertes et d'options de cette section sont ceux de l'Outlook anglais ; un Outlook en français affiche les mêmes éléments en français.
 

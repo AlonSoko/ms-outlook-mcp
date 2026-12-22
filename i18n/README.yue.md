@@ -250,7 +250,7 @@ uv sync
 
 ## 🛡️ Outlook 嘅安全提示
 
-Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提示會卡住個呼叫，直到有人回應為止，所以撞到提示嘅呼叫會一直等，60 秒之後就會以 "Outlook did not answer" 失敗。喺 Outlook 回應咗個提示之後再試過就得。
+Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提示會卡住個呼叫，直到有人回應為止，所以撞到提示嘅呼叫會一直等，60 秒之後就會以 "Outlook did not answer" 失敗。喺 Outlook 回應咗個提示之後再試過就得。等緊嘅改動（新事件、要寄嘅郵件）喺你回應之後仍然可能會完成，所以伺服器唔會就咁再執行多次：短時間內再呼叫一次，會攞返第一次嘅結果。
 
 **Windows（傳統版 Outlook）。** 當程式讀地址、讀通訊錄或者寄郵件嗰陣，Outlook 會問 "A program is trying to access e-mail address information stored in Outlook"（或者 "...to send e-mail on your behalf"）。佢只會喺認為部電腦冇受保護嘅時候先問：睇 File > Options > Trust Center > Trust Center Settings > Programmatic Access。呢一節入面提示同設定嘅名稱，都係照英文版 Outlook 顯示嘅寫法；中文版 Outlook 會用中文顯示同樣嘅項目。
 
