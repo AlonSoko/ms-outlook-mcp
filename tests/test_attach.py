@@ -1,6 +1,7 @@
 """Attaching to Outlook on Windows when the running object table has none."""
 
 import sys
+import threading
 import types
 
 import pytest
@@ -27,7 +28,7 @@ OPEN = P(False, "S-1", True)
     (ME, [P(False, "S-1", True, here=False)], "only in another one"),
     (P(True, "S-1"), [OPEN], "this server runs as administrator and Outlook is not"),
     (ME, [P(False, "S-2", True)], "under another Windows user"),
-    (ME, [P(False, "S-1", False)], "has no window yet"),
+    (ME, [P(False, "S-1", False)], "shows no window here"),
     (ME, [OPEN], None),
     (P(True, "S-1"), [P(True, "S-1", True)], None),
     (ME, [P(True, "S-1", True), OPEN], None),
@@ -71,7 +72,8 @@ def test_an_open_outlook_is_attached_the_other_way(com, monkeypatch):
     assert b.app().Version == "16.0" and b.app() and com.dispatched == 1
 
 
-@pytest.mark.parametrize("outlooks", [[], [P(True, "S-1", True)], [P(False, "S-1", False)]])
+@pytest.mark.parametrize("outlooks", [[], [P(True, "S-1", True)], [P(False, "S-1", False)],
+                                      [P(False, "S-1", True, hung=True)]])
 def test_nothing_is_started_when_that_could_start_an_outlook(com, monkeypatch, outlooks):
     monkeypatch.setattr(win, "outlook_processes", lambda: (ME, outlooks))
     with pytest.raises(OutlookError):
@@ -155,3 +157,35 @@ def test_windows_refusing_the_check_is_told_plainly(com, windows):
     with pytest.raises(OutlookError, match="would not say whether it is open .Access is denied"):
         win.WinBackend().app()
     assert com.dispatched == 0
+
+
+def test_a_connection_given_up_on_does_not_replace_the_new_ones(com, monkeypatch):
+    """A worker that timed out in Dispatch gets its Outlook after a new worker has one."""
+    monkeypatch.setattr(win, "outlook_processes", lambda: (ME, [OPEN]))
+    monkeypatch.setitem(sys.modules, "pythoncom", types.SimpleNamespace(CoUninitialize=lambda: None))
+    b, dispatch, go, waiting = win.WinBackend(), com.Dispatch, threading.Event(), threading.Event()
+
+    def slow(name):
+        waiting.set()
+        go.wait(5)
+        return dispatch(name)
+    com.Dispatch = slow
+
+    def given_up():
+        b.app()
+        b.teardown_thread()
+    old = threading.Thread(target=given_up)
+    old.start()
+    assert waiting.wait(5)
+    com.Dispatch = dispatch
+    mine = b.app()
+    go.set()
+    old.join(5)
+    assert com.dispatched == 2 and b.app() is mine and com.dispatched == 2
+
+
+def test_an_outlook_that_was_closed_is_attached_again(com, monkeypatch):
+    monkeypatch.setattr(win, "outlook_processes", lambda: (ME, [OPEN]))
+    b = win.WinBackend()
+    del b.app().Version
+    assert b.app().Version == "16.0" and com.dispatched == 2
