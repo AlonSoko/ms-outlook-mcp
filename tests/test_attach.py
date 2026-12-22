@@ -16,8 +16,13 @@ OPEN = P(False, "S-1", True)
 @pytest.mark.parametrize("me, outlooks, says", [
     (ME, [], "Classic Outlook is not running"),
     (ME, [P(True, "S-1", True)], "it runs as administrator and this server is not"),
-    (ME, [P(None, None, True)], None),  # unknown is no reason to refuse
-    (ME, [P(False, "S-1", None)], None),
+    # Only a sure thing is tried: COM could start a hidden Outlook otherwise.
+    (ME, [P(None, None, True)], "would not say how it runs"),
+    (ME, [P(None, "S-1", True)], "would not say how it runs"),
+    (ME, [P(False, "S-1", None)], "would not say how it runs"),
+    (P(None, "S-1"), [OPEN], "would not say how it runs"),
+    (P(None, None), [P(None, None, True)], "would not say how it runs"),
+    (ME, [P(None, "S-1", True), OPEN], None),
     (ME, [P(False, "S-1", True, hung=True)], "open but not responding"),
     (ME, [P(False, "S-1", True, here=False)], "only in another one"),
     (P(True, "S-1"), [OPEN], "this server runs as administrator and Outlook is not"),
@@ -89,7 +94,7 @@ class Win32Error(Exception):
 @pytest.fixture
 def windows(monkeypatch):
     """pywin32's process and window calls, for this process (1) and an Outlook (2)."""
-    w = types.SimpleNamespace(classes={10: "Other", 11: win.OUTLOOK_WINDOW}, denied=None, hung=False,
+    w = types.SimpleNamespace(classes={10: "Other", 11: win.OUTLOOK_WINDOW}, denied=None, hung=set(),
                               processes=[(1, 1, "python.exe", "S-1"), (1, 2, "OUTLOOK.EXE", "S-1")])
 
     def open_process(access, inherit, pid):
@@ -119,16 +124,20 @@ def windows(monkeypatch):
     for name, members in fakes.items():
         monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**members))
     import ctypes
-    user32 = types.SimpleNamespace(IsHungAppWindow=lambda hwnd: w.hung)
+
+    def is_hung(hwnd):
+        return hwnd in w.hung
+    user32 = types.SimpleNamespace(IsHungAppWindow=is_hung)
     monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=user32), raising=False)
     return w
 
 
 def test_what_windows_says_of_the_processes(windows):
     assert win.outlook_processes() == (P(False, "S-1"), [P(False, "S-1", True)])
-    windows.denied, windows.hung = 5, True
-    assert win.outlook_processes()[1] == [P(True, "S-1", True, hung=True)]
-    windows.denied = 87  # any other failure says nothing of its level
+    # One window that hangs is enough: the others share its thread.
+    windows.classes[12], windows.hung = win.OUTLOOK_WINDOW, {12}
+    assert win.outlook_processes()[1] == [P(False, "S-1", True, hung=True)]
+    windows.denied = 5
     assert win.outlook_processes()[1][0].elevated is None
     windows.processes[1] = (2, 2, "outlook.exe", None)
     assert win.outlook_processes()[1][0].here is False

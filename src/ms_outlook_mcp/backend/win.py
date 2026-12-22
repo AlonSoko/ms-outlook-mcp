@@ -65,6 +65,9 @@ OTHER_LEVEL = ("Outlook is open, but {} as administrator and {} is not, and Wind
                "apart. {}")
 OTHER_USER = ("Outlook is open under another Windows user than this server, and Windows keeps the two "
               "apart. Run both as the same user.")
+UNKNOWN = ("Outlook seems to be open, but Windows would not say how it runs, so this server does not try "
+           "to connect: that could start a second, hidden Outlook. Run both Outlook and the program that "
+           "runs this server normally, not as administrator, as the same user and on the same desktop.")
 NO_WINDOW = ("Outlook is running but has no window yet: it is starting, closing, or waiting on a "
              "sign-in or a profile choice. Look at Outlook, then try again.")
 NOT_ANSWERING = ("Outlook is open but not responding. A dialog may be open in it (a sign-in, a password, "
@@ -123,9 +126,9 @@ def code_of(exc) -> str:
 
 @dataclass(frozen=True)
 class Process:
-    elevated: bool | None  # None: Windows would not say
+    elevated: bool | None  # None, here and below: Windows would not say
     user: str | None
-    window: bool | None = False  # Outlook's: a main or an item window; None: no windows to be seen from here
+    window: bool | None = False  # Outlook's: a main or an item window
     hung: bool = False
     here: bool = True  # in this Windows session
 
@@ -147,12 +150,12 @@ def outlook_processes() -> tuple[Process, list[Process]]:
             process = win32api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
             token = win32security.OpenProcessToken(process, win32con.TOKEN_QUERY)
             return bool(win32security.GetTokenInformation(token, win32security.TokenElevation))
-        except pywintypes.error as exc:
-            # Refused: it is above us. Anything else says nothing.
-            return True if exc.winerror == 5 and pid != me else None
+        except pywintypes.error:
+            return None
 
-    me = win32api.GetCurrentProcessId()
-    windows: dict[int, bool] = {}  # Outlook's process: all its windows hang
+    is_hung = ctypes.windll.user32.IsHungAppWindow
+    is_hung.argtypes = [ctypes.c_void_p]
+    windows: dict[int, bool] = {}  # by process, for Outlook's: one of them hangs
     seen = 0
 
     def note(hwnd, _):
@@ -161,12 +164,13 @@ def outlook_processes() -> tuple[Process, list[Process]]:
         try:
             if win32gui.GetClassName(hwnd) == OUTLOOK_WINDOW:
                 pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-                windows[pid] = windows.get(pid, True) and bool(ctypes.windll.user32.IsHungAppWindow(hwnd))
+                windows[pid] = windows.get(pid, False) or bool(is_hung(hwnd))
         except pywintypes.error:  # closed meanwhile
             pass
         return True
     win32gui.EnumWindows(note, None)
 
+    me = win32api.GetCurrentProcessId()
     found: list[Process] = []
     session, user = win32ts.ProcessIdToSessionId(me), None
     for where, pid, name, sid in win32ts.WTSEnumerateProcesses(None, 1, 0):
@@ -180,27 +184,28 @@ def outlook_processes() -> tuple[Process, list[Process]]:
 
 
 def why_not_attached(me: Process, outlooks: list[Process]) -> str | None:
-    """Why the running object table has no Outlook for us; None when nothing
-    explains it, so another way to attach is worth trying."""
+    """Why the running object table has no Outlook for us; None when one is
+    known to be open at our level, so that COM will give us that one."""
     if not outlooks:
         return NOT_RUNNING
     outlooks = [o for o in outlooks if o.here]
     if not outlooks:
         return OTHER_SESSION
-    same_user = [o for o in outlooks if None in (o.user, me.user) or o.user == me.user]
-    if not same_user:
-        return OTHER_USER
-    level = [o for o in same_user if None in (o.elevated, me.elevated) or o.elevated == me.elevated]
-    if not level:
+    ours = [o for o in outlooks if (o.user, o.elevated) == (me.user, me.elevated)]
+    if None in (me.user, me.elevated) or not ours:
+        if None in (me.user, me.elevated) or any(None in (o.user, o.elevated) for o in outlooks):
+            return UNKNOWN
+        if all(o.user != me.user for o in outlooks):
+            return OTHER_USER
         if me.elevated:
             return OTHER_LEVEL.format("this server runs", "Outlook",
                                       "Start the program that runs this server (your AI client or its "
                                       "terminal) normally, not as administrator.")
         return OTHER_LEVEL.format("it runs", "this server",
                                   "Close Outlook and open it normally, not as administrator.")
-    level = [o for o in level if o.window is not False]
+    level = [o for o in ours if o.window]
     if not level:
-        return NO_WINDOW
+        return UNKNOWN if any(o.window is None for o in ours) else NO_WINDOW
     if all(o.hung for o in level):
         return NOT_ANSWERING
     return None
@@ -243,14 +248,16 @@ class WinBackend:
             # Not in the running object table, which does not mean not running.
             try:
                 problem = why_not_attached(*outlook_processes())
-            except pywintypes.error as why:  # such as a window closed while listed
+            except Exception as why:  # noqa: BLE001 - whatever failed, the first error is what to tell
                 problem = (f"Could not connect to Outlook ({code_of(exc)}), and Windows would not say "
-                           f"whether it is open ({why.strerror}). If it is, try again.")
+                           f"whether it is open ({getattr(why, 'strerror', None) or why}). If it is, try "
+                           "again.")
             if problem:
                 raise OutlookError(problem) from None
             try:
                 # With an Outlook open at our level, this gives that one: it
-                # never runs twice for a user. If a dialog holds it all the
+                # never runs twice for a user. Only one that closed since it
+                # was looked at, a moment ago, would be started by this. If a dialog holds it all the
                 # same, the worker's time limit ends the wait.
                 self._app = win32com.client.Dispatch("Outlook.Application")
             except pywintypes.com_error as second:
