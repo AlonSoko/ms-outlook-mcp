@@ -1,9 +1,10 @@
 """The script that stops Outlook's security prompts (offline/win/outlook-prompts).
 
 It sets policies, which needs an administrator and changes the computer. So
-the tests that set and remove them run only on GitHub's Windows machines,
+the tests that set and remove them run only on GitHub's own Windows machines,
 which are thrown away afterwards and run as administrator; elsewhere only what
-changes nothing runs. What Outlook makes of the policies was checked by hand.
+changes nothing runs. Checked by hand only: what Outlook makes of the policies,
+and starting itself again through the UAC prompt, which no test can answer.
 """
 
 import importlib.util
@@ -23,8 +24,8 @@ READING = {"AdminSecurityMode": 3, "PromptOOMAddressInformationAccess": 2,
 SENDING = {"PromptOOMSend": 2, "PromptOOMMeetingTaskRequestResponse": 2}
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-throwaway = pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
-                               reason="sets policies: only on GitHub's Windows machines")
+throwaway = pytest.mark.skipif(sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
+                               reason="sets policies: only on GitHub's own Windows machines")
 
 
 def test_the_bundles_copies_say_the_same(tmp_path):
@@ -64,17 +65,30 @@ def put(name, value):
 
 @pytest.fixture
 def clean():
+    """No values under either key; what was there is put back afterwards."""
     import winreg
 
-    def clear():
-        for path in (KEY, OURS):
-            try:
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
-            except FileNotFoundError:
-                pass
-    clear()
+    def replace(path, wanted):
+        for name in values(path):
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, name)
+        for name, (value, kind) in wanted.items():
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+                winreg.SetValueEx(key, name, 0, kind, value)
+
+    def typed(path):
+        found = {}
+        for name in values(path):
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                found[name] = winreg.QueryValueEx(key, name)
+        return found
+
+    before = {path: typed(path) for path in (KEY, OURS)}
+    for path in before:
+        replace(path, {})
     yield
-    clear()
+    for path, wanted in before.items():
+        replace(path, wanted)
 
 
 @windows
@@ -85,7 +99,7 @@ def test_status_shows_every_setting():
 
 
 @windows
-@pytest.mark.parametrize("sid", ["nobody", "S-1---", "S-1-5-21-1-2-3-4"])
+@pytest.mark.parametrize("sid", ["nobody", "S-1---", "SY", "S-1-5-18", "S-1-5-21-1-2-3-4"])
 def test_a_sid_that_is_no_signed_in_user_is_refused(sid):
     done = run("-Yes", "-Sid", sid)
     assert done.returncode == 2 and "SID" in done.stdout, done.stdout + done.stderr

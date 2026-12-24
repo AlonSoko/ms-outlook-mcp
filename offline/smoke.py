@@ -1,6 +1,7 @@
 """Start an unpacked offline bundle the way an MCP client does, through its
 launcher, and check what it answers: the handshake, the catalog's three tools
-and the catalog itself. Needs neither Outlook nor a network.
+and the catalog itself. On Windows, also that outlook-prompts.cmd runs. Needs
+neither Outlook nor a network.
 
     <bundle>/python/python.exe -I offline/smoke.py <bundle>      (Windows)
     <bundle>/python/bin/python3 -I offline/smoke.py <bundle>     (macOS)
@@ -10,6 +11,7 @@ the bundle ships.
 """
 import asyncio
 import re
+import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -50,6 +52,12 @@ async def main(bundle: Path):
         print(f"note: {installed} predates the version in the handshake")
     elif info.version != installed:
         problems.append(f"the server says version {info.version!r}; the bundle holds {installed}")
+    if sys.platform == "win32":  # the script that stops Outlook's prompts; -Status changes nothing
+        shown = subprocess.run(["cmd", "/c", str(bundle / "outlook-prompts.cmd"), "-Status"],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        print(f"outlook-prompts: exit {shown.returncode}")
+        if shown.returncode or "AdminSecurityMode" not in shown.stdout:
+            problems.append(f"outlook-prompts.cmd -Status: {shown.stdout}{shown.stderr}")
     if problems:
         sys.exit("FAIL: " + "; ".join(problems))
     print("Smoke test passed.")
