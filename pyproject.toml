@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ms-outlook-mcp"
-version = "0.9.3"
+version = "0.9.4"
 description = "Drive the Outlook program on your computer (classic Outlook on Windows, legacy Outlook on macOS) from an MCP client"
 readme = "README.md"
 requires-python = ">=3.10"
