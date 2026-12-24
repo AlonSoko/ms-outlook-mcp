@@ -9,7 +9,8 @@ built from source.
 A bundle is a folder, packed as <name>-<version>-offline-<platform>.tar.gz, that holds a
 portable CPython 3.12 for that platform (the python-build-standalone build uv
 installs), the server and every package it needs installed into that Python,
-launchers, check.py, README.txt and the version's own README.md. Nothing in it
+launchers, check.py, README.txt and the version's own README.md; for Windows
+also outlook-prompts.cmd, which stops Outlook's security prompts. Nothing in it
 is downloaded when it runs.
 
 Any machine with uv builds any of the three: uv fetches the other platforms'
@@ -161,6 +162,8 @@ def main():
         fill(KIT / "win" / "run.cmd.in", bundle / f"run-{name}.cmd", values, crlf=True)
         fill(KIT / "win" / "check.cmd.in", bundle / "check.cmd", values, crlf=True)
         fill(KIT / "win" / "README.txt.in", bundle / "README.txt", values, crlf=True)
+        for script in ("outlook-prompts.cmd", "outlook-prompts.ps1"):
+            fill(KIT / "win" / script, bundle / script, {}, crlf=True)
     else:
         fill(KIT / "mac" / "run.sh.in", bundle / f"run-{name}.sh", values, crlf=False)
         fill(KIT / "mac" / "check.command.in", bundle / "check.command", values, crlf=False)
