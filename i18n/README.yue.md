@@ -256,7 +256,9 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 
 - **防毒狀態係 "Valid"**（用緊最新嘅 Microsoft Defender 或者公司管理嘅防毒軟件，通常都係咁）：唔會彈提示。
 - **如果唔係**，每次都可以揀 "Allow access for"，最長 10 分鐘。
-- 想永遠唔再彈提示，可以將 Programmatic Access 設做 "Never warn me about suspicious activity"（要用管理員身分開 Outlook 先改得），或者由 IT 用群組原則設定（Microsoft 嘅文章 "Programmatic access security settings in Outlook"）。如果係公司電腦，呢個由 IT 決定：問佢哋好過自己改登錄檔。
+- **想唔再彈提示，就行呢個腳本：** [`outlook-prompts.cmd`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.cmd)，同 [`outlook-prompts.ps1`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.ps1) 放喺同一個資料夾（兩個檔案都喺 Windows 離線包入面）。佢會講明會設定啲乜，問過你，再由 Windows 要求管理員權限。跟住閂咗 Outlook 再開返。程式寄郵件之前，Outlook 仲會問；加 `-Send` 就連呢樣都批准。`-Status` 顯示而家嘅設定，`-Undo` 還原。
+- **或者自己用群組原則設定**（`gpedit.msc`）：喺 User Configuration > Administrative Templates > Microsoft Outlook 2016 > Security > Security Form Settings 入面，將 "Outlook Security Mode" 設做 "Use Outlook Security Group Policy"，再喺 Programmatic Security 資料夾將 "Configure Outlook object model prompt when reading address information"、"...when accessing an address book" 同 "...when executing Save As" 設做 "Automatically Approve"。要設做使用者原則，兼且設定咗安全模式先有效。亦可以將 Programmatic Access 設做 "Never warn me about suspicious activity"（要用管理員身分開 Outlook 先改得），咁連寄郵件嘅提示都唔會再彈。
+- **設定之前要知：** 之後你行嘅任何程式都可以透過 Outlook 讀你嘅郵件同通訊錄，唔會再問；設定咗安全模式之後，Outlook 其他安全設定（例如封鎖邊啲附件）都會跟原則。如果係公司電腦，呢個由 IT 決定：問咗佢哋先。
 
 **macOS（舊版 Outlook）。**
 

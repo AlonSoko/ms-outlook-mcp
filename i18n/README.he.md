@@ -258,7 +258,9 @@ uv sync
 
 - **מצב האנטי־וירוס "Valid"** (המקרה הרגיל עם Microsoft Defender עדכני או עם אנטי־וירוס מנוהל): אין הודעות.
 - **אחרת** אפשר לענות "Allow access for" לעד 10 דקות בכל פעם.
-- כדי להפסיק את ההודעות לתמיד, אפשר לקבוע את Programmatic Access ל־"Never warn me about suspicious activity" (ניתן לעריכה רק כש־Outlook רץ כמנהל), או שה־IT יקבעו זאת דרך Group Policy (המאמר של Microsoft ‏"Programmatic access security settings in Outlook"). במחשב עבודה זו החלטה של ה־IT: בקשו מהם, במקום לערוך את הרישום (registry).
+- **כדי להפסיק את ההודעות, הריצו את הסקריפט:** [`outlook-prompts.cmd`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.cmd), כש־[`outlook-prompts.ps1`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.ps1) נמצא באותה תיקייה (שניהם בחבילת ה־Windows הלא־מקוונת). הוא אומר מה יוגדר, שואל, ואז Windows מבקש מנהל מערכת. אחר כך צאו מ־Outlook ופתחו אותו מחדש. לפני שתוכנה שולחת דואר, Outlook עדיין שואל; ‎`-Send`‎ מאשר גם את זה. ‎`-Status`‎ מציג מה מוגדר, ו־‎`-Undo`‎ מבטל.
+- **או ידנית, דרך Group Policy** ‏(`gpedit.msc`): תחת User Configuration > Administrative Templates > Microsoft Outlook 2016 > Security > Security Form Settings, קבעו את "Outlook Security Mode" ל־"Use Outlook Security Group Policy", ובתיקייה Programmatic Security קבעו את "Configure Outlook object model prompt when reading address information", את "...when accessing an address book" ואת "...when executing Save As" ל־"Automatically Approve". ההגדרות פועלות רק כמדיניות משתמש, ורק כשמצב האבטחה מוגדר. אפשר גם לקבוע את Programmatic Access ל־"Never warn me about suspicious activity" (ניתן לעריכה רק כש־Outlook רץ כמנהל), וזה מפסיק גם את ההודעה בשליחה.
+- **לפני שעושים זאת:** כל תוכנה שתריצו תוכל לקרוא את הדואר ואת פנקס הכתובות שלכם דרך Outlook בלי לשאול, וכשמצב האבטחה מוגדר, Outlook לוקח מהמדיניות גם את שאר הגדרות האבטחה שלו, כמו אילו קבצים מצורפים נחסמים. במחשב עבודה זו החלטה של ה־IT: שאלו אותם קודם.
 
 ‏**macOS (Outlook מדור קודם).**
 

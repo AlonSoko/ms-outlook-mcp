@@ -256,7 +256,9 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 
 - **防病毒状态为 "Valid"**（使用当前的 Microsoft Defender 或受管理的防病毒软件时通常如此）：不会弹出提示。
 - **否则**你每次可以选择 "Allow access for"，最长 10 分钟。
-- 要彻底不再弹出提示，可以把 Programmatic Access 设为 "Never warn me about suspicious activity"（只有以管理员身份运行 Outlook 时才能修改），或者由 IT 通过组策略设置（见 Microsoft 的文章 "Programmatic access security settings in Outlook"）。在工作电脑上，这由 IT 决定：请询问他们，而不要自行修改注册表。
+- **要不再弹出提示，请运行脚本：** [`outlook-prompts.cmd`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.cmd)，并把 [`outlook-prompts.ps1`](https://github.com/AlonSoko/ms-outlook-mcp/blob/main/offline/win/outlook-prompts.ps1) 放在同一文件夹中（两个文件都在 Windows 离线包里）。它会说明要设置什么、征求您的同意，然后由 Windows 请求管理员权限。之后退出 Outlook 再重新打开。程序发送邮件之前，Outlook 仍会询问；`-Send` 会把这一项也批准。`-Status` 显示当前设置，`-Undo` 撤销设置。
+- **或者通过组策略手动设置**（`gpedit.msc`）：在 User Configuration > Administrative Templates > Microsoft Outlook 2016 > Security > Security Form Settings 下，把 "Outlook Security Mode" 设为 "Use Outlook Security Group Policy"，再在其中的 Programmatic Security 文件夹里把 "Configure Outlook object model prompt when reading address information"、"...when accessing an address book" 和 "...when executing Save As" 设为 "Automatically Approve"。它们只有作为用户策略、并且设置了安全模式时才有效。也可以把 Programmatic Access 设为 "Never warn me about suspicious activity"（只有以管理员身份运行 Outlook 时才能修改），这样发送时的提示也不再出现。
+- **设置之前请注意：** 此后您运行的任何程序都可以通过 Outlook 读取您的邮件和通讯簿而不再询问；设置安全模式后，Outlook 的其他安全设置（例如阻止哪些附件）也会以策略为准。在工作电脑上，这由 IT 决定：请先询问他们。
 
 **macOS（旧版 Outlook）。**
 

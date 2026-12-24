@@ -93,8 +93,12 @@ If something goes wrong
   "A program is trying to access     Outlook's own guard. Pick "Allow access
    e-mail address information..."   for" up to 10 minutes. It appears only
                                      when Trust Center > Programmatic Access
-                                     doesn't show the antivirus as "Valid";
-                                     to stop it for good, ask IT.
+                                     doesn't show the antivirus as "Valid".
+                                     To stop it for good, run
+                                     outlook-prompts.cmd in this folder: it
+                                     says what it sets and asks first, and
+                                     -Undo takes it back. On a work computer
+                                     ask IT before you do.
   A shared mailbox is slow           Outlook reads it live from the server,
                                      about 0.3 s a folder. Its folder list
                                      is kept two minutes after a walk.
