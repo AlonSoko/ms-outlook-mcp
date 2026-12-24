@@ -22,6 +22,7 @@ param(
     [string]$Sid, [switch]$Again  # used when it starts itself again as administrator
 )
 $ErrorActionPreference = 'Stop'
+$refused = $false
 
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
 $admin = ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -59,7 +60,9 @@ function Test-Undone {
     $true
 }
 function Remove-IfEmpty($path) {
-    if ((Test-Path $path) -and -not (Get-Item $path).Property -and -not (Get-ChildItem $path)) { Remove-Item $path }
+    if ((Test-Path $path) -and -not (Get-Item $path).Property -and -not (Get-ChildItem $path)) {
+        Remove-Item $path -ErrorAction SilentlyContinue  # an empty key left behind does no harm
+    }
 }
 
 if ($Status) {
@@ -140,11 +143,12 @@ if (-not $admin) {
         }
     } catch {
         Write-Host "Windows refused: $($_.Exception.Message)"
+        $refused = $true
     }
 }
 
 # Read back, also what the administrator's window did.
-$done = if ($Undo) { Test-Undone } else { Test-Applied }
+$done = if ($refused) { $false } elseif ($Undo) { Test-Undone } else { Test-Applied }
 if (-not $done) {
     Write-Host 'It did not work: the settings are not as they should be. See -Status.'
     if ($Again) { Read-Host 'Press Enter to close this window' | Out-Null }  # or the reason above goes with it
