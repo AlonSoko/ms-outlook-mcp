@@ -23,15 +23,23 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $refused = $false
+function Stop-Here($code) {
+    # The administrator's window closes when the script ends, and what it says with it.
+    if ($Again -and $code) { Read-Host 'Press Enter to close this window' | Out-Null }
+    exit $code
+}
 
 $me = [Security.Principal.WindowsIdentity]::GetCurrent()
 $admin = ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 # The administrator who answers the UAC prompt can be another account, so the
 # user is named by SID and their part of the registry is used, not HKCU.
 if (-not $Sid) { $Sid = $me.User.Value }
-try { $Sid = (New-Object Security.Principal.SecurityIdentifier $Sid).Value } catch { Write-Host "Not a user's SID: $Sid"; exit 2 }
+if ($Sid -notmatch '\AS-1-5-21(-\d+){4}\z' -and $Sid -notmatch '\AS-1-12-1(-\d+){4}\z') {
+    Write-Host "Not a user's SID: $Sid"  # local and domain users, then Microsoft Entra ones
+    Stop-Here 2
+}
 $user = "Registry::HKEY_USERS\$Sid"
-if (-not (Test-Path $user)) { Write-Host "No signed-in user has the SID $Sid"; exit 2 }
+if (-not (Test-Path $user)) { Write-Host "No signed-in user has the SID $Sid"; Stop-Here 2 }
 $key = "$user\Software\Policies\Microsoft\Office\16.0\Outlook\Security"
 $ours = "$user\Software\ms-outlook-mcp\OutlookPrompts"  # the values this script added
 
@@ -82,7 +90,7 @@ if ($Undo) {
         Write-Host 'A policy already sets these to something else, probably your organization''s:'
         foreach ($n in $other) { Write-Host "  $n = $(Get-Value $key $n)" }
         Write-Host 'Nothing was changed. Ask your IT department.'
-        exit 2
+        Stop-Here 2
     }
     if (Test-Applied) { Write-Host 'Already set. If Outlook still asks, exit Outlook and open it again.'; exit 0 }
 }
@@ -151,8 +159,7 @@ if (-not $admin) {
 $done = if ($refused) { $false } elseif ($Undo) { Test-Undone } else { Test-Applied }
 if (-not $done) {
     Write-Host 'It did not work: the settings are not as they should be. See -Status.'
-    if ($Again) { Read-Host 'Press Enter to close this window' | Out-Null }  # or the reason above goes with it
-    exit 1
+    Stop-Here 1
 }
 Write-Host $(if ($Undo) { 'Removed.' } else { 'Done.' }) 'Exit Outlook and open it again for this to take effect.'
 if (-not $Undo) { Write-Host 'To take it back: outlook-prompts.cmd -Undo' }
