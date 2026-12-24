@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # which shows only the English README. A copy read on a branch or at an older
 # tag therefore links to main's files.
 BLOB = "https://github.com/AlonSoko/ms-outlook-mcp/blob/main/"
+RAW = "https://raw.githubusercontent.com/AlonSoko/ms-outlook-mcp/main/"  # a file to save, not to read
 
 # Every README, English first. The others are translations of it. The
 # English one links with whole URLs, since PyPI shows it too.
@@ -126,7 +127,7 @@ def test_links_inside_the_page_reach_a_place_in_it(lang):
 
 @pytest.mark.parametrize("lang", sorted(READMES))
 def test_links_into_the_repository_reach_a_file(lang):
-    for path in re.findall(re.escape(BLOB) + r"([^\s\"')#]+)", text(lang)):
+    for path in re.findall(f"(?:{re.escape(BLOB)}|{re.escape(RAW)})" + r"([^\s\"')#]+)", text(lang)):
         assert (ROOT / path).exists(), f"{READMES[lang]} links to {path}"
 
 
