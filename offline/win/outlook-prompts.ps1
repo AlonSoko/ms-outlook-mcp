@@ -19,7 +19,7 @@ the others. A policy that is already set to something else is left alone.
 #>
 param(
     [switch]$Send, [switch]$Status, [switch]$Undo, [switch]$Yes,
-    [string]$Sid  # used when it starts itself again as administrator
+    [string]$Sid, [switch]$Again  # used when it starts itself again as administrator
 )
 $ErrorActionPreference = 'Stop'
 
@@ -28,8 +28,9 @@ $admin = ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal
 # The administrator who answers the UAC prompt can be another account, so the
 # user is named by SID and their part of the registry is used, not HKCU.
 if (-not $Sid) { $Sid = $me.User.Value }
-if ($Sid -notmatch '^S-1-[0-9-]+$') { Write-Host "Not a user's SID: $Sid"; exit 2 }
+try { $Sid = (New-Object Security.Principal.SecurityIdentifier $Sid).Value } catch { Write-Host "Not a user's SID: $Sid"; exit 2 }
 $user = "Registry::HKEY_USERS\$Sid"
+if (-not (Test-Path $user)) { Write-Host "No signed-in user has the SID $Sid"; exit 2 }
 $key = "$user\Software\Policies\Microsoft\Office\16.0\Outlook\Security"
 $ours = "$user\Software\ms-outlook-mcp\OutlookPrompts"  # the values this script added
 
@@ -106,38 +107,49 @@ if (-not $Yes) {
 
 if (-not $admin) {
     Write-Host 'Windows now asks for an administrator, since policies are protected.'
-    $again = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Yes -Sid $Sid"
-    if ($Send) { $again += ' -Send' }
-    if ($Undo) { $again += ' -Undo' }
+    $line = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Yes -Again -Sid $Sid"
+    if ($Send) { $line += ' -Send' }
+    if ($Undo) { $line += ' -Undo' }
     try {
-        Start-Process "$PSHOME\powershell.exe" -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList $again
+        # Windows PowerShell by its full path: $PSHOME is another one in PowerShell 7.
+        Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -Wait -ArgumentList $line
     } catch {
         Write-Host "Nothing was changed: $($_.Exception.Message)"
         exit 1
     }
-} elseif ($Undo) {
-    foreach ($n in $all) {
-        $set = Get-Value $ours $n
-        if ($null -eq $set) { continue }
-        # Changed by someone else since: theirs now, so it stays.
-        if ((Get-Value $key $n) -eq $set) { Remove-ItemProperty $key -Name $n }
-        Remove-ItemProperty $ours -Name $n
-    }
-    Remove-IfEmpty $key
-    Remove-IfEmpty $ours
-    Remove-IfEmpty (Split-Path $ours)
 } else {
-    foreach ($k in $key, $ours) { if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null } }
-    foreach ($n in $wanted.Keys) {
-        if ($null -ne (Get-Value $key $n)) { continue }  # already so, and not ours to undo
-        New-ItemProperty $ours -Name $n -Value $wanted[$n] -PropertyType DWord -Force | Out-Null
-        New-ItemProperty $key -Name $n -Value $wanted[$n] -PropertyType DWord -Force | Out-Null
+    try {
+        if ($Undo) {
+            foreach ($n in $all) {
+                $set = Get-Value $ours $n
+                if ($null -eq $set) { continue }
+                # Changed by someone else since: theirs now, so it stays.
+                if ((Get-Value $key $n) -eq $set) { Remove-ItemProperty $key -Name $n }
+                Remove-ItemProperty $ours -Name $n
+            }
+            Remove-IfEmpty $key
+            Remove-IfEmpty $ours
+            Remove-IfEmpty (Split-Path $ours)
+        } else {
+            foreach ($k in $key, $ours) { if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null } }
+            foreach ($n in $wanted.Keys) {
+                if ($null -ne (Get-Value $key $n)) { continue }  # already so, and not ours to undo
+                New-ItemProperty $ours -Name $n -Value $wanted[$n] -PropertyType DWord -Force | Out-Null
+                New-ItemProperty $key -Name $n -Value $wanted[$n] -PropertyType DWord -Force | Out-Null
+            }
+        }
+    } catch {
+        Write-Host "Windows refused: $($_.Exception.Message)"
     }
 }
 
-# Read back, also what the administrator's window did: it closes by itself.
+# Read back, also what the administrator's window did.
 $done = if ($Undo) { Test-Undone } else { Test-Applied }
-if (-not $done) { Write-Host 'It did not work: the settings are not as they should be. See -Status.'; exit 1 }
+if (-not $done) {
+    Write-Host 'It did not work: the settings are not as they should be. See -Status.'
+    if ($Again) { Read-Host 'Press Enter to close this window' | Out-Null }  # or the reason above goes with it
+    exit 1
+}
 Write-Host $(if ($Undo) { 'Removed.' } else { 'Done.' }) 'Exit Outlook and open it again for this to take effect.'
 if (-not $Undo) { Write-Host 'To take it back: outlook-prompts.cmd -Undo' }
 exit 0
