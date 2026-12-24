@@ -26,13 +26,13 @@ jobs:
       matrix:
         include:
           - label: locked
-            run: uv run --frozen pytest -q
+            run: uv run --frozen pytest -q -rs
           # pyproject.toml allows mcp 1.x too, and its server class differs.
           - label: mcp 1.x
             run: >-
               uv run --no-project --with "mcp[cli]>=1.23,<2" --with "pydantic>=2"
               --with "anyio>=4" --with "pypdf>=5" --with "pywin32>=306" --with pytest
-              --with-editable . python -m pytest -q
+              --with-editable . python -m pytest -q -rs
     env:
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"
@@ -57,4 +57,4 @@ jobs:
           ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@v5
       - run: uv python install 3.12
-      - run: uv run --frozen pytest -q -o faulthandler_timeout=120
+      - run: uv run --frozen pytest -q -rs -o faulthandler_timeout=120
