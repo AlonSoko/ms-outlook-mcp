@@ -37,16 +37,25 @@ def item_error(exc: Exception) -> str:
     return str(exc) if isinstance(exc, OutlookError) else unexpected(exc)
 
 
-def unexpected(exc: Exception) -> str:
-    """An error the tool did not foresee, in words: Outlook's own message for a
-    COM error (its excepinfo), else the exception's text."""
+def _own_words(exc: Exception) -> str | None:
+    """What Outlook itself said: a COM error's excepinfo, or an Apple event's message."""
     info = getattr(exc, "excepinfo", None)
     if isinstance(info, tuple) and len(info) > 2 and info[2]:
-        return f"Outlook reported: {str(info[2]).strip()}"
+        return str(info[2]).strip()
     if type(exc).__name__ == "CommandError":  # appscript: an Apple event failed
         lines = [x.strip() for x in str(exc).splitlines()]
         msg = next((x[len("MESSAGE:"):].strip() for x in lines if x.startswith("MESSAGE:")), None)
         code = next((x[len("OSERROR:"):].strip() for x in lines if x.startswith("OSERROR:")), None)
         if msg or code:
-            return f"Outlook reported: {msg or 'an error'}" + (f" ({code})" if code else "")
-    return f"Outlook reported: {type(exc).__name__}: {exc}"
+            return (msg or "an error") + (f" ({code})" if code else "")
+    return None
+
+
+def reason(exc: Exception) -> str:
+    """Why something failed, for a sentence of ours."""
+    return _own_words(exc) or str(exc) or type(exc).__name__
+
+
+def unexpected(exc: Exception) -> str:
+    """An error the tool did not foresee, in words."""
+    return f"Outlook reported: {_own_words(exc) or f'{type(exc).__name__}: {exc}'}"

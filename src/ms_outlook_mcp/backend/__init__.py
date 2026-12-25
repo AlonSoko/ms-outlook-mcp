@@ -474,7 +474,7 @@ def _char_pattern(c: str) -> str:
     return "(?:" + "|".join(dict.fromkeys(forms)) + ")"
 
 
-def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
+def edit_html_text(document: str, edits, notes: list[str] | None = None) -> tuple[str, list[int]]:
     """Make text changes in an HTML document's body, all or none.
 
     Each edit has `find`, `replace` and `every`. `find` matches text between
@@ -482,8 +482,9 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
     spacing in it matching any spacing in the document, which Outlook wraps
     and fills with &nbsp;. The quoted earlier message is someone else's words:
     only an edit with `quoted` reaches it. Returns the new document and how
-    many places each edit changed; raises OutlookError, changing nothing, when
-    an edit finds nothing or, without `every`, more than one place."""
+    many places each edit changed, and adds to `notes` what was left as it was in
+    the quoted message; raises OutlookError, changing nothing, when an edit finds
+    nothing or, without `every`, more than one place."""
     import html
     import re
     from ..errors import OutlookError
@@ -500,7 +501,7 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
             # no tag overlaps [a, b): the match lies in one run of text
             return all(b <= ts or a >= te for ts, te in tags)
 
-        hits = [h for h in pattern.finditer(document, start) if in_text(h.start(), h.end())]
+        hits = quoted = [h for h in pattern.finditer(document, start) if in_text(h.start(), h.end())]
         if not e.quoted:
             quotes = quotes_in_html(document)
             own = [h for h in hits if all(h.end() <= a or h.start() >= b for a, b in quotes)]
@@ -519,7 +520,15 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
         if len(hits) > 1 and not e.every:
             raise OutlookError(f"{e.find!r} appears {len(hits)} times in the draft; nothing was "
                                "changed. Give a longer piece, or set `every`.")
-        new = html.escape(e.replace, quote=False)
+        if notes is not None and len(quoted) > len(hits):
+            notes.append(f"{e.find!r} is in the quoted earlier message too, which edits leave as it was.")
+        find, new = (re.sub(r"\r\n?", "\n", t) for t in (e.find, e.replace))
+        # The breaks at the ends of `find` match nothing, so as many in `replace` are no new lines.
+        new = re.sub(rf"\A\n{{0,{len(find) - len(find.lstrip(chr(10)))}}}", "", new)
+        new = re.sub(rf"\n{{0,{len(find) - len(find.rstrip(chr(10)))}}}\Z", "", new)
+        if "\n" in find.strip():  # a line the document's source wraps, as text between tags has no other breaks
+            new = re.sub(r"(?<!\n)\n(?!\n)", " ", new)
+        new = html.escape(new, quote=False).replace("\n", "<br>")
         for h in reversed(hits):
             document = document[:h.start()] + new + document[h.end():]
         counts.append(len(hits))

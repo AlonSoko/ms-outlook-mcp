@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from ..errors import OutlookError, unexpected
+from ..errors import OutlookError, reason, unexpected
 from . import DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
@@ -725,7 +725,7 @@ class WinBackend:
                 "received": iso(row("ReceivedTime")),
                 "unread": bool(row("UnRead")),
                 "categories": _names(row(KEYWORDS)),
-                "importance": ("low", "normal", "high")[row("Importance") or 1],
+                "importance": IMPORTANCE.get(row("Importance"), "normal"),
                 "has_attachments": bool(row(HAS_ATTACHMENT)),
                 "kind": row("MessageClass"),
             })
@@ -748,7 +748,7 @@ class WinBackend:
                            "was moved gets a new id in some stores.")
 
     @staticmethod
-    def _hidden(a) -> bool:
+    def _of_series(a) -> bool:
         """A changed occurrence Outlook keeps on its series, not a file. Each
         property is read on its own: most attachments have neither."""
         try:
@@ -767,13 +767,21 @@ class WinBackend:
 
     def _attachments(self, m, event: bool = False) -> list[dict[str, Any]]:
         """A message's or event's attachments, by Outlook's own number (from 1).
-        For an event, the changed occurrences of its series are left out."""
-        attachments = []
+        For an event, the changed occurrences of its series are left out. One
+        that can't be read is in a message's list as such; an event's list is
+        what removals are checked against, so there it is an error."""
+        attachments: list[dict[str, Any]] = []
         html = None
         try:
-            for i in range(1, m.Attachments.Count + 1):
+            count = m.Attachments.Count
+        except Exception as e:  # noqa: BLE001
+            if event:
+                raise OutlookError(f"Outlook did not list the event's attachments ({reason(e)}).") from None
+            return [{"name": "(Outlook did not list the attachments)", "inline": False, "error": reason(e)}]
+        for i in range(1, count + 1):
+            try:
                 a = m.Attachments.Item(i)
-                if event and a.Type == 5 and self._hidden(a):  # olEmbeddeditem
+                if event and a.Type == 5 and self._of_series(a):  # olEmbeddeditem
                     continue
                 # A picture in the body has a Content-ID the body points to
                 # ("cid:..."). Outlook for Mac gives every attachment one, so
@@ -792,9 +800,10 @@ class WinBackend:
                     pass
                 attachments.append({"index": i, "name": a.FileName or a.DisplayName, "size": a.Size,  # as Outlook reports it: a little more than the file
                                     "kind": ATTACH_KINDS.get(a.Type, str(a.Type)), "inline": inline})
-        except Exception as e:  # noqa: BLE001
-            if event:  # an event's list is what removals are checked against: never a silent []
-                raise OutlookError(f"Outlook did not list the event's attachments ({e}).") from None
+            except Exception as e:  # noqa: BLE001
+                if event:
+                    raise OutlookError(f"Outlook did not list the event's attachments ({reason(e)}).") from None
+                attachments.append({"index": i, "name": "(an attachment Outlook can't read)", "inline": False, "error": reason(e)})
         return attachments
 
     def _attachment_indexes(self, m, wanted: list) -> list[int]:
@@ -886,7 +895,7 @@ class WinBackend:
             "sent": iso(getattr(m, "SentOn", None)),
             "received": iso(getattr(m, "ReceivedTime", None)),
             "unread": bool(getattr(m, "UnRead", False)),
-            "importance": ("low", "normal", "high")[getattr(m, "Importance", 1) or 1],
+            "importance": IMPORTANCE.get(getattr(m, "Importance", 1), "normal"),
             "categories": categories_of(m),
             "conversation": getattr(m, "ConversationTopic", None),
             "attachments": attachments,
@@ -1043,7 +1052,7 @@ class WinBackend:
             try:
                 table = f.GetTable(flt)
             except Exception as exc:  # noqa: BLE001
-                raise OutlookError(f"Outlook refused the search in {path_of(f)!r}: {exc}") from None
+                raise OutlookError(f"Outlook refused the search in {path_of(f)!r}: {reason(exc)}") from None
             searched += 1
             for name in ("SenderName", "ReceivedTime", "UnRead", KEYWORDS):
                 table.Columns.Add(name)
@@ -1401,7 +1410,7 @@ class WinBackend:
             same = now is not None and all(str(getattr(now, x)).casefold() == str(getattr(acct, x)).casefold()
                                            for x in ("SmtpAddress", "DisplayName"))  # two can share an address
         except Exception as exc:  # noqa: BLE001 - Outlook's own words, below
-            why = f" ({exc})"
+            why = f" ({reason(exc)})"
         if not same:
             raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}; "
                                "no draft was made.")
@@ -1486,7 +1495,7 @@ class WinBackend:
             raise OutlookError("Outlook gives programs no way to change the text of a forwarded invitation; nothing was "
                                "changed. Discard this draft and forward the invitation again with the new text.")
         changed: list[str] = []
-        kept, note = [], None
+        kept, note, notes = [], None, []
         names = {str(a.FileName).casefold(): a for a in m.Attachments}
         missing = [n for n in p.remove_attachments if n.casefold() not in names]
         if missing:
@@ -1494,7 +1503,7 @@ class WinBackend:
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(str(a.FileName)) for a in m.Attachments) or "none") + ".")
         if p.edits:  # first, so a failed edit leaves the draft untouched
-            html, counts = edit_html_text(document, p.edits)
+            html, counts = edit_html_text(document, p.edits, notes)
         if p.body is not None:
             new = p.body if p.body_format == "html" else text_to_html(p.body)
             # into the draft's own HTML, which keeps its styles (fonts)
@@ -1542,8 +1551,8 @@ class WinBackend:
         out["changed"] = changed
         if kept:
             out["kept"] = kept
-        if note:
-            out["notes"] = [note]
+        if note or notes:
+            out["notes"] = [*filter(None, [note]), *notes]
         if p.edits:
             out["edits"] = counts
         return out
@@ -2046,7 +2055,7 @@ class WinBackend:
             except Exception as e:  # noqa: BLE001
                 for i in range(a.Attachments.Count, before, -1):
                     a.Attachments.Remove(i)
-                raise OutlookError(f"Outlook did not attach {path!r} ({e}); nothing was changed.") from None
+                raise OutlookError(f"Outlook did not attach {path!r} ({reason(e)}); nothing was changed.") from None
 
     def _own(self, id: str, a=None):
         a = a if a is not None else self._appointment(id)
@@ -2245,7 +2254,7 @@ class WinBackend:
                 self._take_off(id, who, send=True)
             return {"told_removed": who} if who else {}
         except Exception as exc:  # noqa: BLE001 - the meeting itself is sent: say what was not
-            why = str(exc)
+            why = reason(exc)
         try:
             if who:
                 self._take_off(id, who, send=False)
@@ -3219,7 +3228,7 @@ class WinBackend:
         try:
             gone = self._in_deleted(item.Parent)
         except Exception as exc:  # noqa: BLE001 - (a mailbox with no Deleted Items of its own does not come here)
-            raise OutlookError(f"Outlook can't say which folder that is in, so it was not deleted: {exc}") from None
+            raise OutlookError(f"Outlook can't say which folder that is in, so it was not deleted: {reason(exc)}") from None
         if gone:
             raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
                                "which is left to you in Outlook.")
@@ -3327,7 +3336,7 @@ class WinBackend:
                 items += x.Items.Count
                 more = list(x.Folders)
             except Exception as exc:  # noqa: BLE001
-                raise OutlookError(f"Outlook can't say how much is in {path_of(x)!r}, so nothing was deleted: {exc}") from None
+                raise OutlookError(f"Outlook can't say how much is in {path_of(x)!r}, so nothing was deleted: {reason(exc)}") from None
             left += more
             inside += len(more)
         return {"folder": path_of(f), "items": items, "subfolders": inside}
@@ -3449,7 +3458,7 @@ class WinBackend:
                 rules.Remove(p.name)
             except Exception:  # noqa: BLE001
                 pass
-            raise OutlookError(f"Outlook refused the rule: {getattr(exc, 'excepinfo', [None, None, exc])[2]}") from None
+            raise OutlookError(f"Outlook refused the rule: {reason(exc)}") from None
         out = self._rule_summary(self._rule(s.GetRules(), p.name))
         if p.run_now:
             self._rule(s.GetRules(), p.name).Execute(True, s.GetDefaultFolder(OL_FOLDER_INBOX))
@@ -3557,8 +3566,7 @@ class WinBackend:
         try:
             rules.Save(False)
         except Exception as exc:  # noqa: BLE001
-            raise OutlookError("Outlook refused the change, so nothing was changed: "
-                               f"{getattr(exc, 'excepinfo', [None, None, exc])[2]}") from None
+            raise OutlookError(f"Outlook refused the change, so nothing was changed: {reason(exc)}") from None
         return self._rule_summary(self._rule(s.GetRules(), name))
 
     def enable_rule(self, store, name, enabled) -> dict[str, Any]:
