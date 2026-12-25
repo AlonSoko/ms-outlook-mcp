@@ -123,6 +123,215 @@ def test_excel_sheets_keep_columns(tmp_path):
                            "\n\n--- sheet Empty ---\n")
 
 
+def para(text):
+    return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+
+def row(*cells):
+    return "<w:tr>" + "".join(c if c.startswith("<w:sdt>") and "<w:tc>" in c else f"<w:tc>{c}</w:tc>" for c in cells) + "</w:tr>"
+
+
+def control(content):
+    """A content control, as forms have; Google Docs puts them around anything."""
+    return f'<w:sdt><w:sdtPr><w:tag w:val="goog_rdk_0"/></w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>'
+
+
+def boxed(text):
+    """A paragraph with a text box, which Word writes twice: for itself and for old programs."""
+    box = f"<w:txbxContent>{para(text)}{para('second line')}</w:txbxContent>"
+    return ('<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>' + box + "</w:drawing></mc:Choice>"
+            f"<mc:Fallback><w:pict>{box}</w:pict></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t>beside</w:t></w:r></w:p>")
+
+
+def word(path, body, main="word/document.xml", ns=W, **parts):
+    mc = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+    path = make_zip(path, {main: f"<w:document {ns} {mc}><w:body>{body}</w:body></w:document>", **parts})
+    return extract.read(path)["text"]
+
+
+EITHER = f'<mc:AlternateContent><mc:Choice Requires="x">{para("a")}</mc:Choice><mc:Fallback>{para("a")}</mc:Fallback></mc:AlternateContent>'
+
+
+@pytest.mark.parametrize("body, text", [
+    ("<w:tbl>" + row(para("a"), control(f"<w:tc>{para('b')}</w:tc>")) + "</w:tbl>", "a | b"),
+    ("<w:tbl>" + row(para("a")) + control(row(control(f"<w:tc>{para('b')}</w:tc>"), para("c"))) + row(para("d")) + "</w:tbl>", "a\nb | c\nd"),
+    (control("<w:tbl>" + row(control(para("a")), para("b")) + "</w:tbl>") + para("after"), "a | b\n\nafter"),
+    (f"<w:customXml>{para('a')}</w:customXml>", "a"),
+    ("<w:tbl><w:tblPr/>" + row(para("a")) + "</w:tbl><w:tbl><w:tblPr/>" + row(para("b")) + "</w:tbl>", "a\n\nb"),
+    # each text once: a text box's, a nested table's
+    (boxed("in the box") + para("after"), "beside\nin the box\nsecond line\nafter"),
+    ("<w:tbl>" + row(boxed("in the box"), para("b")) + "</w:tbl>", "beside in the box second line | b"),
+    ("<w:tbl>" + row(para("Prices") + "<w:tbl>" + row(para("Pen"), para("5")) + row(para("Ink"), para("7")) + "</w:tbl><w:p/>", para("b")) + "</w:tbl>",
+     "Prices | b\nPen | 5\nInk | 7"),
+    ("<w:tbl>" + row("<w:tbl>" + row(para("Pen"), para("5")) + "</w:tbl><w:p/>", "<w:p/>") + "</w:tbl>", "Pen | 5"),
+    (EITHER, "a"), ("<w:tbl>" + row(EITHER, para("b")) + "</w:tbl>", "a | b"),
+])
+def test_word_text_in_forms_boxes_and_nested_tables_comes_once(tmp_path, body, text):
+    assert word(tmp_path / "f.docx", body) == text
+
+
+@pytest.mark.parametrize("run, text", [
+    ('<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="x"/><w:ddList><w:result w:val="1"/><w:default w:val="0"/><w:listEntry w:val="S"/>'
+     '<w:listEntry w:val="M"/></w:ddList></w:ffData></w:fldChar></w:r><w:r><w:instrText>FORMDROPDOWN</w:instrText></w:r>', "M"),
+    ('<w:r><w:fldChar><w:ffData><w:ddList><w:listEntry w:val="S"/></w:ddList></w:ffData></w:fldChar></w:r>', "S"),
+    ("<w:r><w:fldChar><w:ffData><w:checkBox><w:default w:val=\"0\"/><w:checked/></w:checkBox></w:ffData></w:fldChar></w:r>", "☒"),
+    ("<w:r><w:fldChar><w:ffData><w:checkBox><w:default w:val=\"0\"/></w:checkBox></w:ffData></w:fldChar></w:r>", "☐"),
+    ("<w:r><w:t>5</w:t><w:noBreakHyphen/><w:t>10</w:t></w:r>", "5-10"),
+    ("<w:moveFrom><w:r><w:t>moved</w:t></w:r></w:moveFrom><w:del><w:r><w:tab/><w:delText>x</w:delText></w:r></w:del><w:ins><w:r><w:t>new</w:t></w:r></w:ins>", "new"),
+    ('<w:hyperlink><w:r><w:t>link</w:t></w:r></w:hyperlink><w:smartTag><w:r><w:t> Ana</w:t></w:r></w:smartTag>' + control("<w:r><w:t> שלום</w:t></w:r>"), "link Ana שלום"),
+    ("<w:r><w:ruby><w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>東京</w:t></w:r></w:rubyBase></w:ruby></w:r>", "東京"),
+])
+def test_word_paragraph_as_it_is_shown(tmp_path, run, text):
+    stops = '<w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>'
+    assert word(tmp_path / "p.docx", f"{para('-')}<w:p>{stops}{run}</w:p>") == "-\n" + text
+
+
+def test_word_a_deleted_row_is_not_read(tmp_path):
+    gone = "<w:tr><w:trPr><w:del/></w:trPr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr>"
+    assert word(tmp_path / "d.docx", "<w:tbl>" + row(para("a")) + gone + row(para("b")) + "</w:tbl>") == "a\nb"
+
+
+def test_word_files_of_other_programs(tmp_path):
+    # Google Docs counts its footnotes from 0; Word has its separators there, and says so.
+    notes = (f'<w:footnotes {W}><w:footnote w:type="separator" w:id="0">{para("line")}</w:footnote>'
+             f'<w:footnote w:id="0">{para("First.")}</w:footnote><w:footnote w:id="1">{para("Second.")}</w:footnote></w:footnotes>')
+    assert word(tmp_path / "g.docx", para("a"), **{"word/footnotes.xml": notes}) == "a\n\n--- Footnotes ---\nFirst.\nSecond."
+    # Word for the web names the document as it likes, and the notes too.
+    named = {"_rels/.rels": RELS.format(rel("rId1", "/word/document2.xml", "relationships/officeDocument")),
+             "word/_rels/document2.xml.rels": RELS.format(rel("rId1", "footnotes2.xml", "relationships/footnotes")), "word/footnotes2.xml": notes}
+    assert word(tmp_path / "w.docx", para("a"), "word/document2.xml", **named).endswith("Second.")
+    # "Strict Open XML Document" in Word's Save As
+    assert word(tmp_path / "s.docx", para("a"), ns='xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"') == "a"
+    make_zip(tmp_path / "x.docx", {"_rels/.rels": RELS.format(rel("rId1", "xl/workbook.xml", "officeDocument")), "xl/workbook.xml": "<x/>"})
+    with pytest.raises(OutlookError, match="no Word document inside"):
+        extract.read(str(tmp_path / "x.docx"))
+
+
+def workbook(path, rows, shared="", **parts):
+    """A workbook with one sheet, or what is given in its place."""
+    return make_zip(path, {
+        "xl/workbook.xml": f'<workbook {S} {R}><sheets><sheet name="A" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": RELS.format(rel("rId1", "worksheets/sheet1.xml")),
+        "xl/sharedStrings.xml": f"<sst {S}>{shared}</sst>",
+        "xl/worksheets/sheet1.xml": f"<worksheet {S}><sheetData>{rows}</sheetData></worksheet>", **parts})
+
+
+def test_excel_without_how_japanese_is_read(tmp_path):
+    reading = '<rPh sb="0" eb="2"><t>トウキョウ</t></rPh><phoneticPr fontId="1"/>'
+    path = workbook(tmp_path / "j.xlsx", '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="inlineStr"><is><t>東京</t>' + reading + "</is></c></row>",
+                    f"<si><t>東京</t>{reading}</si><si><r><t>東</t></r><r><rPr><b/></rPr><t>京都</t></r>{reading}</si>")
+    assert extract.read(path)["text"] == "--- sheet A ---\n東京\t東京都\t東京"
+
+
+def test_excel_files_of_other_programs(tmp_path):
+    # The strings are where the workbook says; a cell without a place comes after the one before it.
+    path = workbook(tmp_path / "o.xlsx", '<row><c r="C1" t="s"><v>0</v></c><c t="s"><v>1</v></c></row>', **{
+        "xl/_rels/workbook.xml.rels": RELS.format(rel("rId1", "worksheets/sheet1.xml") + rel("rId2", "strings.xml", "relationships/sharedStrings")),
+        "xl/strings.xml": f"<sst {S}><si><t>a_x000D_\nb</t></si><si><t>_x005F_x000D_ x_x0041_</t></si></sst>"})
+    assert extract.read(path)["text"] == "--- sheet A ---\n\t\ta\r\nb\t_x000D_ x_x0041_"
+
+
+FAR = '<row><c r="XFD1"><v>1</v></c></row>'
+
+
+@pytest.mark.parametrize("rows, shared, length", [
+    (FAR * 1000, "", 100_000), ('<row><c t="s"><v>0</v></c></row>' * 1000, f"<si><t>{'x' * 5000}</t></si>", 100_000),
+    ("<row>" + '<c t="s"><v>0</v></c>' * 1000 + "</row>", f"<si><t>{'x' * 5000}</t></si>", 100_000),
+    ('<row><c r="A1"><v>1</v></c><c r="ZZZZZZ1"><v>2</v></c><c r="XFE1"><v>2</v></c></row>', "", 17)])
+def test_excel_a_few_cells_that_stand_for_gigabytes(tmp_path, monkeypatch, rows, shared, length):
+    monkeypatch.setattr(extract, "TEXT_LIMIT", 100_000)
+    got, peak = memory(workbook(tmp_path / "b.xlsx", rows, shared))
+    assert len(got["text"]) == length and "not complete" in got["note"] and peak < 3_000_000
+
+
+def memory(path):
+    """What a file reads as, and the most memory that took."""
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        return extract.read(path), tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_small_office_file_does_not_unpack_to_gigabytes_of_memory(tmp_path):
+    junk = "<x/>" * 100_000
+    book = workbook(tmp_path / "b.xlsx", f"</sheetData>{junk}<sheetData><row><c><v>1</v></c></row>" + "<row/>" * 50_000)
+    word(tmp_path / "b.docx", para("a") + "<w:sectPr/>" * 100_000)
+    for path, text in ((book, "--- sheet A ---\n1"), (str(tmp_path / "b.docx"), "a")):
+        got, peak = memory(path)
+        assert got["text"] == text and "note" not in got and peak < 5_000_000  # as a whole tree 10 MB and more
+
+
+@pytest.mark.parametrize("sheet", [
+    "<row>" + "<c/>" * 2000 + "</row>", "<row>" + '<c a="" b="" d=""/>' * 300 + "</row>", "<a>" * 500 + "</a>" * 500, "".join(f"<a{i}/>" for i in range(10_001)),
+    '<row x="' + "x" * 10_000_000 + '"/>', None])
+def test_a_part_that_no_office_program_writes_is_refused(tmp_path, monkeypatch, sheet):
+    monkeypatch.setattr(extract, "HELD_LIMIT", 1000)
+    # A default value for an attribute, or an entity, stands for text of any length.
+    parts = {"xl/worksheets/sheet1.xml": f'<!DOCTYPE worksheet [<!ATTLIST c x CDATA "long">]><worksheet {S}/>'} if sheet is None else {}
+    with pytest.raises(OutlookError, match="no Office program"):
+        extract.read(workbook(tmp_path / "b.xlsx", sheet or "", **parts))
+
+
+def test_office_files_are_unpacked_so_far(tmp_path, monkeypatch):
+    # The same sheet, or slide, a thousand times; each unpacks to 20 KB.
+    sheets = "".join(f'<sheet name="S{i}" sheetId="{i}" r:id="rId1"/>' for i in range(1001))
+    path = workbook(tmp_path / "b.xlsx", "<row><c><v>1</v></c></row>" + " " * 20_000, **{
+        "xl/workbook.xml": f"<workbook {S} {R}><sheets>{sheets}</sheets></workbook>"})
+    monkeypatch.setattr(extract._Office, "left", 200_000)
+    got = extract.read(path)
+    assert 3 < got["text"].count("\n1") < 10 and "not complete" in got["note"] and len(got["sheets"]) == 1000
+    with zipfile.ZipFile(pptx(tmp_path / "p.pptx")) as z:
+        parts = {n: z.read(n).decode() for n in z.namelist()}
+    parts["ppt/presentation.xml"] = f"<p:presentation {P} {R}>" + '<p:sldId r:id="rId2"/>' * 1000 + "</p:presentation>"
+    got = extract.read(make_zip(tmp_path / "p.pptx", parts))
+    assert 3 < got["text"].count("Plan for 2027") <= got["text"].count("--- slide") < 10 and "not complete" in got["note"]
+    with zipfile.ZipFile(tmp_path / "z.docx", "w", zipfile.ZIP_BZIP2) as z:  # unpacks 1:20,000, and not bit by bit
+        z.writestr("word/document.xml", f"<w:document {W}/>")
+    with pytest.raises(OutlookError, match="no Office program"):
+        extract.read(str(tmp_path / "z.docx"))
+
+
+def test_an_excel_list_of_too_many_cells(tmp_path, monkeypatch):
+    path = workbook(tmp_path / "l.xlsx", "<row>" + '<c t="str"><v>to</v></c>' * 100 + "</row>" + "<row><c><v>1</v></c></row>" * 50)
+    assert len(extract.table(path)) == 50
+    monkeypatch.setattr(extract, "LIST_LIMIT", 1000)
+    with pytest.raises(OutlookError, match="too large: 100 columns"):
+        extract.table(path)
+
+
+def test_an_excel_list_with_values_left_out_is_refused(tmp_path):
+    """Drafts would be made without them."""
+    path = workbook(tmp_path / "l.xlsx", '<row><c t="str"><v>to</v></c></row><row><c r="A2"><v>1</v></c><c r="XFE2"><v>2</v></c></row>')
+    with pytest.raises(OutlookError, match="holds more than this tool reads"):
+        extract.table(path)
+
+
+def test_powerpoint_a_slide_that_is_not_there(tmp_path, monkeypatch):
+    path = pptx(tmp_path / "a.pptx")
+    with zipfile.ZipFile(path) as z:
+        parts = {n: z.read(n).decode() for n in z.namelist()}
+    parts["ppt/presentation.xml"] = parts["ppt/presentation.xml"].replace("<p:sldIdLst>", '<p:sldIdLst><p:sldId id="255" r:id="rId9"/>')
+    make_zip(path, parts)
+    read, asked = extract._rels, []
+    monkeypatch.setattr(extract, "_rels", lambda z, part: asked.append(part) or read(z, part))
+    got = extract.read(path)
+    assert got["slides"] == 2 and "--- slide 2 ---\nPlan for 2027" in got["text"] and "note" not in got and asked.count("") == 0
+
+
+def test_powerpoint_text_once_and_notes_by_full_path(tmp_path):
+    with zipfile.ZipFile(pptx(tmp_path / "p.pptx")) as z:
+        parts = {n: z.read(n).decode() for n in z.namelist()}
+    mc = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+    sp = "<p:sp><p:txBody><a:p><a:r><a:t>x = 5</a:t></a:r></a:p></p:txBody></p:sp>"
+    parts["ppt/slides/slide1.xml"] = (f'<p:sld {P} {A} {mc}><mc:AlternateContent><mc:Choice Requires="a14">{sp}</mc:Choice>'
+                                      f"<mc:Fallback>{sp}</mc:Fallback></mc:AlternateContent></p:sld>")
+    parts["ppt/slides/_rels/slide1.xml.rels"] = RELS.format(rel("rId1", "/ppt/notesSlides/notesSlide1.xml", "relationships/notesSlide"))
+    got = extract.read(make_zip(tmp_path / "p.pptx", parts))
+    assert got["text"] == "--- slide 1 ---\nx = 5\nNotes: Say the budget first."
+
+
 def test_powerpoint_slides_and_notes(tmp_path):
     got = extract.read(pptx(tmp_path / "p.pptx"))
     assert got["slides"] == 1
@@ -238,6 +447,44 @@ def test_html_and_rtf(tmp_path):
     assert extract.read(str(tmp_path / "a.rtf"))["text"] == "Hello world\ncafé של\nend{}"
 
 
+@pytest.mark.parametrize("hidden", ["<noscript>Enable it</noscript>", "<xml><w:View>Normal</w:View></xml>", "<template>x</template>", "<noscript>never ended"])
+def test_html_what_a_reader_never_sees(hidden):
+    assert extract.html_text(f"<html><head>{hidden}</head><body><p>Hi</p></body></html>") == "Hi"
+
+
+@pytest.mark.parametrize("head", ["<head><title>t</title>", "<head><meta charset=utf-8><style>p{}</style>", "<title>t</title>", "<head/>"])
+def test_html_whose_head_has_no_end(tmp_path, head):
+    (tmp_path / "a.html").write_text(f"<html>{head}<body><p>Hello</p>there</body></html>")
+    assert extract.read(str(tmp_path / "a.html"))["text"] == "Hello\nthere"
+
+
+FONTS = r"{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset177 Arial (Hebrew);}{\f2\fcharset128 MS Gothic;}{\f3\fnil Arial;}}"
+
+
+@pytest.mark.parametrize("body, text", [
+    (r"5\endash 10%\emdash \bullet  \lquote a\rquote  \ldblquote b\rdblquote  c\~d\_e f\-g", "5–10%—• ‘a’ “b” c d-e fg"),
+    (r"5\'9610% \'93b\'94 5 \'80", "5–10% “b” 5 €"),
+    (r"\uc1 5\u8211\endash 10 5\u8211\'9610 5\u8211-10", "5–10 5–10 5–10"),  # an old program's sign after each \u
+    # an emoji is two \u, with the signs for old programs or without
+    (r"\uc1 hi \u-10179?\u-8704? end", "hi 😀 end"), (r"\uc0 hi \u55357 \u56832  end", "hi 😀 end"), (r"half \u-10179?.", "half \ufffd."),
+    (r"{\uc1\u1513}abc", "שabc"),  # the group's end ends what stands for \u
+    # signs in the font's code page, or the document's
+    (r"\f1 \'f9\'ec\'e5\'ed\f0  caf\'e9", "שלום café"), (r"{\f1 \'f9\'ec}caf\'e9", "שלcafé"), (r"\f3 \'f9\'ec\'e5\'ed", "שלום"),
+    (r"\f1\u-2503?\uc2\u1500\'ec\'ec", "\uf639ל"),
+    # two bytes, the second one written as the letter it is, or "\"
+    (r"\f2 \'93\'fa\'96\'7b \'83e\'83X\'83g \'83\\", "日本 テスト ソ"), ("\\f2 \\'93\r\n\\'fa", "日"), (r"\f2\uc2\u26085\'93\'faabc", "日abc"),
+    # tracked changes, headers, text boxes, nested tables
+    (r"a{\deleted gone}{\deleted0 b}{\headerl top}{\headerr top}", "ab"),
+    (r"a{\deleted x\u233?\par\deleted0  b} c\deleted x\deleted0  d\deleted x{\b x}\plain  e", "a b c d e"),
+    (r"a{\shp{\*\shpinst\shpleft0{\sp{\sn x}{\sv 1}}{\shptxt \par box}}{\shprslt{\*\do box}}}{\header{\*\shpinst{\shptxt top}}}", "a\nbox"),
+    (r"a\nestcell b\cell c\page d", "a\tb\tc\nd"),
+])
+def test_rtf_signs(tmp_path, body, text):
+    (tmp_path / "a.rtf").write_text(r"{\rtf1\ansi\ansicpg1255\deff0" + FONTS + body + "}", newline="")
+    got = extract.read(str(tmp_path / "a.rtf"))["text"]
+    assert got == text and got.encode()
+
+
 @pytest.mark.parametrize("charset, page", [("iso-8859-8-i", "cp1255"), ("ISO-8859-8-E", "cp1255"), ("windows-1255", "cp1255"),
                                            ("utf-8", "utf-8"), ("x-made-up", "cp1255"), ("utf-8", "cp1255"), ("us-ascii", "cp1255")])
 @pytest.mark.parametrize("kind", ["plain", "html"])
@@ -339,6 +586,15 @@ def test_pictures_and_refusals(tmp_path):
     (tmp_path / "a.png").write_bytes(b"\x89PNG\r\n\x1a\nxx")
     got = extract.read(str(tmp_path / "a.png"))
     assert isinstance(got, extract.Picture) and got.format == "png" and got.data.endswith(b"xx")
+    # By what is in it, not by its name; a model refuses a picture of another type than it is told.
+    for data, format in ((b"\xff\xd8\xff\xe0xx", "jpeg"), (b"GIF89a", "gif"), (b"RIFF\1\0\0\0WEBPVP8 ", "webp"), (b"\x89PNG\r\n\x1a\n", "png")):
+        for name in ("a.png", "a.jpg", "a.gif", "a.webp"):
+            (tmp_path / name).write_bytes(data)
+            assert extract.read(str(tmp_path / name)).format == format
+    for data in (b"", b"<html>", b"BM6\0", b"RIFF\1\0\0\0WAVE"):
+        (tmp_path / "a.png").write_bytes(data)
+        with pytest.raises(OutlookError, match="not a PNG, JPEG, GIF or WebP"):
+            extract.read(str(tmp_path / "a.png"))
     (tmp_path / "big.jpg").write_bytes(b"\0" * (extract.PICTURE_LIMIT + 1))
     with pytest.raises(OutlookError, match="too large"):
         extract.read(str(tmp_path / "big.jpg"))
@@ -350,6 +606,35 @@ def test_pictures_and_refusals(tmp_path):
     (tmp_path / "bad.docx").write_bytes(b"not a zip")
     with pytest.raises(OutlookError, match="not a valid Office file"):
         extract.read(str(tmp_path / "bad.docx"))
+
+
+def test_a_damaged_office_file_is_said_to_be_damaged(tmp_path):
+    """It said "Outlook reported: ParseError"; Outlook had no part in it."""
+    path = tmp_path / "a.docx"
+    docx(path)
+    good = path.read_bytes()
+
+    def broken(old, new):
+        path.write_bytes(good)
+        with zipfile.ZipFile(path) as z:
+            parts = {n: z.read(n) for n in z.namelist()}
+        parts["word/document.xml"] = parts["word/document.xml"].replace(old, new)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in parts.items():
+                z.writestr(name, data)
+    broken(b"</w:document>", b"")
+    cases = [path.read_bytes()]
+    broken(b"", b"")
+    with zipfile.ZipFile(path) as z:
+        at = z.getinfo("word/document.xml").header_offset + 30 + len("word/document.xml")
+    whole = path.read_bytes()
+    cases.append(whole[:at + 5] + b"\xff" * 20 + whole[at + 25:])
+    for data in cases:
+        path.write_bytes(data)
+        with pytest.raises(OutlookError, match="file is damaged.*outlook_save_attachment"):
+            extract.read(str(path))
+    path.write_bytes(whole)
+    assert extract.read(str(path))["kind"] == "word"
 
 
 class Files:
