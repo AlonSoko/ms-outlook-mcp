@@ -207,14 +207,65 @@ def target_path(directory: str, name: str, overwrite: bool) -> str:
     return path
 
 
+def _pictures(path: str) -> list[str]:
+    """The folder with an HTML file's pictures that Outlook made beside it. Its
+    name is the file's with one word more, in Outlook's language ("_files",
+    "-Dateien"), and it always holds a filelist.xml."""
+    import os
+    import re
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in (".html", ".htm"):
+        return []
+    try:
+        names = os.listdir(folder or ".")
+    except OSError:  # a folder one may write in, but not look into
+        return []
+    beside = [n for n in names if n[:len(stem)].casefold() == stem.casefold() and re.fullmatch(r"[_.-][^_.-]+", n[len(stem):])]
+    return [os.path.join(folder, n) for n in beside if os.path.isfile(os.path.join(folder, n, "filelist.xml"))]
+
+
+def _put_back(kept: str, path: str) -> None:
+    """Copy a file back where it was changed. One that wasn't may be the very
+    one another program holds, which is why the new file was not written."""
+    import filecmp
+    import os
+    import shutil
+    if not (os.path.isfile(path) and filecmp.cmp(kept, path, shallow=False)):
+        shutil.copy2(kept, path)
+
+
+def _removed(path: str) -> bool:
+    """Remove a file or folder of ours, with a few tries: a virus scanner may be
+    reading it."""
+    import os
+    import shutil
+    import time
+    for wait in (0, 0.2, 0.5, 1):
+        time.sleep(wait)
+        with contextlib.suppress(OSError):
+            if not os.path.exists(path):
+                return True
+            if os.path.isdir(path):
+                for name in os.listdir(path):  # Windows keeps a read-only file
+                    if os.path.isfile(os.path.join(path, name)):
+                        os.chmod(os.path.join(path, name), 0o600)
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            return True
+    return False
+
+
 @contextlib.contextmanager
 def replacing(path: str):
     """While a file is written to `path`, keep the one that is there: it moves
     aside, and comes back when the writing fails. The new one gets its own name
-    from the start, since Outlook names an HTML file's pictures folder after it.
+    from the start, since Outlook names an HTML file's pictures folder after it;
+    the old one's stays, as Outlook writes into it, and a copy is kept.
     Gives a dict that gets a `note` when the old file could not be removed."""
     import os
-    import time
+    import shutil
     import uuid
     from ..errors import OutlookError
     left: dict[str, str] = {}
@@ -226,10 +277,18 @@ def replacing(path: str):
     folder, name = os.path.split(path)
     stem, ext = os.path.splitext(name)
     # A long name is cut, so that the path stays within the limit of Windows.
-    kept = os.path.join(folder, f"{stem[:max(len(stem) - 13, 4)]} (old {uuid.uuid4().hex[:6]}){ext}")
+    old = f"{stem[:max(len(stem) - 13, 4)]} (old {uuid.uuid4().hex[:6]})"
+    kept, pictures = os.path.join(folder, old + ext), _pictures(path)
+    copies = {at: os.path.join(folder, old + os.path.basename(at)[len(stem):]) for at in pictures}
     try:
+        for at, copy in copies.items():
+            shutil.copytree(at, copy)
         os.rename(path, kept)
     except OSError as exc:
+        for copy in copies.values():
+            _removed(copy)
+        if isinstance(exc, shutil.Error):  # copytree's: a list of all that went wrong
+            raise OutlookError(f"{path} was not replaced, since its pictures could not be kept ({exc.args[0][0][2]}).") from None
         raise OutlookError(f"{path} could not be replaced ({exc.strerror or exc}) and is as it was. "
                            "Is it open in another program?") from None
     try:
@@ -240,14 +299,21 @@ def replacing(path: str):
         try:
             os.replace(kept, path)
         except OSError:
-            raise OutlookError(f"{path} was not written ({exc}). The file that was there is now {kept}.") from None
+            raise OutlookError(f"{path} was not written ({exc}). The file that was there is now {kept}"
+                               + "".join(f", and its pictures are in {c}" for c in copies.values()) + ".") from None
+        stay = []
+        for at, copy in copies.items():
+            try:
+                shutil.copytree(copy, at, copy_function=_put_back, dirs_exist_ok=True)
+                _removed(copy)
+            except OSError:
+                stay.append(copy)
+        if stay:
+            raise OutlookError(f"{path} was not written ({exc}) and is as it was, but for its pictures, which are now in {' and '.join(stay)}.") from None
         raise
-    for wait in (0, 0.2, 0.5, 1):  # a virus scanner may be reading it
-        time.sleep(wait)
-        with contextlib.suppress(OSError):
-            os.remove(kept)
-            return
-    left["note"] = f"The file that was there could not be deleted, and is now {kept}."
+    stay = [old for old in (kept, *copies.values()) if not _removed(old)]
+    if stay:
+        left["note"] = f"What was there before could not be deleted, and is now {' and '.join(stay)}."
 
 
 def cut(text: str | None, max_chars: int) -> dict:
