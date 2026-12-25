@@ -14,7 +14,7 @@ import subprocess
 from typing import Any
 
 from ..errors import OutlookError
-from . import split_path
+from . import descend, name_in_path, same_name, split_path, written
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
@@ -134,37 +134,78 @@ class MacBackend:
                 return default
             except Exception:  # noqa: BLE001 - no default set
                 return accounts[0][1]
-        for _, a in accounts:
-            if name.casefold() in (a.name.get().casefold(), a.email_address.get().casefold()):
-                return a
-        raise OutlookError(f"No account named {name!r}. Accounts: "
-                           + ", ".join(repr(a.name.get()) for _, a in accounts))
+        acct = self._account_named(lambda n: n.casefold() == name.strip().casefold(), lambda n: same_name(n, name))
+        if acct is None:
+            raise OutlookError(f"No account named {name!r}. {self._which_accounts()}")
+        return acct
+
+    def _which_accounts(self) -> str:
+        return "Accounts: " + ", ".join(repr(name_in_path(a.name.get())) for _, a in self._accounts()) + "."
+
+    def _account_named(self, *ways):
+        """The account whose name or address fits the first of these ways to
+        compare that any does, or None."""
+        accounts = [(a, str(a.name.get()), str(a.email_address.get())) for _, a in self._accounts()]
+        for fits in ways:
+            for which in (1, 2):
+                hits = [a for a in accounts if fits(a[which])]
+                if len(hits) > 1:
+                    raise OutlookError(f"{len(hits)} accounts go by {hits[0][which]!r}: "
+                                       + ", ".join(f"{name!r} <{email}>" for _a, name, email in hits)
+                                       + ". Use the name or address that only one of them has; if they share both, give "
+                                         "one another name in Outlook (Tools > Accounts).")
+                if hits:
+                    return hits[0][0]
+        return None
+
+    def _account_of(self, parts: list[str]):
+        """(the account a path starts with, the parts after it); (None, parts)
+        when the path starts with no account's name or address."""
+        if parts[0].casefold() == "inbox":  # the default account's
+            return None, parts
+        acct = self._account_named(lambda n: same_name(n, parts[0]))
+        return (None, parts) if acct is None else (acct, parts[1:])
+
+    def _in_account(self, path: str | None, usual: str, things, what: str):
+        """(account, folder) for a calendar, contacts or tasks folder, which
+        lies right in its account; the default account's `usual` one if no path
+        is given."""
+        parts = split_path(path) if path else [usual]
+        acct, rest = self._account_of(parts) if len(parts) > 1 else (None, parts)
+        named = acct is not None
+        if not named:
+            acct = self._account(None)
+        names = []
+        for t in things.get():
+            try:
+                if t.account.get() != acct:
+                    continue
+                name = t.name.get()
+            except Exception:  # noqa: BLE001 - On My Computer: no account
+                continue
+            if len(rest) == 1 and same_name(name, rest[0]):
+                return acct, t
+            names.append(name)
+        raise OutlookError(f"No {what} {'/'.join(rest)!r} in {acct.name.get()!r}. There: {written(names, rest[0])}"
+                           + ("" if named or len(parts) < 2 else f" No account is named {parts[0]!r} either. {self._which_accounts()}"))
+
+    @staticmethod
+    def _at(acct, thing) -> str:
+        """Our path for a calendar, contacts or tasks folder of an account."""
+        return f"{name_in_path(acct.name.get())}/{name_in_path(thing.name.get())}"
 
     def _folder(self, path: str):
         parts = split_path(path)
-        accounts = self._accounts()
-        acct = None
-        for _, a in accounts:
-            if parts[0].casefold() in (a.name.get().casefold(), a.email_address.get().casefold()):
-                acct, parts = a, parts[1:]
-                break
+        acct, parts = self._account_of(parts)
         if acct is None:
             acct = self._account(None)
         if not parts:
             raise OutlookError("Name a folder inside the account, such as \"<account>/Inbox\".")
-        folders = acct.mail_folders.get()
+        top = acct
         if parts[0].casefold() == "inbox":
-            folder, parts = acct.inbox.get(), parts[1:]
-        else:
-            folder = None
-        for name in parts:
-            pool = folders if folder is None else folder.mail_folders.get()
-            match = next((f for f in pool if f.name.get().casefold() == name.casefold()), None)
-            if match is None:
-                have = ", ".join(repr(f.name.get()) for f in pool) or "none"
-                raise OutlookError(f"No folder {name!r} there. Folders: {have}.")
-            folder = match
-        return acct, folder
+            top, parts = acct.inbox.get(), parts[1:]
+        return acct, descend(top, parts, lambda at: ((str(f.name.get()), f) for f in at.mail_folders.get()),
+                             lambda at: name_in_path(acct.name.get()) if at is acct else self._folder_path(at))
 
     NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to Microsoft 365 mailboxes. If an "
               "exchange account here is one, it shows only what was here before, and nothing new arrives or leaves. "
@@ -187,11 +228,11 @@ class MacBackend:
             **({"note": self.NO_365} if any(a["kind"] == "exchange" for a in accounts) else {}),
             "accounts": accounts,
             # On the Mac each account is its own store.
-            "stores": [{"name": a["name"], "kind": a["kind"] + " account"} for a in accounts],
+            "stores": [{"name": name_in_path(a["name"]), "kind": a["kind"] + " account"} for a in accounts],
         }
 
     def list_folders(self, store: str | None, with_counts: bool, depth: int,
-                     refresh: bool = False) -> list[dict[str, Any]]:
+                     refresh: bool = False) -> dict[str, Any]:
         import appscript
         accts = [self._account(store)] if store else [a for _, a in self._accounts()]
         out: list[dict[str, Any]] = []
@@ -199,7 +240,7 @@ class MacBackend:
         def walk(folders, path: str, level: int) -> None:
             names = [f.name.get() for f in folders]
             for f, name in zip(folders, names):
-                p = f"{path}/{name}"
+                p = f"{path}/{name_in_path(str(name))}"
                 entry: dict[str, Any] = {"path": p, "type": "mail"}
                 if with_counts:
                     entry["items"] = f.count(each=appscript.k.message)
@@ -209,13 +250,13 @@ class MacBackend:
                     walk(f.mail_folders.get(), p, level + 1)
 
         for a in accts:
-            walk(a.mail_folders.get(), a.name.get(), 0)
+            walk(a.mail_folders.get(), name_in_path(a.name.get()), 0)
             for kind, books in (("contacts", self.app().address_books.get()),
                                 ("tasks", self.app().task_folders.get())):
                 for b in books:
                     try:
                         if b.account.get() == a:
-                            out.append({"path": f"{a.name.get()}/{b.name.get()}", "type": kind})
+                            out.append({"path": self._at(a, b), "type": kind})
                     except Exception:  # noqa: BLE001 - On My Computer
                         continue
             # Calendars belong to the account but are not mail folders.
@@ -223,10 +264,10 @@ class MacBackend:
                 try:
                     name = c.name.get()
                     if c.account.get() == a and isinstance(name, str) and name:
-                        out.append({"path": f"{a.name.get()}/{name}", "type": "calendar"})
+                        out.append({"path": self._at(a, c), "type": "calendar"})
                 except Exception:  # noqa: BLE001 - local calendars have no account
                     continue
-        return out
+        return {"folders": out}
 
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]:
         import appscript
@@ -235,7 +276,7 @@ class MacBackend:
         msgs = f.messages
         ids = msgs.id.get()
         if not ids:
-            return {"folder": f"{acct.name.get()}/{f.name.get()}", "total": 0, "offset": offset, "messages": []}
+            return {"folder": self._folder_path(f), "total": 0, "offset": offset, "messages": []}
         subjects = msgs.subject.get()
         senders = msgs.sender.get()
         received = msgs.time_received.get()
@@ -255,7 +296,7 @@ class MacBackend:
                 "categories": [c.name.get() for c in (cats[i] or [])],
             })
         rows.sort(key=lambda r: r["received"] or "", reverse=True)
-        return {"folder": f"{acct.name.get()}/{f.name.get()}", "total": len(rows),
+        return {"folder": self._folder_path(f), "total": len(rows),
                 "offset": offset, "messages": rows[offset:offset + limit]}
 
     # -- one message ------------------------------------------------------
@@ -298,7 +339,7 @@ class MacBackend:
             account = "On My Computer"
         if names and names[-1] == account:
             names.pop()
-        return "/".join([account] + list(reversed(names)))
+        return "/".join(name_in_path(n) for n in [account, *reversed(names)])
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
@@ -356,7 +397,7 @@ class MacBackend:
             yield f
             yield from self._all_folders(f.mail_folders.get())
 
-    def conversation(self, id: str, limit: int) -> dict[str, Any]:
+    def conversation(self, id: str, limit: int, with_deleted: bool = False) -> dict[str, Any]:
         """Legacy Outlook's scripting has no conversations: messages of the
         account with the same topic, linked by Message-ID, In-Reply-To,
         References or Thread-Index (thread_of)."""
@@ -387,23 +428,38 @@ class MacBackend:
         me = str(m.id.get())
         found.setdefault(me, {**head, "deleted": False})
         keys = thread_of(me, found)
+        # The newest first, so that the limit leaves out the oldest, and first
+        # of all those in Deleted Items, unless they are asked for.
+
+        def when(key):
+            if found[key].get("date") is None:  # no Date header: a draft, or one sent from here
+                try:
+                    found[key]["date"] = self.app().messages.ID(int(key)).time_sent.get().timestamp()
+                except Exception:  # noqa: BLE001 - not sent
+                    found[key]["date"] = float("inf")
+            return found[key]["date"]
+        if len(keys) > limit:  # else the order does not matter, and each date may be a question to Outlook
+            keys.sort(key=lambda k: (with_deleted or not found[k]["deleted"], when(k)), reverse=True)
+        kept = keys[:limit]
+        if me not in kept:
+            kept[-1:] = [me]
+        out = [k for k in keys if k not in kept]
         items = []
-        for key in keys[-limit:]:
+        for key in kept:
             draft = False
             try:
                 draft = not self.app().messages.ID(int(key)).was_sent.get()
             except Exception:  # noqa: BLE001 - an incoming message has no `was sent`
                 pass
             items.append({"id": key, "deleted": found[key]["deleted"], "draft": draft, "start": key == me})
-        return {"topic": t, "items": items, "how": "headers"}
+        return {"topic": t, "items": items, "how": "headers", "left_out": sum(not found[k]["deleted"] for k in out),
+                "deleted_left_out": sum(found[k]["deleted"] for k in out)}
 
     def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
         import appscript
         its, k = appscript.its, appscript.k
-        parts = split_path(folder)
-        if scope == "store" and len(parts) == 1 and parts[0].casefold() != "inbox":
-            acct, start = self._account(parts[0]), None
-        else:
+        acct, rest = self._account_of(split_path(folder)) if scope == "store" else (None, None)
+        if acct is None or rest:
             acct, start = self._folder(folder)
         if scope == "folder":
             folders = [start]
@@ -733,19 +789,7 @@ class MacBackend:
         if owner:
             raise OutlookError("Reading someone else's calendar isn't available on the Mac; "
                                "use outlook_get_free_busy.")
-        if calendar:
-            parts = split_path(calendar)
-            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
-            name = parts[-1]
-        else:
-            acct, name = self._account(None), "Calendar"
-        for c in self.app().calendars.get():
-            try:
-                if c.account.get() == acct and c.name.get() == name:
-                    return acct, c
-            except Exception:  # noqa: BLE001 - local calendars have no account
-                continue
-        raise OutlookError(f"No calendar {name!r} in {acct.name.get()!r}.")
+        return self._in_account(calendar, "Calendar", self.app().calendars, "calendar")
 
     @staticmethod
     def _show_as(value) -> str:
@@ -761,7 +805,7 @@ class MacBackend:
         ref = cal.calendar_events[(its.start_time < end.replace(tzinfo=None)).AND(its.end_time > start.replace(tzinfo=None))]
         events = self._event_rows(ref, acct)
         events.sort(key=lambda x: x["start"] or "")
-        return {"calendar": f"{acct.name.get()}/{cal.name.get()}", "count": min(len(events), limit),
+        return {"calendar": self._at(acct, cal), "count": min(len(events), limit),
                 "more": len(events) > limit, "events": events[:limit],
                 "note": self.SERIES_NOTE}
 
@@ -788,7 +832,7 @@ class MacBackend:
         return out
 
     def list_calendars(self) -> dict[str, Any]:
-        cals = [{"path": f"{a.name.get()}/{c.name.get()}", "default": d} for a, c, d in self._calendars()]
+        cals = [{"path": self._at(a, c), "default": d} for a, c, d in self._calendars()]
         return {"count": len(cals), "calendars": cals}
 
     def search_events(self, p, since, until) -> dict[str, Any]:
@@ -814,7 +858,7 @@ class MacBackend:
             cals = [(acct, cal)]
         else:
             cals = [(a, c) for a, c, _ in self._calendars()]
-        searched = [f"{a.name.get()}/{c.name.get()}" for a, c in cals]
+        searched = [self._at(a, c) for a, c in cals]
         wanted = None
         if p.category:
             wanted = [c for c in self.app().categories.get() if c.name.get().casefold() == p.category.casefold()]
@@ -822,7 +866,7 @@ class MacBackend:
                 cals = []  # no such category: nothing can match
         events = []
         for acct, cal in cals:
-            path = f"{acct.name.get()}/{cal.name.get()}"
+            path = self._at(acct, cal)
             ref = cal.calendar_events[cond]
             rows = self._event_rows(ref, acct)
             if wanted:  # read in one go, in the same order as the rows
@@ -1251,21 +1295,16 @@ class MacBackend:
     # -- contacts ---------------------------------------------------------
     def _book(self, path: str | None, acct=None):
         """An account's contacts folder ("address book"); None when it has none."""
-        name = "Contacts"
         if path:
-            parts = split_path(path)
-            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
-            name = parts[-1]
-        elif acct is None:
+            return self._in_account(path, "Contacts", self.app().address_books, "contacts folder")[1]
+        if acct is None:
             acct = self._account(None)
         for b in self.app().address_books.get():
             try:
-                if b.account.get() == acct and b.name.get().casefold() == name.casefold():
+                if b.account.get() == acct and same_name(b.name.get(), "Contacts"):
                     return b
             except Exception:  # noqa: BLE001
                 continue
-        if path:
-            raise OutlookError(f"No contacts folder {name!r} in {acct.name.get()!r}.")
         return None
 
     def _contact(self, id: str):
@@ -1301,7 +1340,7 @@ class MacBackend:
                                    "business_phone": bphone if isinstance(bphone, str) else None,
                                    "mobile_phone": mobile if isinstance(mobile, str) else None}))
         rows.sort(key=lambda r: (r.get("name") or "").casefold())
-        return {"folder": f"{book.account.get().name.get()}/{book.name.get()}", "total": len(rows),
+        return {"folder": self._at(book.account.get(), book), "total": len(rows),
                 "offset": offset, "contacts": rows[offset:offset + limit]}
 
     def get_contact(self, id: str) -> dict[str, Any]:
@@ -1386,20 +1425,7 @@ class MacBackend:
 
     # -- tasks ------------------------------------------------------------
     def _task_folder(self, path: str | None):
-        name = "Tasks"
-        if path:
-            parts = split_path(path)
-            acct = self._account(parts[0]) if len(parts) > 1 else self._account(None)
-            name = parts[-1]
-        else:
-            acct = self._account(None)
-        for t in self.app().task_folders.get():
-            try:
-                if t.account.get() == acct and t.name.get().casefold() == name.casefold():
-                    return acct, t
-            except Exception:  # noqa: BLE001
-                continue
-        raise OutlookError(f"No tasks folder {name!r} in {acct.name.get()!r}.")
+        return self._in_account(path, "Tasks", self.app().task_folders, "tasks folder")
 
     def _task(self, id: str):
         try:
@@ -1431,7 +1457,7 @@ class MacBackend:
                 tasks.append(clean({"id": str(tid), "subject": name, "due": self._day(due), "start": self._day(start),
                                     "completed": done, "priority": _priority(prio)}))
         tasks.sort(key=lambda t: (t.get("due") is None, t.get("due") or "", t.get("subject") or ""))
-        return {"folder": f"{acct.name.get()}/{tf.name.get()}", "count": min(len(tasks), limit),
+        return {"folder": self._at(acct, tf), "count": min(len(tasks), limit),
                 "more": len(tasks) > limit, "tasks": tasks[:limit]}
 
     def get_task(self, id: str) -> dict[str, Any]:
@@ -1698,17 +1724,13 @@ class MacBackend:
     def create_folder(self, parent, name) -> dict[str, Any]:
         import appscript
         k = appscript.k
-        parts = split_path(parent)
-        acct = None
-        for _, a in self._accounts():
-            if len(parts) == 1 and parts[0].casefold() in (a.name.get().casefold(), a.email_address.get().casefold()):
-                acct = a
-        if acct is not None:  # the account's top level
+        acct, rest = self._account_of(split_path(parent))
+        if acct is not None and not rest:  # the account's top level
             pool, at = acct.mail_folders.get(), acct
         else:
             acct, p = self._mail_folder(parent)
             pool, at = p.mail_folders.get(), p
-        if any(f.name.get().casefold() == name.casefold() for f in pool):
+        if any(f.name.get().strip().casefold() == name.casefold() for f in pool):
             raise OutlookError(f"{parent!r} already has a folder {name!r}.")
         f = self.app().make(new=k.mail_folder, at=at, with_properties={k.name: name})
         return {"created": self._folder_path(f)}

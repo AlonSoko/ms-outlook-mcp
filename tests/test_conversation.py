@@ -113,7 +113,7 @@ class Fake:
     def teardown_thread(self):
         pass
 
-    def conversation(self, id, limit):
+    def conversation(self, id, limit, with_deleted=False):
         return {"topic": "hi", "items": [{"id": "3"}, {"id": "1"}, {"id": "2", "deleted": True}, {"id": "5", "deleted": True, "start": True},
                                           {"id": "4", "draft": True}]}
 
@@ -150,8 +150,8 @@ def test_conversation_oldest_first_without_quotes_or_deleted(fake):
 
 
 def test_conversation_options(fake):
-    r = call("outlook_get_conversation", {"id": "3", "include_deleted": True, "body": "full", "limit": 2})
-    assert [m["id"] for m in r["messages"]] == ["3", "4"] and r["older_left_out"] == 3
-    assert "From: A" in r["messages"][0]["body"]
+    r = call("outlook_get_conversation", {"id": "3", "include_deleted": True, "body": "full", "limit": 3})
+    assert [m["id"] for m in r["messages"]] == ["5", "3", "4"] and r["older_left_out"] == 2
+    assert "From: A" in r["messages"][1]["body"]
     r = call("outlook_get_conversation", {"id": "3", "body": "none"})
     assert "body" not in r["messages"][0]

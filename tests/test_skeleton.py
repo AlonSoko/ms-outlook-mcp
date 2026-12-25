@@ -34,7 +34,7 @@ class FakeBackend:
 
     def list_folders(self, store, with_counts, depth, refresh=False):
         self.calls.append(("folders", store, with_counts, depth))
-        return [{"path": "Mine/Inbox", "type": "mail"}]
+        return {"folders": [{"path": "Mine/Inbox", "type": "mail"}]}
 
     def list_messages(self, folder, limit, offset, unread_only):
         self.calls.append(("messages", folder, limit, offset, unread_only))

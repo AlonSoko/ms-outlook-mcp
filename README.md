@@ -194,7 +194,7 @@ Just describe what you want in plain language.
 
 ### 📬 Accounts and stores
 
-`outlook_get_status` names the accounts and stores: mailboxes, shared mailboxes and local files. A store is the first part of every folder path, such as `Team Support/Inbox`; a path without one means the default store, so `Inbox` works. On the Mac, name the account: the default one may be another mailbox than you expect.
+`outlook_get_status` names the accounts and stores: mailboxes, shared mailboxes and local files. A store is the first part of every folder path, such as `Team Support/Inbox`; a path without one means the default store, so `Inbox` works. A slash inside a folder's name is written `%2F` in its path. Two stores with the same name, such as two `Outlook Data File`s, are told apart by their files (`Outlook Data File (archive.pst)`), and one that can't be opened now doesn't get in the way of the others. On the Mac, name the account: the default one may be another mailbox than you expect.
 
 ### ✍️ Drafts, changed in place
 
