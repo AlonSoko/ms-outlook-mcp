@@ -50,7 +50,7 @@ def test_each_reports_every_id():
     assert out["done"] == 2
     assert out["results"] == [{"id": "a", "new_id": "a2"}, {"id": "b", "new_id": "b2"}]
     assert out["failed"] == [{"id": "bad", "error": "no such message"},
-                             {"id": "boom", "error": "RuntimeError: COM said no"}]
+                             {"id": "boom", "error": "Outlook reported: RuntimeError: COM said no"}]
     assert "failed" not in each(["a"], work)
 
 

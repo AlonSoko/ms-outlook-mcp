@@ -234,6 +234,17 @@ def test_no_answer_to_an_apple_event_is_not_called_a_failure(outlook):
     assert call("outlook_create_event", EVENT) == {"id": "E1"}
 
 
+def test_one_of_many_without_an_answer_is_not_called_a_failure():
+    from ms_outlook_mcp.backend import each
+
+    def work(id):
+        if id == "2":
+            raise CommandError()
+    out = each(["1", "2", "3"], work)
+    assert out["done"] == 2 and out["failed"][0]["id"] == "2"
+    assert "this one may have gone through" in out["failed"][0]["error"]
+
+
 def test_an_apple_event_that_gave_up_after_the_time_limit(outlook):
     outlook.fail = CommandError()
     times_out(outlook)

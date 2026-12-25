@@ -156,7 +156,7 @@ class OutlookServer(Server):
             self._takes = {t.name: list(t.model_dump(by_alias=True)["inputSchema"].get("properties", {}))
                            for t in await self.list_tools()}
         if name in self._takes:
-            refuse_unknown(name, arguments, self._takes[name])
+            refuse_unknown(name, arguments or {}, self._takes[name])
         return await super().call_tool(name, arguments, *args, **kwargs)
 
 
@@ -165,7 +165,7 @@ def refuse_unknown(what: str, given: dict[str, Any], known: Any) -> None:
     if not unknown:
         return
     said = (f"Nothing was run: {what} has no {', '.join(repr(k) for k in unknown)}. "
-            f"It takes {', '.join(repr(k) for k in known)}.")
+            + (f"It takes {', '.join(repr(k) for k in known)}." if known else "It takes no arguments."))
     if "params" in known:
         said += (" The Outlook tool's own arguments go inside \"params\", such as "
                  + ('{"tool": "outlook_list_messages", "params": {"folder": "Archive"}}.' if "tool" in known

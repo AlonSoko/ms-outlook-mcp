@@ -503,16 +503,14 @@ def clean(d: dict) -> dict:
 
 def each(ids: list[str], work) -> dict:
     """Run work(id) for every id; collect results and errors per id."""
-    from ..errors import OutlookError
+    from ..errors import item_error
     done, failed = [], []
     for i in ids:
         try:
             r = work(i)
             done.append({"id": i, **(r or {})})
-        except OutlookError as exc:
-            failed.append({"id": i, "error": str(exc)})
-        except Exception as exc:  # noqa: BLE001 - one item's COM/AppleScript error
-            failed.append({"id": i, "error": f"{type(exc).__name__}: {exc}"})
+        except Exception as exc:  # noqa: BLE001 - one item's error, Outlook's own too; go on
+            failed.append({"id": i, "error": item_error(exc)})
     out: dict = {"done": len(done), "results": done}
     if failed:
         out["failed"] = failed

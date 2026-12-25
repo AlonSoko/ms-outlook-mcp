@@ -25,6 +25,15 @@ def no_answer(exc: BaseException) -> bool:
     return type(exc).__name__ == "CommandError" and getattr(exc, "errornumber", None) == -1712
 
 
+def item_error(exc: Exception) -> str:
+    """Why one item of a change to many was not done, in words; or that no one
+    knows, when Outlook gave no answer for it."""
+    if no_answer(exc):
+        return ("Outlook did not answer in time (Apple event timed out): this one may have gone through, or still "
+                "do so. Look in Outlook before trying it again.")
+    return str(exc) if isinstance(exc, OutlookError) else unexpected(exc)
+
+
 def unexpected(exc: Exception) -> str:
     """An error the tool did not foresee, in words: Outlook's own message for a
     COM error (its excepinfo), else the exception's text."""
