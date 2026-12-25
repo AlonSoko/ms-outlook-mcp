@@ -198,7 +198,7 @@ Beschreiben Sie einfach in normaler Sprache, was Sie möchten.
 
 ### ✍️ Entwürfe, an Ort und Stelle geändert
 
-`outlook_create_draft`, `outlook_reply` und `outlook_forward` nehmen Nur-Text (Leerzeilen zwischen Absätzen) oder HTML entgegen. `signature` setzt Ihre Signatur unter den Text („default“ oder ein Name aus `outlook_list_signatures`). Wenn Sie Änderungen wünschen, ändert `outlook_update_draft` denselben Entwurf: `edits` für ein paar Wörter (das zitierte Original, die Signatur und die Formatierung bleiben erhalten), `body`, um ihn ganz neu zu schreiben. Unter Windows können Entwürfe außerdem eine verzögerte Zustellung, Lese- und Übermittlungsbestätigungen sowie eine Vertraulichkeitsstufe haben.
+`outlook_create_draft`, `outlook_reply` und `outlook_forward` nehmen Nur-Text (Leerzeilen zwischen Absätzen) oder HTML entgegen. `signature` setzt Ihre Signatur unter den Text („default“ oder ein Name aus `outlook_list_signatures`). Wenn Sie Änderungen wünschen, ändert `outlook_update_draft` denselben Entwurf: `edits` für ein paar Wörter (die Formatierung bleibt erhalten), `body`, um Ihren Text neu zu schreiben. In beiden Fällen bleiben das zitierte Original und die Signatur erhalten. Unter Windows können Entwürfe außerdem eine verzögerte Zustellung, Lese- und Übermittlungsbestätigungen sowie eine Vertraulichkeitsstufe haben.
 
 ### 🧵 Unterhaltungen
 

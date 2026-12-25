@@ -35,6 +35,29 @@ class Params(BaseModel):
             raise ValueError("give this time as local time, without an offset") from None
 
 
+def _through_the_day(v: Any) -> Any:
+    """A day with no time, as an end: the end of that day."""
+    import re
+    if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v.strip()):
+        try:
+            v = dt.date.fromisoformat(v.strip())
+        except ValueError:
+            return v  # refused as what it is
+    if isinstance(v, dt.date) and not isinstance(v, dt.datetime) and v < dt.date.max:
+        return dt.datetime.combine(v + dt.timedelta(days=1), dt.time())
+    return v
+
+
+# The end of a time looked in: "2026-12-25" takes that day in, as people mean it.
+EndTime = Annotated[dt.datetime, BeforeValidator(_through_the_day)]
+
+
+def _longer(start: dt.datetime, end: dt.datetime, days: int) -> bool:
+    """Whether a time looked in is longer than that. An end at midnight may be
+    a date alone, whose day comes on top."""
+    return (end - start).days > days + (end.time() == dt.time())
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -119,7 +142,7 @@ class SearchMessages(Params):
     subject: str | None = Field(None, description="Part of the subject.")
     sender: str | None = Field(None, description="Part of the sender's name or address.")
     since: dt.datetime | None = Field(None, description="Received at or after this local time (ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00).")
-    until: dt.datetime | None = Field(None, description="Received before this local time.")
+    until: EndTime | None = Field(None, description="Received before this local time; a date alone takes in that whole day.")
     unread_only: bool = False
     has_attachments: bool = False
     category: str | None = Field(None, description="A category name, exactly.")
@@ -470,6 +493,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
         out["note"] = "Nothing was made. Call again without preview to make the drafts."
         return out
     made, failed = [], []
+    notes: list[str] = []
     for d in drafts:
         params = CreateDraft(to=d["to"], cc=p.cc, subject=d["subject"], body=d["body"],
                              body_format=p.body_format, attachments=p.attachments + d["attachments"],
@@ -480,6 +504,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
             r = be.backend().create_draft(params)
             made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
                          **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
+            notes += [n for n in r.get("notes", []) if n not in notes]  # such as "no signature was added"
         except Exception as exc:  # noqa: BLE001 - one row's error, Outlook's own too; go on
             from ..errors import NOT_TRIED, item_error, no_answer
             failed.append({"row": d["row"], "error": item_error(exc)})
@@ -490,6 +515,8 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     out["drafts"] = made
     if failed:
         out["failed"] = failed
+    if notes:
+        out["notes"] = notes
     out["note"] = "Saved in Drafts, NOT sent."
     return out
 
@@ -544,7 +571,8 @@ class UpdateDraft(SendOptions):
     cc: People | None = Field(None, description="The new Cc list, replacing the old one.")
     bcc: People | None = Field(None, description="The new Bcc list, replacing the old one.")
     importance: Literal["low", "normal", "high"] | None = None
-    body: str | None = Field(None, description="A new body, replacing the whole old one, quoted original included. To change a few words, use `edits` instead.")
+    body: str | None = Field(None, description="A new text in place of the user's own. The signature and the quoted original below it stay, and `kept` in the answer names them: leave both out of `body`. To change a few words, use `edits` instead.")
+    whole: bool = Field(False, description="With `body`: replace everything, the signature and the quoted original too.")
     body_format: BodyFormat = "text"
     edits: list[TextEdit] = Field(default_factory=list, description="Text changes in the body, which keep everything else (the quoted original, the signature, formatting) as it is. All or none are made.")
     attach: list[str] = Field(default_factory=list, description="Absolute paths of files to add.")
@@ -556,11 +584,14 @@ class UpdateDraft(SendOptions):
 def update_draft(p: UpdateDraft) -> dict[str, Any]:
     """Change an unsent draft (a new message, a reply or a forward): subject,
     recipients, importance, attachments, and the body, either a few words with
-    `edits` or the whole of it with `body`. What is left out stays as it is.
-    Nothing is sent. Refused for anything that is not an unsent draft."""
+    `edits` or the user's whole text with `body`. What is left out stays as it
+    is. Nothing is sent. The text of a forwarded invitation can't be changed on
+    Windows: discard the draft and forward the invitation again. Refused for anything that is not an unsent draft."""
     from ..errors import OutlookError
     if p.body is not None and p.edits:
-        raise OutlookError("Give either `body` (the whole new body) or `edits` (changes in it), not both.")
+        raise OutlookError("Give either `body` (a new text) or `edits` (changes in the one there), not both.")
+    if p.whole and p.body is None:
+        raise OutlookError("`whole` goes with `body`: it says that `body` replaces everything.")
     for e in p.edits:
         if not e.find.strip():
             raise OutlookError("An edit's `find` is empty.")
@@ -616,7 +647,7 @@ def _need_send(what: str) -> None:
 
 class ListEvents(Params):
     start: dt.datetime = Field(description="From this local time (ISO 8601, e.g. 2026-12-18 or 2026-12-18T09:00).")
-    end: dt.datetime = Field(description="Until this local time.")
+    end: EndTime = Field(description="Until this local time; a date alone takes in that whole day.")
     calendar: str | None = Field(None, description="A calendar folder path (\"<store>/Calendar\", from outlook_list_calendars); the default calendar if left out.")
     owner: str | None = Field(None, description="Someone else's address or name: read their default calendar instead (needs their permission). Windows only.")
     limit: int = Field(200, ge=1, le=1000)
@@ -631,7 +662,7 @@ def list_events(p: ListEvents) -> dict[str, Any]:
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
-    if (p.end - p.start).days > 366:
+    if _longer(p.start, p.end, 366):
         raise OutlookError("Ask for at most a year at a time.")
     return be.backend().list_events(p.start, p.end, p.calendar, p.owner, p.limit)
 
@@ -651,7 +682,7 @@ class SearchEvents(Params):
     location: str | None = Field(None, description="Part of the location.")
     category: str | None = Field(None, description="A category name, exactly.")
     since: dt.datetime | None = Field(None, description="Events ending after this local time; a year ago if left out.")
-    until: dt.datetime | None = Field(None, description="Events starting before this local time; a year ahead if left out.")
+    until: EndTime | None = Field(None, description="Events starting before this local time; a date alone takes in that whole day. A year ahead if left out.")
     calendar: str | None = Field(None, description="Only this calendar (a path from outlook_list_calendars); every calendar if left out.")
     limit: int = Field(50, ge=1, le=500, description="How many to return, earliest first.")
 
@@ -674,7 +705,7 @@ def search_events(p: SearchEvents) -> dict[str, Any]:
     until = p.until or now + dt.timedelta(days=365)
     if since >= until:
         raise OutlookError("`since` must be before `until`.")
-    if (until - since).days > 5 * 366:
+    if _longer(since, until, 5 * 366):
         raise OutlookError("Search at most five years at a time.")
     return be.backend().search_events(p, since, until)
 
@@ -921,7 +952,7 @@ def permanent_delete_allowed() -> bool:
 class ListDeletedEvents(Params):
     subject: str | None = Field(None, description="Part of the subject.")
     since: dt.datetime | None = Field(None, description="Events starting at or after this local time.")
-    until: dt.datetime | None = Field(None, description="Events starting before this local time.")
+    until: EndTime | None = Field(None, description="Events starting before this local time; a date alone takes in that whole day.")
     limit: int = Field(50, ge=1, le=500, description="How many to return, earliest first.")
 
 
@@ -976,7 +1007,7 @@ def respond_to_meeting(p: RespondToMeeting) -> dict[str, Any]:
 class FreeBusy(Params):
     people: People = Field(min_length=1, max_length=20, description="Addresses or names (rooms too).")
     start: dt.datetime
-    end: dt.datetime
+    end: EndTime = Field(description="A date alone takes in that whole day.")
     interval_minutes: int = Field(30, ge=5, le=1440)
 
 
@@ -988,7 +1019,7 @@ def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     start, end = p.start, p.end
     if start >= end:
         raise OutlookError("`start` must be before `end`.")
-    if (end - start).days > 42:
+    if _longer(start, end, 42):
         raise OutlookError("Ask for at most six weeks at a time.")
     return be.backend().get_free_busy(p.people, start, end, p.interval_minutes)
 
@@ -1002,7 +1033,7 @@ class FindTime(Params):
     rooms: list[str] = Field(default_factory=list, max_length=20, description="Rooms to choose from (addresses or names): a time needs one of them free.")
     duration_minutes: int = Field(30, ge=5, le=600)
     start: dt.datetime = Field(description="Look from this local time (ISO 8601; a date alone means its morning).")
-    end: dt.datetime = Field(description="Up to this local time.")
+    end: EndTime = Field(description="Up to this local time; a date alone takes in that whole day.")
     day_start: dt.time = Field(dt.time(9, 0), description="The working day's start, local time.")
     day_end: dt.time = Field(dt.time(17, 0), description="The working day's end.")
     days: list[Day] = Field(["mon", "tue", "wed", "thu", "fri"], description="Working days (Sunday to Thursday in Israel, for example).")
@@ -1021,13 +1052,13 @@ def find_time(p: FindTime) -> dict[str, Any]:
     `duration_minutes` within working hours, with one of `rooms` free if rooms
     are given. Times when the `optional` people are free too come first, then
     the earliest. Built on outlook_get_free_busy; someone whose calendar
-    Outlook cannot see is listed under `unknown` and left out of the check.
-    Then create the event with outlook_create_event."""
+    Outlook cannot see is listed under `unknown` and left out of the check;
+    when that is everyone in `people`, it suggests nothing. Then create the event with outlook_create_event."""
     from ..errors import OutlookError
     start, end = p.start, p.end
     if start >= end:
         raise OutlookError("`start` must be before `end`.")
-    if (end - start).days > 31:
+    if _longer(start, end, 31):
         raise OutlookError("Look at most a month ahead at a time.")
     if p.day_start >= p.day_end:
         raise OutlookError("`day_start` must be before `day_end`.")
@@ -1068,9 +1099,13 @@ def find_time(p: FindTime) -> dict[str, Any]:
     need = [w for w in p.people if cal[w] is not None]
     want = [w for w in p.optional if cal[w] is not None]
     rooms = [w for w in p.rooms if cal[w] is not None]
+    if not need:
+        raise OutlookError("Outlook cannot see the calendar of anyone in `people`, so there are no times to suggest: "
+                           + "; ".join(f"{name(w)}: {found.get(w, {}).get('error', 'no answer')}" for w in dict.fromkeys(p.people))
+                           + ". Ask them when they are free, or check the addresses with outlook_resolve_recipient.")
     if p.rooms and not rooms:
         raise OutlookError("Outlook cannot see any of the rooms' calendars: "
-                           + "; ".join(f"{u['who']}: {u['error']}" for u in unknown))
+                           + "; ".join(f"{name(w)}: {found.get(w, {}).get('error', 'no answer')}" for w in p.rooms))
     length = dt.timedelta(minutes=p.duration_minutes)
     step = dt.timedelta(minutes=p.step_minutes)
     candidates = []
@@ -1123,9 +1158,15 @@ def find_time(p: FindTime) -> dict[str, Any]:
     }
     if unknown:
         out["unknown"] = unknown
+    if chosen and unknown:
+        out["note"] = "Not checked for " + ", ".join(u["who"] for u in unknown) + ": they may be busy at these times."
     if not chosen:
         out["note"] = ("No time fits. Try a longer range, a shorter meeting, other working "
                        "hours or days, or tentative_is_free.")
+        unsure = [name(w) for w in need if any(b["status"] == "unknown" for b in found[w]["busy"])]
+        if unsure:
+            out["note"] += (" Outlook can't tell whether " + ", ".join(unsure) + " is free for some of this time, which "
+                            "counts as busy here: often they are \"working elsewhere\". Ask them.")
     return out
 
 
@@ -1759,7 +1800,7 @@ class SetAutoReply(AccountOnly):
     external_message: str | None = Field(None, description="The reply to people outside it.")
     external: Literal["none", "known", "all"] | None = Field(None, description="Who outside gets a reply: no one, your contacts, everyone.")
     start: dt.datetime | None = Field(None, description="Only between start and end (both or neither); turning replies on without them clears any schedule.")
-    end: dt.datetime | None = None
+    end: EndTime | None = Field(None, description="A date alone takes in that whole day.")
 
 
 @tool("outlook_set_auto_reply", SetAutoReply, read_only=False)

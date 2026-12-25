@@ -198,7 +198,7 @@ Just describe what you want in plain language.
 
 ### ✍️ Drafts, changed in place
 
-`outlook_create_draft`, `outlook_reply` and `outlook_forward` take plain text (blank lines between paragraphs) or HTML. `signature` puts yours below the text ("default", or a name from `outlook_list_signatures`). When you ask for changes, `outlook_update_draft` changes the same draft: `edits` for a few words (the quoted original, the signature and the formatting stay), `body` to rewrite it all. On Windows, drafts can also carry delayed delivery, read and delivery receipts and sensitivity.
+`outlook_create_draft`, `outlook_reply` and `outlook_forward` take plain text (blank lines between paragraphs) or HTML. `signature` puts yours below the text ("default", or a name from `outlook_list_signatures`). When you ask for changes, `outlook_update_draft` changes the same draft: `edits` for a few words (the formatting stays), `body` to rewrite your text. Either way the quoted original and the signature stay. On Windows, drafts can also carry delayed delivery, read and delivery receipts and sensitivity.
 
 ### 🧵 Conversations
 

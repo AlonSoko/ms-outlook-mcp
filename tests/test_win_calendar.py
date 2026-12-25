@@ -78,8 +78,27 @@ def test_a_meeting_past_outlooks_29_days_is_found():
 
 
 def test_what_outlook_gives_no_answer_for_is_unknown():
-    busy, free = free_busy(Person([], days=0), D(2027, 4, 5, 9), D(2027, 4, 5, 10))
-    assert busy == [("2027-04-05T09:00", "2027-04-05T10:00", "unknown")] and free == []
+    class Short(Person):  # nothing after the first question
+        def FreeBusy(self, start, step, complete):
+            return "" if self.asked else super().FreeBusy(start, step, complete)
+    busy, free = free_busy(Short([]), D(2027, 4, 5), D(2027, 5, 5))
+    assert busy == [("2027-05-04T00:00", "2027-05-05T00:00", "unknown")]
+    assert free == [{"start": "2027-04-05T00:00", "end": "2027-05-04T00:00"}]
+
+
+def test_no_answer_at_all_is_an_error_and_working_elsewhere_is_not():
+    b = object.__new__(WinBackend)
+    who = {"none": Person([], days=0), "away": Person([(D(2027, 4, 5), D(2027, 4, 6), "5")])}
+    b.session = lambda: type("NS", (), {"CreateRecipient": lambda _s, w: who[w]})()
+    none, away = b.get_free_busy(["none", "away"], D(2027, 4, 5, 9), D(2027, 4, 5, 10), 30)["people"]
+    assert none == {"who": "Ana", "error": "no free/busy information for this time"}
+    assert [x["status"] for x in away["busy"]] == ["unknown"]
+    # nor does a meeting earlier that day make it an answer
+    class Early(Person):
+        def FreeBusy(self, start, step, complete):
+            return super().FreeBusy(start, step, complete)[:12 * 9]
+    who["early"] = Early([(D(2027, 4, 5, 7), D(2027, 4, 5, 8), "2")])
+    assert b.get_free_busy(["early"], D(2027, 4, 5, 9), D(2027, 4, 5, 10), 30)["people"] == [none]
 
 
 def test_busy_wins_in_a_slot_and_working_elsewhere_is_not_called_free():

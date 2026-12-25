@@ -198,7 +198,7 @@ Basta descrever o que você quer em linguagem comum.
 
 ### ✍️ Rascunhos, alterados no lugar
 
-`outlook_create_draft`, `outlook_reply` e `outlook_forward` aceitam texto simples (linhas em branco entre os parágrafos) ou HTML. `signature` coloca a sua assinatura abaixo do texto ("default", ou um nome de `outlook_list_signatures`). Quando você pede alterações, `outlook_update_draft` altera o mesmo rascunho: `edits` para algumas palavras (o original citado, a assinatura e a formatação ficam), `body` para reescrever tudo. No Windows, os rascunhos também podem ter entrega atrasada, confirmações de leitura e de entrega e confidencialidade.
+`outlook_create_draft`, `outlook_reply` e `outlook_forward` aceitam texto simples (linhas em branco entre os parágrafos) ou HTML. `signature` coloca a sua assinatura abaixo do texto ("default", ou um nome de `outlook_list_signatures`). Quando você pede alterações, `outlook_update_draft` altera o mesmo rascunho: `edits` para algumas palavras (a formatação fica), `body` para reescrever o seu texto. Nos dois casos, o original citado e a assinatura ficam. No Windows, os rascunhos também podem ter entrega atrasada, confirmações de leitura e de entrega e confidencialidade.
 
 ### 🧵 Conversas
 

@@ -237,6 +237,15 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   wrong one for the to-do flag (-1700), so the server uses the code `FlCo`.
 - **Mac tasks** keep no percent complete or status beyond done / not done.
 - **Mac plain text** (notes, task bodies) comes back with a trailing CRLF.
+- **A linked picture in a forwarded invitation (Windows)** shows in the editor
+  (`Shapes`) until the item is saved, and is gone when it is opened again.
+- **A reply to a plain-text message on the Mac** is plain text itself: `has html`
+  is false and `content` has no tags, but lines, `<address>` and all. The quoted
+  message is `On 26/12/2026, 0:24, "Ben" <ben@example.com> wrote:` with the text
+  below it moved in by four spaces. With anything set as HTML in it, Outlook
+  reads all of it as HTML: the lines run together and the address is gone. In
+  other replies the quoted message is in `<span id="OLK_SRC_BODY_SECTION">`,
+  also after `content` was set.
 
 ## Found while building phase 6 (2026-12-17)
 
@@ -602,3 +611,37 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   is accepted without an error.
 - `default calendar`, `default address book` and `default task folder` of an
   account give its own folders, whatever the language of their names.
+
+## A new text in a draft, and invitations (2026-12-25)
+
+- **What Outlook gives of an invitation.** A `MeetingItem` has no `HTMLBody`:
+  the property is missing, `PR_HTML` answers "does not support this
+  operation", and `RTFBody` is RTF. Nor has an appointment. `Reply` of any
+  meeting message, and `Forward` of an answer to one, give an ordinary message
+  with HTML. `Forward` of an invitation or a cancellation gives a meeting
+  message (`IPM.Schedule.Meeting.Request`, unsent, saved in Drafts).
+- **Text above a forwarded invitation.** Setting `Body` flattens the
+  invitation. The Word editor of its inspector, never shown, takes formatted
+  text: `Range(0, 0).FormattedText = <another editor's Content>.FormattedText`
+  keeps bold, links and right-to-left paragraphs, and the invitation's own
+  text. `Range.InsertFile` of an .htm did nothing and gave no error.
+- **An editor's text is not the item's yet.** Only the first inspector of a
+  process passed it on by itself. For the next ones `Body` stayed as it was,
+  also after `Save`, a changed subject, half a second's wait or typing; nothing
+  said so. `Inspector.Close(0)` (olSave) passed it on every time (4 of 4).
+- **Signatures in a draft.** `HTMLBody` keeps `id="Signature"` and
+  `<a name="_MailAutoSig">` through `Save`, and the Mac's `content` keeps the
+  id. A reply has the marks of the message it quotes as well, so only one
+  above the quote says that Outlook added a signature.
+- **Outlook marks all of a signature.** With the bookmark over plain, bold and
+  coloured lines, a picture, a link and a table, every paragraph and cell of it
+  came out in `<a name="_MailAutoSig">` or a span with
+  `mso-bookmark:_MailAutoSig`, the picture too. A line typed below it had no
+  mark, so the last mark is where the signature ends.
+- **A reply or a new message.** `ConversationIndex` has 44 characters in a new
+  draft, also with "RE:" typed in the subject, and 10 more for each reply or
+  forward before it (64 and 74 seen), saved or not.
+- **On the Mac** a forwarded invitation is an ordinary outgoing message whose
+  `content` can be read and set.
+- `FreeBusy` of an outside address fails with "Cannot load free/busy
+  information."

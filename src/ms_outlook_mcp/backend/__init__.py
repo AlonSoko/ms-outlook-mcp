@@ -316,6 +316,9 @@ def replacing(path: str):
         left["note"] = f"What was there before could not be deleted, and is now {' and '.join(stay)}."
 
 
+NO_HTML = "Outlook gives programs no HTML of a meeting message or an event, so this is its plain text."
+
+
 def cut(text: str | None, max_chars: int) -> dict:
     text = text or ""
     return {"body": text[:max_chars], "body_length": len(text), "truncated": len(text) > max_chars}
@@ -364,6 +367,50 @@ def text_to_html(text: str, inline: bool = False) -> str:
         out.append(tag + html.escape(p).replace("\n", "<br>") + "</p>")
     gap = f'<p class=MsoNormal style="{plain}">&nbsp;</p>' if plain else EMPTY_LINE
     return gap.join(out)
+
+
+def html_of_plain(text: str) -> str:
+    """A plain-text draft of Outlook for Mac as HTML, with the quoted message in
+    the element Outlook has around it in other drafts. In plain text that is a
+    line like "On ... wrote:", in the user's language, an empty one, and the
+    message moved in by four spaces. All from there on counts as quoted: nothing
+    is sure to tell answers typed between its lines from the message, and a line
+    too many can be seen."""
+    import re
+
+    def paragraphs(part: list[str]) -> str:
+        part = re.sub(r"\n{3,}", "\n\n", "\n".join(part).strip("\n"))
+        return text_to_html(re.sub("(?m)^ +", lambda m: "\xa0" * len(m[0]), part), inline=True)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip().split("\n")
+    plain = [x.translate(_PLAIN).rstrip() for x in lines]
+    last = max((i for i, x in enumerate(plain) if x.startswith("    ")), default=0)  # that is moved in
+
+    def opens(i: int) -> bool:
+        if plain[i][:1] == " " or plain[i][-1:] != ":":
+            return False
+        said = re.sub(r"<[^<>]+@[^<>]+>", "", plain[i])
+        if len(re.findall(r"\d+", said)) < 4:  # a date and a time: not "Agenda for 10:"
+            return False
+        return (said != plain[i]  # with an address: the user may have typed right below it
+                or not plain[i + 1] and next(plain[n] for n in range(i + 1, last + 1) if plain[n]).startswith("    "))
+    at = next(filter(opens, range(last)), None)
+    head = at is not None
+    if at is None:
+        at = _quote_line(lines)
+    if at is None:
+        return paragraphs(lines)
+    empty, quote = '<p class=MsoNormal style="margin:0">&nbsp;</p>', paragraphs(lines[at:at + 1] if head else lines[at:])
+    part, moved = [], True
+    for i in range(at + 1, len(lines) + 1) if head else ():
+        ends = i == len(lines)
+        if ends or (plain[i] and plain[i].startswith("    ") != moved):
+            if any(x.strip() for x in part):
+                quote += f'<div style="margin-left:30px">{paragraphs(part)}</div>' if moved else paragraphs(part)
+                quote += "" if ends or plain[i - 1] else empty
+            part, moved = [], not moved
+        if not ends:
+            part.append(re.sub(r"^(\W*?)[ \xa0]{4}", r"\1", lines[i]) if moved else lines[i])
+    return paragraphs(lines[:at]) + empty + f'<span id="OLK_SRC_BODY_SECTION">{quote}</span>'
 
 
 def body_of(document: str) -> str:
@@ -467,7 +514,8 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
         if not hits:
             raise OutlookError(f"{e.find!r} is not in the draft's text as one piece; nothing was "
                                "changed. It may run across a formatting change: use a shorter "
-                               "piece, or give the whole new body as `body`.")
+                               "piece, or give the user's whole new text as `body`, without the signature and "
+                               "the quoted original: those stay.")
         if len(hits) > 1 and not e.every:
             raise OutlookError(f"{e.find!r} appears {len(hits)} times in the draft; nothing was "
                                "changed. Give a longer piece, or set `every`.")
@@ -565,6 +613,9 @@ def _quote_headers(lines: list[str], divided: bool = False) -> bool:
     return any((known or "@" in x) and _sender_line(x) for x in heads[:4])
 
 
+_WROTE = r"^On (?=.*\d).{4,200} wrote:$"
+
+
 def _quote_line(whole: list[str]) -> int | None:
     """The line of a plain-text body where the quoted earlier message starts,
     None when there is none. The quote starts at an "On ... wrote:"
@@ -580,7 +631,7 @@ def _quote_line(whole: list[str]) -> int | None:
         if dashes:
             quote = dashes.group(1).casefold() in _ORIGINAL or _quote_headers(lines[i + 1:i + 80], divided=True)
         else:
-            quote = re.match(r"^On (?=.*\d).{4,200} wrote:$", st) or _quote_headers(lines[i:i + 80])
+            quote = re.match(_WROTE, st) or _quote_headers(lines[i:i + 80])
         if not quote and re.fullmatch(r"_{10,}|-----[^\s-][^-]*[^\s-]-----", st):  # as Outlook draws them
             quote = _sender_line(next((x for x in lines[i + 1:i + 14] if x.strip()), ""))
         if quote:
@@ -603,8 +654,9 @@ def new_text(body: str | None) -> tuple[str, bool]:
 # The element a quoted message starts with: the headers under Outlook's line
 # (Windows and Mac) and on the web, and what Gmail and Apple Mail hold it in.
 _QUOTE_ELEMENT = (r"(?P<headers><div\b[^<>]*(?:\bstyle=(?:\"[^\"<>]*|'[^'<>]*)border-top:\s*solid #(?:E1E1E1|B5C4DF) 1\.0pt"
-                  r"|\bid=[\"']?(?:divRplyFwdMsg|mail-editor-reference-message-container)\b))"
-                  r"|(?P<holder><(?:div\b[^<>]*\bclass=[\"']?[^\"'<>]*\bgmail_quote|blockquote\b[^<>]*\btype=[\"']?cite\b))")
+                  r"|\bid=[\"']?(?:divRplyFwdMsg|mail-editor-reference-message-container)\b)"
+                  r"|<span\b[^<>]*\bid=[\"']?OLK_SRC_BODY_SECTION\b)"
+                  r"|(?P<holder><(?:div\b[^<>]*\bclass=[\"']?[^\"'<>]*\b(?:gmail_quote|yahoo_quoted)|(?P<cite>blockquote\b[^<>]*\btype=[\"']?cite\b)))")
 _BLOCKS = {"p", "div", "br", "tr", "li", "hr", "table", "blockquote", "pre", "h1", "h2", "h3", "h4", "h5", "h6"}
 
 
@@ -613,7 +665,7 @@ def _text_lines(document: str) -> tuple[list[str], list[int]]:
     import html
     import re
     lines, starts, fresh = [], [], True
-    for t in re.finditer(r"<!--.*?(?:-->|\Z)|<(style|script|title)\b.*?(?:</\1\s*>|\Z)|<(/?)(\w+)[^<>]*>|<[!?][^<>]*>|[^<]+|<",
+    for t in re.finditer(r"<!--.*?(?:-->|\Z)|<(style|script|title)\b.*?(?:</\1\s*>|\Z)|<(/?)(\w+)\b[^<>]*>|<[!?][^<>]*>|[^<]+|<",
                          document, re.IGNORECASE | re.DOTALL):
         if t.group().startswith("<") and len(t.group()) > 1:
             fresh = fresh or (t.group(3) or "").lower() in _BLOCKS
@@ -623,7 +675,7 @@ def _text_lines(document: str) -> tuple[list[str], list[int]]:
             continue
         if fresh:
             lines.append("")
-            starts.append(t.start())
+            starts.append(t.end() - len(t.group().lstrip()))
             fresh = False
         lines[-1] += (" " if t.group()[0].isspace() and lines[-1] else "") + text + (" " if t.group()[-1].isspace() else "")
     return lines, starts
@@ -640,10 +692,11 @@ def _element_end(document: str, start: int) -> int:
     return len(document)
 
 
-def quotes_in_html(document: str) -> list[tuple[int, int]]:
+def quotes_in_html(document: str, marked: bool = False) -> list[tuple[int, int]]:
     """Where quoted earlier messages are in an HTML body. One that an element
     holds ends with it, and what is written below is the user's own; any other
-    goes on to the end. It starts at the element, or at the line of text above it."""
+    goes on to the end. It starts at the element, or at the line of text above it.
+    `marked`: only those with an element, not what is known by its text alone."""
     import re
     from bisect import bisect_left
     lines, starts = _text_lines(document)
@@ -652,14 +705,22 @@ def quotes_in_html(document: str) -> list[tuple[int, int]]:
     def headed(m) -> bool:
         """With the headers deleted, what follows may be the user's own."""
         a, b = bisect_left(starts, m.start()), bisect_left(starts, _element_end(document, m.start()))
-        return a < b and (_sender_line(lines[a].translate(_PLAIN)) or sum(":" in x.translate(_PLAIN) for x in lines[a:b]) > 1)
+        return a < b and (_sender_line(lines[a].translate(_PLAIN)) or sum(":" in x.translate(_PLAIN) for x in lines[a:b]) > 1
+                          or re.search(r"\d.*:$", lines[a].translate(_PLAIN).strip()) is not None)
 
     marks = [m for m in re.finditer(_QUOTE_ELEMENT, document, re.IGNORECASE) if m["holder"] or headed(m)]
     found, at = [], 0
     while True:
         m = next((m for m in marks if m.start() >= at), None)
         k = bisect_left(starts, at)
-        i = _quote_line(lines[k:])
+        if marked:
+            k = max(k, bisect_left(starts, m.start()) - 1) if m else len(lines)
+            above, first = ("".join(lines[n:n + 1]).translate(_PLAIN).strip() for n in (k, k + 1))
+            dated = r"\d[:.]\d\d\b.*:$"  # "Am 21.12.2026 um 09:00 schrieb Ben:", which Apple Mail has above it or in it
+            i = 0 if above.casefold() in _LEAD_IN or above.strip("- ").casefold() in _ORIGINAL or (m and m["holder"] and (
+                re.match(_WROTE, above) or (m["cite"] and re.search(dated, above) and not re.search(dated, first)))) else None
+        else:
+            i = _quote_line(lines[k:])
         first = starts[k + i] if i is not None else end
         start = min(first, m.start() if m else end)
         if start == end:
@@ -668,6 +729,421 @@ def quotes_in_html(document: str) -> list[tuple[int, int]]:
         held = m and m["holder"] and bisect_left(starts, m.start()) - bisect_left(starts, start) <= 1
         at = _element_end(document, m.start()) if held else end
         found.append((start, at))
+
+
+# -- a new text in a draft ---------------------------------------------------------
+
+_TOKEN = (r"<!--.*?(?:-->|\Z)|<(?P<skip>style|script|title)\b.*?(?:</(?P=skip)\s*>|\Z)"
+          r"|<(?P<close>/?)(?P<name>\w+(?::\w+)?)\b[^<>]*>|<[!?][^<>]*>|[^<]+|<")
+_VOID = {"br", "hr", "img", "meta", "link", "input", "col", "area", "base", "wbr", "embed", "source"}
+# What a signature is in: the element Outlook on the web and this server use,
+# or the bookmark classic Outlook puts on one it adds. The bookmark is a name on
+# the first words, and a style on the rest.
+_HOLDER = r"<div\b[^<>]*(?<![\w-])id=[\"']?Signature(?![\w-])"
+_BOOKMARK = r"<a\b[^<>]*(?<![\w-])name=[\"']?_MailAutoSig\b"
+_BOOKMARKED = r"<\w+\b[^<>]*\bmso-bookmark:\s*[\"']?_MailAutoSig\b"
+# Below a text, up to the next paragraph: the tags that end it, and nothing to see.
+_REST = (r"(?:\s|&nbsp;|</[^<>]+>|<(?:o:p|span|b|i|u|em|strong|font|a)\b[^<>]*>|<br\b[^<>]*>(?=\s*</p)"
+         r"|<!--.*?-->|<!\[[^<>]*>)*")
+
+
+def as_signature(html: str) -> str:
+    """A signature's HTML, marked as one for `rewrite`."""
+    return f'<div id="Signature">{html}</div>'
+
+
+def _tokens(document: str, start: int, end: int):
+    import re
+    return re.compile(_TOKEN, re.IGNORECASE | re.DOTALL).finditer(document, start, end)
+
+
+def _content(document: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Where each text and picture between two places of a document is."""
+    import html
+    return [t.span() for t in _tokens(document, start, end)
+            if (t["name"].lower() == "img" if t["name"] else t.group()[:2] not in ("<!", "<?") and not t["skip"]
+                and html.unescape(t.group()).split())]
+
+
+def _unpaired(document: str, start: int, end: int) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """The tags between two places that end below them (name, place, tag), and
+    those that end something from above them."""
+    opened: list[tuple[str, int, str]] = []
+    closed: list[str] = []
+    for t in _tokens(document, start, end):
+        name = (t["name"] or "").lower()
+        if not name or name in _VOID:
+            continue
+        if not t["close"]:
+            if name in _BLOCKS and opened and opened[-1][0] == "p":  # a <p> needs no </p>
+                opened.pop()
+            opened.append((name, t.start(), t.group()))
+            continue
+        at = next((i for i in reversed(range(len(opened))) if opened[i][0] == name), None)
+        if at is not None:
+            del opened[at:]
+        elif name != "p":
+            closed.append(t.group())
+    return opened, closed
+
+
+def _finished(document: str, start: int, at: int, end: int) -> int:
+    """`at`, moved to the end of the paragraph, list or table it is in: below
+    it are only empty lines, or other text."""
+    import re
+    while at < end:
+        at = re.compile(_REST, re.IGNORECASE | re.DOTALL).match(document, at, end).end()
+        held = next((i for name, i, _ in _unpaired(document, start, at)[0] if name in ("table", "ul", "ol")), None)
+        below = at if held is None else _element_end(document, held)
+        if not at < below <= end:
+            break
+        at = below
+    return at
+
+
+def _own_end(document: str, start: int, end: int) -> int:
+    """Where the text and pictures between two places end."""
+    found = _content(document, start, end)
+    return _finished(document, start, found[-1][1], end) if found else start
+
+
+def _with_tags(document: str, start: int, at: int) -> int:
+    """`at`, moved above the tags that open right before it."""
+    import re
+    while True:
+        tag = document.rfind("<", start, at)
+        if tag < 0 or not re.fullmatch(r"<(?!/|!|br\b|img\b)[^<>]*>\s*", document[tag:at], re.IGNORECASE):
+            return at
+        at = tag
+
+
+def _signature_in(document: str, start: int, end: int, signatures=()) -> tuple[int, int] | None:
+    """Where the signature is between two places: what is marked as one, else
+    the last lines when they are those of one of `signatures` (their HTML).
+    Nothing tells a one-line signature from the same line typed by hand (Outlook
+    for Mac marks none), so that line stays too, and the answer names it: a line
+    too many can be seen and taken out, a signature that is gone can not."""
+    import re
+    from bisect import bisect_left
+    first = last = None  # of the bookmark
+    for t in _tokens(document, start, end):
+        if not t["name"] or t["close"]:
+            continue
+        if re.match(_HOLDER, t.group(), re.IGNORECASE):
+            below = min(_element_end(document, t.start()), end)
+            if _content(document, t.start(), below):
+                return _with_tags(document, start, t.start()), below
+        elif re.match(_BOOKMARK, t.group(), re.IGNORECASE):
+            first = t.start() if first is None else first
+            last = t.start()
+        elif first is not None and re.match(_BOOKMARKED, t.group(), re.IGNORECASE):
+            last = t.start()
+    if first is not None:
+        below = min(_element_end(document, last), end)
+        if _content(document, first, below):
+            return _with_tags(document, start, first), _finished(document, first, below, end)
+    found = _content(document, start, end)
+    if not found:
+        return None
+    lines, starts = _text_lines(document)
+    lines = [*map(_squeezed, lines[bisect_left(starts, start):bisect_left(starts, end)])]
+    best = (0, 0)  # its lines, and the pictures above them
+    for s in signatures() if callable(signatures) else signatures:
+        its, places = _text_lines(s)
+        pictures = len(_content(s, 0, places[0] if its else len(s)))
+        if lines[-len(its):] == [*map(_squeezed, its)] if its else pictures and all(document[a] == "<" for a, _ in found[-pictures:]):
+            best = max(best, (len(its), pictures))
+    if best == (0, 0):
+        return None
+    at = starts[bisect_left(starts, end) - best[0]] if best[0] else end
+    return _with_tags(document, start, _above_pictures(document, start, at, best[1])), end
+
+
+def _above_pictures(document: str, start: int, at: int, most: int) -> int:
+    """`at`, moved above the pictures right before it."""
+    above = _content(document, start, at)
+    while most and above and document[above[-1][0]] == "<":
+        at = above.pop()[0]
+        most -= 1
+    return at
+
+
+def _signature_again(new: str, words: str, html: str) -> tuple[int, int, bool] | None:
+    """Where a new text has the draft's signature (its squeezed words, and its
+    HTML) once more, and whether with other words: marked as one, or as its last
+    lines."""
+    quote = next((a for a, _ in quotes_in_html(new, marked=True)), len(new))
+    lines, places = _text_lines(new)
+    said = [_squeezed(x) for x in lines]
+    marked = _signature_in(new, 0, quote)
+    if marked:
+        return *marked, ("".join(x for x, at in zip(said, places) if marked[0] <= at < marked[1]) != words
+                         or not _linked(new[slice(*marked)]) <= _linked(html))
+    for i in reversed(range(len(said))):
+        tail = "".join(said[i:])
+        if tail == words != "":
+            at = places[i]
+            for a, b in reversed(_content(new, 0, at)):
+                if not _image_sources(new[a:b]) & _image_sources(html):
+                    break  # not the signature's own
+                at = a
+            return at, len(new), not _linked(new[at:]) <= _linked(html)
+        if len(tail) > len(words):
+            break
+    return None
+
+
+def _look(document: str) -> dict[str, str]:
+    """The direction, language and style a document sets for all of it."""
+    import re
+    return {name.lower(): value.strip("\"'") for tag in re.findall(r"<(?:html|body)\b[^<>]*>", document, re.IGNORECASE)
+            for name, value in re.findall(r"\s(dir|lang|style)=(\"[^\"]*\"|'[^']*'|[^\s\"'>]+)", tag, re.IGNORECASE)}
+
+
+def _inside(document: str) -> tuple[int, int]:
+    """Where an HTML document's body starts and ends."""
+    import re
+    m = re.search(r"<body[^>]*>", document, re.IGNORECASE)
+    ends = [e.start() for e in re.finditer(r"</body\b", document, re.IGNORECASE)]
+    return m.end() if m else 0, ends[-1] if ends else len(document)
+
+
+def has_signature(document: str) -> bool:
+    """Whether a new message or reply has a marked signature with something in
+    it. The quoted message can have its sender's."""
+    start, end = _inside(document)
+    quotes = quotes_in_html(document)
+    return _signature_in(document, start, quotes[0][0] if quotes else end) is not None
+
+
+def signature_added(before: str, after: str) -> bool:
+    """Whether Outlook put a signature in a message: there is one, and there is
+    more in the message than before. The quoted message can have its sender's,
+    so one in or below it counts only when nothing had Outlook's mark before."""
+    def much(document: str) -> tuple[list[str], int]:
+        return _text_lines(document)[0], len(_content(document, *_inside(document)))
+    mark = "_MailAutoSig"
+    below = mark in after and mark not in before and _signature_in(after, *_inside(after)) is not None
+    return (has_signature(after) or below) and much(after) != much(before)
+
+
+def _without(document: str, start: int, end: int, instead: str = "") -> str:
+    """A document with `instead` in place of what is between two places. What
+    starts above and ends there still ends, and what ends below still starts."""
+    import re
+    opened, closed = _unpaired(document, start, end)
+    below = re.compile(r"\s*(?:<(\w+)|</(?!p\b)|\Z)", re.IGNORECASE).match(document, end)
+    if opened and opened[-1][0] == "p" and below and (below[1] or "p").lower() in _BLOCKS - {"br"}:
+        opened.pop()  # a <p> with no </p> ends with what it is in, or where the next paragraph starts
+    return document[:start] + "".join(closed) + instead + "".join(tag for _, _, tag in opened) + document[end:]
+
+
+def _squeezed(line: str) -> str:
+    """A line of text for comparing: without spaces and direction marks, and
+    without what plain text has for a link or a picture ("<https://...>",
+    "[cid:...]")."""
+    import re
+    return "".join(re.sub(r"<(?:https?|mailto|tel|file):[^<>]*>|\[cid:[^\]]*\]", "", line.translate(_PLAIN)).split())
+
+
+def _is_rule(line: str) -> bool:
+    """Whether a squeezed line only divides: a line drawn above a quoted
+    message, "-----Original Message-----", "Begin forwarded message:"."""
+    import re
+    return (bool(re.fullmatch(r"[-_]{5,}", line)) or line.casefold() in map(_squeezed, _LEAD_IN)
+            or (line.startswith("--") and line.strip("-").casefold() in map(_squeezed, _ORIGINAL)))
+
+
+def _repeated(said: list[str], quote: list[str], marked=()) -> tuple[int, int, bool] | None:
+    """The first and the last of the lines `said` that repeat a quoted message,
+    and whether they differ from it. A repeat starts with its headers (the time
+    has to be the same; a name may be shorter, a line may be missing) or with
+    its "On ... wrote:" and the line below, and goes on as it does. The same
+    words without these are the caller's own: an answer below each question, a
+    greeting. `marked`: the lines where an element for a quoted message starts,
+    in which the dated line above it is enough. All squeezed."""
+    import re
+    from itertools import accumulate
+    rules = []  # in any language where it is the draft's; else "-- Ana --" is the caller's own
+    while quote and (_is_rule(quote[0]) or re.fullmatch(r"-{2,}[^-]{3,40}-{2,}", quote[0])):
+        rules.append(quote[0])
+        quote = quote[1:]
+
+    def divides(line: str) -> bool:
+        return line in rules or _is_rule(line)
+    heads = next((i for i, x in enumerate(quote) if not re.match(r"[^\W\d][^:]{0,25}:", x)), len(quote))
+    if heads < 3 and not (quote and quote[0].endswith(":")):
+        return None
+    names = [x.split(":")[0] for x in quote[:heads]]
+    time = next((x for x in quote[:heads] if re.search(r"\d[:.h]\d\d", x)), None)
+    all_of_it, ends = "".join(quote), [0, *accumulate(map(len, quote))]
+
+    def go_on(line: str, at: int) -> int | None:
+        """Where the quote is after this line. Plain text has a table's row in
+        one line, marks before a list's items, and long lines may be wrapped."""
+        if not line:  # a link or a picture as plain text has it
+            return at
+        for x in (line, re.sub(r"^(?:[-*+\u2022\u00b7\u25aa\u25e6\u00a7o]|\(?\w{1,3}[.)])", "", line)):
+            if x and all_of_it.startswith(x, at) and (at + len(x) in ends or len(x) >= 20):
+                return at + len(x)
+        return next((e + len(q) for e, q in zip(ends, quote) if e >= at and q == line), None)  # some left out
+
+    begins = {next((i for i in range(k, len(said)) if said[i] and not divides(said[i])), None) for k in marked}
+    for i, line in enumerate(said):
+        last, differs = i, False
+        if heads >= 3:
+            while last < len(said) and last - i < heads and said[last].split(":")[0] in names:
+                last += 1
+            if last - i < 3 or (time or line) not in said[i:last]:
+                continue
+            differs, at, last = said[i:last] != quote[:heads], ends[heads], last - 1
+        elif line == quote[0] and ((i in begins and re.search(r"\d", line)) or go_on("".join(said[i + 1:i + 2]) or "\0", ends[1])):
+            at = ends[1]
+        else:
+            continue
+        while last + 1 < len(said) and (then := go_on(said[last + 1], at)) is not None:
+            differs = differs or then - at > len(said[last + 1])
+            last, at = last + 1, then
+        while i and divides(said[i - 1]):
+            i -= 1
+        return i, last, differs
+    return None
+
+
+def _image_sources(html: str) -> set[str]:
+    import re
+    return set(re.findall(r"<img\b[^<>]*\bsrc=[\"']?([^\"'<>\s]+)", html, re.IGNORECASE))
+
+
+def _linked(html: str) -> set[str]:
+    """The pictures and web addresses in a piece of HTML, also those written out
+    as "<https://...>"."""
+    import re
+    from html import unescape
+    link = r"((?:https?|mailto|tel|file):[^\"'<>\s]+?)"
+    found = re.findall(rf"\bhref=[\"']?{link}(?=[\"'<>\s])|&lt;(?:<a\b[^<>]*>)?{link}(?:</a>)?&gt;", html, re.IGNORECASE)
+    return _image_sources(html) | {unescape("".join(x)).rstrip("/") for x in found}
+
+
+def rewrite(document: str, new: str, signatures=(), reply: bool = False) -> tuple[str, list[str], str | None]:
+    """A draft's HTML with `new` in place of the user's own text; what of the
+    draft stays with it, the signature and the quoted earlier message; and what
+    there is to say of it. Those two are never changed: where `new` repeats
+    them, the draft's are the ones with the pictures and links. `signatures`:
+    the HTML of those Outlook has, or a function that gives it, for a signature
+    with no mark. `reply`: whether the draft is a reply or a forward: only there
+    is a line "On ... wrote:" by itself the start of the quoted message. In a new
+    message, or above a quoted message, it is one the user cites."""
+    import re
+    from bisect import bisect_left
+    from functools import cache
+    if callable(signatures):
+        signatures = cache(signatures)  # they are files
+    styles, page = "", re.search(r"<body([^>]*)>", new, re.IGNORECASE)
+    if page:  # a document of the caller's own: its look comes along, and the draft keeps its own
+        styles = "".join(x for x in re.findall(r"<style\b.*?</style\s*>", new[:page.start()], re.IGNORECASE | re.DOTALL)
+                         if x not in document)
+        ours, its = _look(document), _look(new)
+        look = "".join(f' {name}="{value}"' for name, value in its.items() if ours.get(name) != value)
+        new = new[slice(*_inside(new))]
+        new = f"<div{look}>{new}</div>" if look else new
+    start, end = _inside(document)
+    lines, starts = _text_lines(document)
+
+    def text(a: int, b: int) -> list[str]:
+        return [x for x in map(_squeezed, lines[bisect_left(starts, a):bisect_left(starts, b)]) if x]
+    marked = [q for q in quotes_in_html(document, marked=True) if start <= q[0] < end]
+    by_text = [] if marked else [q for q in quotes_in_html(document) if start <= q[0] < end]
+    if by_text and (not reply or _signature_in(document, by_text[0][0], end)):  # a signature is below the user's own text
+        quotes = []
+    else:
+        quotes = marked or by_text
+    k = 0
+    while (i := _quote_line(lines[k:])) is not None and re.match(_WROTE, lines[k + i].translate(_PLAIN).strip()):
+        k += i + 1
+    if i is not None:
+        sender = next((j for j in range(k + i, len(lines)) if _sender_line(lines[j].translate(_PLAIN))), k + i)
+        if not marked or starts[sender] < marked[0][0]:
+            # Headers with no element for them, in a new message too: a pasted block too many can be seen, `kept`
+            # names it and `whole` replaces it, but the message a reply is about would be gone.
+            marked, by_text, quotes = [], [], [(starts[k + i], len(document))]
+    differs = False  # what `new` had of them, and was left out
+    for a, b in quotes:
+        its, theirs, regions = text(a, b), _linked(document[a:b]), quotes_in_html(new, marked=True)
+        said, places = _text_lines(new)
+        said = [_squeezed(x) for x in said]
+        same = next(((x, y) for x, y in regions if _linked(new[x:y]) == theirs
+                     and [z for z in said[bisect_left(places, x):bisect_left(places, y)] if z] == its), None)
+        found = None if same else _repeated(said, its, [bisect_left(places, x) for x, _ in regions])
+        if same:
+            cut, after = same
+        elif found:
+            first, last, other = found
+            cut, goes_on = places[first], last
+            if marked and b == len(document):
+                last = len(said) - 1  # nothing of the user's own is below it
+            last = max([last, *(bisect_left(places, y) - 1 for x, y in regions if x <= cut < y)])
+            after = places[last + 1] if last + 1 < len(said) else len(new)
+            if not marked or b < len(document):  # a picture below it is the caller's
+                after = next((x for x, y in _content(new, places[last], after) if _image_sources(new[x:y]) - theirs), after)
+            differs = differs or other or any(said[goes_on + 1:last + 1]) or not _linked(new[cut:after]) <= theirs
+            after = _with_tags(new, places[last], after)
+        else:
+            continue
+        cut = _with_tags(new, 0, cut)
+        if _content(new, after, len(new)):  # the empty line above it is one between two texts now
+            new = _without(new, cut, after)
+        else:
+            new = _without(new, _own_end(new, 0, cut), len(new))
+    own: list[tuple[int, int]] = []  # the user's part above, between and below those that stay
+    signed, at = False, start
+    for a, b in [*((a, min(b, end)) for a, b in quotes), (end, end)]:
+        a = _with_tags(document, at, a) if a < end else end
+        sig = None if signed else _signature_in(document, at, a, signatures)
+        if sig:
+            signed = True
+            again = _signature_again(new, "".join(text(*sig)), document[slice(*sig)])
+            if again:
+                differs = differs or again[2]
+                new = _without(new, _own_end(new, 0, _with_tags(new, 0, again[0])), again[1])
+        own += [(at, sig[0]), (sig[1], a)] if sig else [(at, a)]
+        at = b
+    filled = [bool(_content(document, a, b)) for a, b in own]
+    there = filled.index(True) if any(filled) else 0
+    for i in reversed(range(len(own))):
+        a, b = own[i][0], _own_end(document, *own[i])
+        if a < b or i == there:
+            document = _without(document, a, b, new if i == there else "")
+    if styles:
+        head = re.search(r"</head\s*>", document[:start], re.IGNORECASE)
+        document = document[:head.start()] + styles + document[head.start():] if head else styles + document
+    notes = []
+    if sum(filled) > 1:
+        notes.append("The user had text in more than one place, above and below the signature or the quoted message: the "
+                     "new one took the place of all of it.")
+    if quotes and not any(filled):
+        notes.append("There was no text of the user's own above or below the quoted message, so the new one was put on "
+                     "top. Anything written inside the quoted message is still there.")
+    if differs:
+        notes.append("What `body` had of the signature or the quoted message was not the same as in the draft and was left "
+                     "out: the draft's own stays. `edits` changes words in it, and `whole` replaces everything.")
+    if quotes and any(re.match(_WROTE, x.translate(_PLAIN).strip()) for x in lines if by_text):
+        notes.append("The quoted message was told only by its line \"On ... wrote:\". If that was the user's own text, `whole` "
+                     "replaces it.")
+    rest = [x for x in map(_squeezed, _text_lines(new)[0]) if x]
+    for its in (text(a, b) for a, b in quotes):
+        if {*zip(rest, rest[1:], rest[2:])} & {*zip(its, its[1:], its[2:])} or any(x in rest and x.endswith(":") for x in its[:1]):
+            notes.append("`body` has lines that are in the quoted message too. That one stays by itself, so check that it is "
+                         "not in the draft twice.")
+            break
+    if reply and not quotes and not by_text:
+        notes.append("This draft is a reply or a forward, and no quoted message was found in it. If it had one, in a form "
+                     "this server does not know, the new text took its place too: check the draft, and make it again if the "
+                     "original is missing.")
+    if by_text and not quotes and not _repeated([_squeezed(x) for x in _text_lines(new)[0]], text(*by_text[0])):
+        notes.append("The text that was replaced had an earlier message in it, which counted as one the user cites: if it "
+                     "was the original, make the draft again.")
+    return document, ["signature"] * signed + ["quoted message"] * bool(quotes), " ".join(notes) or None
 
 
 def how_well(query: str, person: dict) -> int:
