@@ -38,6 +38,12 @@ def test_nothing_in_deleted_items_is_deleted_again(tool, message_class):
         assert item.deleted == (folder == "Drafts")
 
 
+def test_a_folder_outlook_cant_read_does_not_stop_a_delete():
+    b = object.__new__(WinBackend)
+    b._in_deleted = lambda folder: (_ for _ in ()).throw(RuntimeError("no access"))
+    b._not_deleted(NS(Parent=None))
+
+
 def test_mac_does_not_delete_a_draft_in_deleted_items_again():
     pytest.importorskip("appscript")
     from ms_outlook_mcp.backend.mac import MacBackend

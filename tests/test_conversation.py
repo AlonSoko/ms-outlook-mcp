@@ -65,6 +65,7 @@ def test_topic_drops_reply_and_forward_prefixes(subject, expected):
         "Rates\nFrom: 17 Dec\nTo: 24 Dec\nPrice: 1,200 for 2026",
         "Flight details\nFrom: Tel Aviv\nTo: Paris\nDate: 17 Dec 2026 10:30\nConfirmed",
         "Hi\n-- Route --\nFrom: A\nTo: B\nSeat: 12",
+        "Hi\n-- Route --\nFrom: A\nTo: B\nCost: 1.25 in 2026\nSeat: 12",
         "Hi\n--- People ---\nHost: Ben <ben@x.com>\nRoom: 2",
         "Hi\n-------- Agenda --------\nTime: 10:30\nRoom: 2\nHost: Ben",
         "Join us\n________________________________\nMicrosoft Teams meeting\nMeeting ID: 123 456",
