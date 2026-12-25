@@ -1,6 +1,7 @@
-"""The script that stops Outlook's security prompts (offline/win/outlook-prompts).
+"""The script that stops Outlook's security prompts (offline/win/outlook-prompts),
+and that the bundle's scripts run from any folder.
 
-It sets policies, which needs an administrator and changes the computer. So
+The first sets policies, which needs an administrator and changes the computer. So
 the tests that set and remove them run only on GitHub's own Windows machines,
 which are thrown away afterwards and run as administrator; elsewhere only what
 changes nothing runs. Checked by hand only: what Outlook makes of the policies,
@@ -9,6 +10,7 @@ and starting itself again through the UAC prompt, which no test can answer.
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,13 +30,18 @@ throwaway = pytest.mark.skipif(sys.platform != "win32" or os.environ.get("RUNNER
                                reason="sets policies: only on GitHub's own Windows machines")
 
 
+def load_build():
+    spec = importlib.util.spec_from_file_location("build", OFFLINE / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    return build
+
+
 def test_the_bundles_copies_say_the_same(tmp_path):
     """build.py fills templates and refuses a leftover @NAME@; these have none.
     Plain ASCII: Windows PowerShell reads a file without a BOM in the system's
     code page."""
-    spec = importlib.util.spec_from_file_location("build", OFFLINE / "build.py")
-    build = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(build)
+    build = load_build()
     for script in SCRIPTS:
         build.fill(script, tmp_path / script.name, {}, crlf=True)
         made = (tmp_path / script.name).read_bytes()
@@ -42,8 +49,54 @@ def test_the_bundles_copies_say_the_same(tmp_path):
         assert made.replace(b"\r\n", b"\n") == script.read_bytes().replace(b"\r\n", b"\n")
 
 
+def test_the_launchers_can_stand_in_any_folder():
+    """Read from their text, since they run on Windows only (the next test runs them)."""
+    for name in ("run.cmd.in", "check.cmd.in", "outlook-prompts.cmd"):
+        script = (OFFLINE / "win" / name).read_text(encoding="utf-8")
+        assert script.index("setlocal DisableDelayedExpansion\n") < script.index("%~dp0"), name
+        for line in script.splitlines():
+            assert not re.search(r"%~dp0|%HERE%", re.sub(r'"[^"]*"', "", line)), f"{name}: {line} (not in quotes)"
+    # cmd takes the quotes off "C:\R & D\..." when it stands right after /c.
+    for name in ("win/README.txt.in", "smoke.py"):
+        text = (OFFLINE / name).read_text(encoding="utf-8")
+        starts = re.findall(r'(?:cmd /c |"/c", )(\S+)', text)
+        assert len(starts) == 2 and {s.strip('",') for s in starts} == {"call"}, name
+
+
+@pytest.fixture
+def odd_folder(tmp_path):
+    """The bundle's scripts in a folder whose name cmd could trip over.
+    `python` in it leads to this Python."""
+    import _winapi
+
+    folder = tmp_path / "Tools (x86)" / "a b & c!"
+    folder.mkdir(parents=True)
+    build = load_build()
+    values = {"@NAME@": "x", "@MODULE@": "not_there"}
+    for script in ("run.cmd.in", "check.cmd.in", *(s.name for s in SCRIPTS)):
+        build.fill(OFFLINE / "win" / script, folder / script.removesuffix(".in"), values, crlf=True)
+    (folder / "check.py").write_text("print('check.py ran')", encoding="utf-8")
+    _winapi.CreateJunction(sys.base_prefix, str(folder / "python"))
+    yield folder
+    os.rmdir(folder / "python")  # the link alone
+
+
+@windows
+@pytest.mark.parametrize("by_path", [True, False])
+@pytest.mark.parametrize("script, args, says", [
+    ("run.cmd", [], "No module named 'not_there'"), ("check.cmd", [], "check.py ran"),
+    ("outlook-prompts.cmd", ["-Status"], "AdminSecurityMode")])
+def test_a_launcher_runs_in_a_folder_with_an_odd_name(odd_folder, script, args, says, by_path):
+    """By its path, as a client starts it; and in its folder, from a cmd with
+    delayed expansion on, which takes a ! for its own."""
+    start = ["/c", "call", str(odd_folder / script)] if by_path else ["/v:on", "/c", f".\\{script}"]
+    done = subprocess.run(["cmd", *start, *args], cwd=None if by_path else odd_folder, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=60)
+    assert says in done.stdout + done.stderr, done.stdout + done.stderr
+
+
 def run(*args):
-    return subprocess.run(["cmd", "/c", str(SCRIPTS[0]), *args], stdin=subprocess.DEVNULL,
+    return subprocess.run(["cmd", "/c", "call", str(SCRIPTS[0]), *args], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=60)
 
 

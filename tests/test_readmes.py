@@ -189,3 +189,57 @@ def test_each_gives_the_real_number_of_tools(lang):
     assert counts == [str(len(TOOLS))] * 2
     unmarked = re.findall(rf"(?<!-->)\b{len(TOOLS)}\b(?!<!--)", outside_code(text(lang)))
     assert not unmarked, f"{READMES[lang]} gives the tool count without markers"
+
+
+@pytest.mark.parametrize("lang", sorted(READMES))
+def test_the_status_names_no_version(lang):
+    """It said 0.4.x up to 0.9.7. The badge above it shows the version."""
+    # The quoted lines with a bold start: the first is the warning, in English "Not a Microsoft product".
+    quoted = re.findall(r"^> \*\*.*$", text(lang), re.MULTILINE)
+    assert len(quoted) == 2, quoted
+    assert not re.search(r"\d", quoted[1]), f"{READMES[lang]}: {quoted[1]}"
+
+
+def _windows_only(lang):
+    """The features the section on the platforms lists as Windows only."""
+    section = re.search(r"^## 🍎.*?(?=^## )", text(lang), re.MULTILINE | re.DOTALL)[0]
+    return re.findall(r"^- (.*)$", section, re.MULTILINE)
+
+
+@pytest.mark.parametrize("lang", TRANSLATIONS)
+def test_each_lists_the_same_windows_only_features(lang):
+    """One line for each, naming the same arguments and file types."""
+    def names(line):
+        return sorted(re.findall(r"`\w+`|\.msg|\.eml|(?<!\w)default(?!\w)", line))
+    assert [names(line) for line in _windows_only(lang)] == [names(line) for line in _windows_only("en")]
+
+
+# A word of the English line that covers each tool and argument the Mac refuses.
+COVERED_BY = {
+    "meetings with attendees": ["outlook_send_meeting", "outlook_cancel_meeting", "attendees", "optional_attendees", "rooms",
+                                "address_book_only", "add_attendees", "remove_attendees"],
+    "recurring event": ["recurrence"],
+    "Deleted events": ["outlook_list_deleted_events", "outlook_restore_event", "permanent"],
+    "`owner`": ["owner"],
+    "`working_elsewhere`": ["show_as"],
+    "Rules": ["outlook_list_rules", "outlook_create_rule", "outlook_update_rule", "outlook_enable_rule", "outlook_delete_rule"],
+    "room list": ["outlook_list_rooms"],
+    "Delayed delivery": ["send_at", "cancel_delay"],
+    "receipts": ["read_receipt", "delivery_receipt"],
+    "sensitivity": ["sensitivity"],
+    "`signature` \"default\"": ["signature"],
+    ".msg": ["format"],
+    "`percent_complete`": ["percent_complete"],
+}
+
+
+def test_the_windows_only_list_has_every_tool_and_argument_that_says_so():
+    """test_platforms.py checks that the descriptions say it where the Mac refuses."""
+    from ms_outlook_mcp.tools import TOOLS
+
+    said = {t.name for t in TOOLS.values() if "Windows only" in " ".join(t.description.split())}
+    said |= {name for t in TOOLS.values() for name, field in t.params.model_fields.items()
+             if "Windows only" in (field.description or "")}
+    assert said == {name for names in COVERED_BY.values() for name in names}
+    listed = "\n".join(_windows_only("en"))
+    assert not [words for words in COVERED_BY if words not in listed]

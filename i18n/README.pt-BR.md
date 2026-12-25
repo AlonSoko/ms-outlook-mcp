@@ -31,7 +31,7 @@
 
 Um servidor MCP (Model Context Protocol) que dá a agentes de IA o programa Outlook aberto no seu computador: o Outlook clássico no Windows, pelo seu modelo de objetos COM, e o Outlook legado no macOS, via AppleScript. Ele nunca fala diretamente com o Exchange, o Microsoft 365 ou qualquer servidor de e-mail, não precisa de registro de app, chave de API nem consentimento de administrador, e alcança exatamente o que o seu Outlook conectado alcança: a sua caixa de correio, caixas de correio compartilhadas, arquivos PST e o catálogo de endereços da organização.
 
-> **Status:** 0.4.x. E-mail, calendário, pessoas, tarefas e configurações da caixa de correio funcionam nas duas plataformas; quando o Outlook de uma plataforma não consegue fazer algo, a ferramenta avisa.
+> **Status:** E-mail, calendário, pessoas, tarefas e configurações da caixa de correio funcionam nas duas plataformas; quando o Outlook de uma plataforma não consegue fazer algo, a ferramenta avisa.
 
 ## 🎬 Demonstração
 
@@ -271,9 +271,13 @@ O Outlook protege a sua automação contra programas em que não confia. Um avis
 As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas. O Outlook legado para Mac dá aos scripts menos do que o Outlook clássico no Windows, então isto é só para Windows, e no Mac a ferramenta avisa:
 
 - Criar, alterar ou cancelar reuniões com participantes (o Mac responde a convites, mantém os próprios compromissos e lê a disponibilidade)
-- Alterar ou excluir uma única ocorrência de uma série (o Mac lista e lê cada uma, e altera a série inteira)
-- Regras, a lista de salas, e o cargo, os telefones, o gerente e os subordinados de uma pessoa
-- Entrega atrasada, confirmações e confidencialidade nos rascunhos
+- Criar um evento recorrente, e alterar ou excluir uma única ocorrência de uma série (o Mac lista e lê cada uma, e altera a série inteira)
+- Eventos excluídos: listar, devolver um a um calendário ou remover de vez
+- O calendário de outra pessoa pelo nome ou endereço (`owner`), e o status `working_elsewhere`
+- Regras, a lista de salas, os destinatários recentes do Outlook, e o cargo, os telefones, o gerente e os subordinados de uma pessoa
+- Entrega atrasada, confirmações e confidencialidade nos rascunhos, e o valor "default" de `signature` (no Mac, a assinatura é pedida pelo nome)
+- Salvar uma mensagem como .msg (o Mac salva .eml) e ler um arquivo .msg anexado
+- A porcentagem concluída de uma tarefa (`percent_complete`; o Mac só distingue concluída ou não)
 
 A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá aos scripts nenhum meio que funcione para chegar a ela, então lá as ferramentas avisam. No Mac, categorias e assinaturas pertencem ao app, não a uma conta.
 

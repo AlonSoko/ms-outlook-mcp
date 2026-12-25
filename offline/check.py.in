@@ -6,6 +6,9 @@ import sysconfig
 import sys
 
 problems = []
+# Redirected to a file on Windows, the output is in the system's code page: a
+# letter it doesn't have (in a folder's name, say) is written as an escape.
+sys.stdout.reconfigure(errors="backslashreplace")
 
 
 def step(label, run, required=True):

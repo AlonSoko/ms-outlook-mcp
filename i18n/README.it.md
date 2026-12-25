@@ -31,7 +31,7 @@
 
 Un server MCP (Model Context Protocol) che mette a disposizione degli agenti di IA il programma Outlook aperto sul tuo computer: Outlook classico su Windows tramite il suo modello a oggetti COM, e Outlook legacy su macOS tramite AppleScript. Non comunica mai direttamente con Exchange, Microsoft 365 o altri server di posta, non richiede registrazioni di app, chiavi API né il consenso di un amministratore, e raggiunge esattamente ciò che raggiunge il tuo Outlook con l'accesso eseguito: la tua cassetta postale, le cassette postali condivise, i file PST e la rubrica dell'organizzazione.
 
-> **Stato:** 0.4.x. Posta, calendario, persone, attività e impostazioni della cassetta postale funzionano su entrambe le piattaforme; quando l'Outlook di una piattaforma non può fare qualcosa, lo strumento lo segnala.
+> **Stato:** Posta, calendario, persone, attività e impostazioni della cassetta postale funzionano su entrambe le piattaforme; quando l'Outlook di una piattaforma non può fare qualcosa, lo strumento lo segnala.
 
 ## 🎬 Demo
 
@@ -271,9 +271,13 @@ Outlook protegge la propria automazione dai programmi di cui non si fida. Un avv
 Gli strumenti, i loro argomenti e le loro risposte sono gli stessi su entrambe le piattaforme. Outlook legacy per Mac offre agli script meno possibilità di Outlook classico su Windows, quindi le funzioni seguenti sono solo per Windows, e sul Mac lo strumento lo segnala:
 
 - Creare, modificare o annullare riunioni con partecipanti (il Mac risponde agli inviti, gestisce i propri appuntamenti e legge la disponibilità)
-- Modificare o eliminare una singola occorrenza di una serie (il Mac elenca e legge ognuna, e modifica l'intera serie)
-- Le regole, l'elenco delle sale, e la qualifica, i numeri di telefono, il responsabile e i collaboratori diretti di una persona
-- Il recapito ritardato, le conferme e il livello di riservatezza nelle bozze
+- Creare un evento ricorrente, e modificare o eliminare una singola occorrenza di una serie (il Mac elenca e legge ognuna, e modifica l'intera serie)
+- Gli eventi eliminati: elencarli, rimetterne uno in un calendario o toglierlo per sempre
+- Il calendario di un'altra persona dal nome o dall'indirizzo (`owner`), e lo stato `working_elsewhere`
+- Le regole, l'elenco delle sale, i destinatari recenti di Outlook, e la qualifica, i numeri di telefono, il responsabile e i collaboratori diretti di una persona
+- Il recapito ritardato, le conferme e il livello di riservatezza nelle bozze, e il valore "default" di `signature` (sul Mac la firma si indica per nome)
+- Salvare un messaggio come .msg (il Mac salva .eml) e leggere un file .msg allegato
+- La percentuale di completamento di un'attività (`percent_complete`; il Mac distingue solo completata o no)
 
 Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli script alcun modo funzionante per gestirlo, quindi lì gli strumenti lo segnalano. Sul Mac, categorie e firme appartengono all'app, non a un singolo account.
 

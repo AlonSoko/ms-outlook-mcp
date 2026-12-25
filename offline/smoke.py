@@ -22,8 +22,8 @@ from mcp.client.stdio import stdio_client
 
 async def main(bundle: Path):
     name = next(bundle.glob("run-*")).stem.removeprefix("run-")
-    if sys.platform == "win32":
-        server = StdioServerParameters(command="cmd", args=["/c", str(bundle / f"run-{name}.cmd")])
+    if sys.platform == "win32":  # with "call", as README.txt says
+        server = StdioServerParameters(command="cmd", args=["/c", "call", str(bundle / f"run-{name}.cmd")])
     else:
         server = StdioServerParameters(command=str(bundle / f"run-{name}.sh"))
     async with stdio_client(server) as (read, write):
@@ -53,7 +53,7 @@ async def main(bundle: Path):
     elif info.version != installed:
         problems.append(f"the server says version {info.version!r}; the bundle holds {installed}")
     if sys.platform == "win32":  # the script that stops Outlook's prompts; -Status changes nothing
-        shown = subprocess.run(["cmd", "/c", str(bundle / "outlook-prompts.cmd"), "-Status"],
+        shown = subprocess.run(["cmd", "/c", "call", str(bundle / "outlook-prompts.cmd"), "-Status"],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
         print(f"outlook-prompts: exit {shown.returncode}")
         if shown.returncode or "AdminSecurityMode" not in shown.stdout:

@@ -43,6 +43,17 @@ logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 logger = logging.getLogger("ms-outlook-mcp")
 
+# Said first in catalog mode: the client sees only these three tools, and the
+# rest of the instructions name the others.
+CATALOG_INSTRUCTIONS = """\
+Three tools reach all the others. Call outlook_describe() for the list of
+Outlook tools, outlook_describe(names) for the arguments of the ones you need,
+and run them with outlook_run, or several in order with outlook_run_steps.
+Wherever these instructions name another tool, run it that way. Messages moved
+or deleted are counted over all the steps of one run.
+
+"""
+
 INSTRUCTIONS = """\
 Drives the Outlook program open on this computer (classic Outlook on Windows,
 legacy Outlook on macOS). It never sends mail unless the server was started
@@ -80,8 +91,8 @@ them from Outlook.
 7. Moving or deleting many messages: run outlook_move_messages or
    outlook_delete_messages with dry_run first, show the user what would go,
    and only with their yes call again with confirmed_count. More than 10 at
-   once is refused without it, also split over the steps of one run, in a
-   folder you delete, or by a rule with run_now.
+   once is refused without it, also in a folder you delete, or by a rule with
+   run_now.
 
 ## Calendar, people, settings
 
@@ -233,7 +244,8 @@ def tool_mode(mode: str | None = None) -> str:
 
 def build(mode: str | None = None) -> Server:
     mode = tool_mode(mode)
-    server = OutlookServer("outlook", instructions=INSTRUCTIONS)
+    server = OutlookServer("outlook", instructions=INSTRUCTIONS if mode == "full"
+                           else CATALOG_INSTRUCTIONS + INSTRUCTIONS)
     # The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
     # argument, so it is set where both lines keep it: on the low-level server.
     (getattr(server, "_lowlevel_server", None) or server._mcp_server).version = __version__
@@ -320,6 +332,18 @@ def _direct(name: str, model: type[Params]):
     return handler
 
 
+def print_json(result: Any) -> None:
+    """Redirected to a file or a pipe on Windows, the output is in the system's
+    code page, which has no letters for many a mailbox's name. Then they are
+    written as \\u escapes, which is the same JSON."""
+    text = json.dumps(result, indent=2, ensure_ascii=False)
+    try:
+        text.encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(result, indent=2)
+    print(text)
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
         print(f"ms-outlook-mcp {__version__}")
@@ -327,7 +351,7 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "--check":
         # A quick look without an MCP client: status as JSON, or the error.
         try:
-            print(json.dumps(call("outlook_get_status", {}), indent=2, ensure_ascii=False))
+            print_json(call("outlook_get_status", {}))
         except OutlookError as exc:
             print(f"error: {exc}", file=sys.stderr)
             raise SystemExit(1) from None

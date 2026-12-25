@@ -1,6 +1,7 @@
 @echo off
 rem Starts the @NAME@ server from this folder. An MCP client runs this
 rem file; it talks over stdin and stdout, so it prints nothing of its own.
-setlocal
+rem With delayed expansion on, a ! in the folder's name would be lost.
+setlocal DisableDelayedExpansion
 set "HERE=%~dp0"
 "%HERE%python\python.exe" -I -c "from @MODULE@.server import main; main()"

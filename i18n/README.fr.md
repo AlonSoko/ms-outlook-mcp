@@ -31,7 +31,7 @@
 
 Un serveur MCP (Model Context Protocol) qui donne aux agents IA accès au programme Outlook ouvert sur votre ordinateur : Outlook classique sous Windows via son modèle objet COM, et Outlook hérité sous macOS via AppleScript. Il ne communique jamais lui-même avec Exchange, Microsoft 365 ni aucun serveur de messagerie, ne demande ni inscription d'application, ni clé d'API, ni consentement administrateur, et atteint exactement ce qu'atteint votre Outlook connecté : votre boîte aux lettres, les boîtes aux lettres partagées, les fichiers PST et le carnet d'adresses de l'organisation.
 
-> **Statut :** 0.4.x. La messagerie, le calendrier, les contacts, les tâches et les paramètres de la boîte aux lettres fonctionnent sur les deux plateformes ; lorsque l'Outlook d'une plateforme ne sait pas faire quelque chose, l'outil le signale.
+> **Statut :** La messagerie, le calendrier, les contacts, les tâches et les paramètres de la boîte aux lettres fonctionnent sur les deux plateformes ; lorsque l'Outlook d'une plateforme ne sait pas faire quelque chose, l'outil le signale.
 
 ## 🎬 Démo
 
@@ -271,9 +271,13 @@ Outlook protège son interface de script contre les programmes auxquels il ne fa
 Les outils, leurs arguments et leurs réponses sont les mêmes sur les deux plateformes. Outlook hérité pour Mac offre moins aux scripts qu'Outlook classique sous Windows ; ce qui suit est donc réservé à Windows, et l'outil le signale sur Mac :
 
 - Créer, modifier ou annuler des réunions avec participants (le Mac répond aux invitations, gère ses propres rendez-vous et lit les disponibilités)
-- Modifier ou supprimer une seule occurrence d'une série (le Mac liste et lit chacune, et modifie la série entière)
-- Les règles, la liste des salles, ainsi que la fonction, les téléphones, le responsable et les collaborateurs directs d'une personne
-- La remise différée, les accusés et le niveau de confidentialité sur les brouillons
+- Créer un événement périodique, et modifier ou supprimer une seule occurrence d'une série (le Mac liste et lit chacune, et modifie la série entière)
+- Les événements supprimés : les lister, en remettre un dans un calendrier ou le retirer définitivement
+- Le calendrier d'une autre personne par son nom ou son adresse (`owner`), et l'état `working_elsewhere`
+- Les règles, la liste des salles, les destinataires récents d'Outlook, ainsi que la fonction, les téléphones, le responsable et les collaborateurs directs d'une personne
+- La remise différée, les accusés et le niveau de confidentialité sur les brouillons, et la valeur « default » de `signature` (sur Mac, la signature se demande par son nom)
+- Enregistrer un message en .msg (le Mac enregistre en .eml) et lire un fichier .msg joint
+- Le pourcentage d'avancement d'une tâche (`percent_complete` ; le Mac ne distingue que terminée ou non)
 
 L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre aux scripts aucun moyen fiable d'y accéder, et les outils le signalent donc sur cette plateforme. Sur Mac, les catégories et les signatures appartiennent à l'application, pas à un compte.
 
