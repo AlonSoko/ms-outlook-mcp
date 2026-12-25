@@ -488,5 +488,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   Once the removal is saved, Outlook tells them nothing; putting them back,
   saving, opening the item afresh, and removing and sending does. When the
   only attendee is removed, no one is told.
+- Outlook puts no mark on an attendee that tells one invited from one only
+  added. `PidLidOwnerCriticalChange` of the meeting is the time it was last
+  sent, from a program or from its window; saving does not change it.
 - A named property set on a meeting stays on the organizer's copy: it is not
   on the requests in Sent Items.

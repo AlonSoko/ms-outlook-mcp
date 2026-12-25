@@ -45,6 +45,11 @@ PROP_FINVITED = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-0
 # Ours, on a meeting: who was taken off it since it was last sent, so that
 # send_meeting can tell them. It stays on the organizer's copy.
 PROP_REMOVED = "http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C000-000000000046}/ms-outlook-mcp-removed"
+# Who was added since then, after the time of that sending: never invited, so
+# taking them off again tells them nothing.
+PROP_ADDED = PROP_REMOVED.replace("-removed", "-added")
+# PidLidOwnerCriticalChange: when the organizer last sent the meeting.
+PROP_LAST_SENT = "http://schemas.microsoft.com/mapi/id/{6ED8DA90-450B-101B-98DA-00AA003F1305}/001A0040"
 ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal", 5: "notes", 6: "mail"}
 STORE_KINDS = {0: "mailbox", 1: "shared mailbox", 2: "public folders", 3: "local file", 4: "additional mailbox"}
 CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offline"}
@@ -1523,12 +1528,12 @@ class WinBackend:
                                "nothing was changed. Delete the series and create it anew.")
         start = com_time(p.start).replace(tzinfo=None) if p.start else first
         if start.date() != first.date():
-            raise OutlookError(f"For a whole series only the time of day can change, so `start` keeps the date of its "
-                               f"first event, {first:%Y-%m-%d}; nothing was changed. To move one occurrence, use its own id.")
+            raise OutlookError(f"For a whole series only the time of day can change, so `start` keeps the date the series "
+                               f"starts on, {first:%Y-%m-%d}; nothing was changed. To move one occurrence, use its own id.")
         end = com_time(p.end).replace(tzinfo=None) if p.end else start + dt.timedelta(minutes=length)
         minutes = int((end - start).total_seconds() // 60)
         if not 0 < minutes <= max(1440, length):
-            raise OutlookError(f"`end` must be after `start` and within a day of it. The first event of the series starts "
+            raise OutlookError(f"`end` must be after `start` and within a day of it. The series starts "
                                f"{start:%Y-%m-%dT%H:%M}; nothing was changed.")
         if (start, minutes) == (first, length):
             return None
@@ -1671,8 +1676,8 @@ class WinBackend:
                 raise OutlookError(f"{who!r} is not an attendee; nothing was changed.")
             gone.append(idx[0])
         gone = sorted(set(gone), reverse=True)  # from the end, so the others keep their place
-        sent = bool(gone) and self._was_sent(a)
-        if sent and len(gone) == a.Recipients.Count and not adding:
+        sent = bool(gone or adding) and self._was_sent(a)
+        if sent and gone and len(gone) == a.Recipients.Count and not adding:
             raise OutlookError("That leaves no one in a meeting whose invitations were sent, and Outlook would tell "
                                "no one; nothing was changed. outlook_cancel_meeting cancels it and tells them.")
         if p.address_book_only:
@@ -1694,11 +1699,20 @@ class WinBackend:
         if adding:
             a.MeetingStatus = 1
             self._add_attendees(a, adding, 1)
-        untold = [self._person(a.Recipients.Item(i)) for i in gone] if sent else []
+        untold = []
+        if sent:
+            added = self._added(a)
+            untold = [x for x in (self._person(a.Recipients.Item(i)) for i in gone) if self._key(x) not in added]
         for i in gone:
             a.Recipients.Remove(i)
         if untold:
-            self._set_removed(a, [*self._removed(a), *(x["email"] or x["name"] for x in untold)])
+            self._set_removed(a, [*self._removed(a), *map(self._key, untold)])
+        if sent and adding:
+            count = a.Recipients.Count
+            new = [a.Recipients.Item(i) for i in range(count - len(adding) + 1, count + 1)]  # the last ones
+            for r in new:
+                r.Resolve()  # its address, which is how it is known later
+            self._set_added(a, [*added, *(self._key(self._person(r)) for r in new)])
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
@@ -1725,11 +1739,35 @@ class WinBackend:
     def _set_removed(a, who: list[str]) -> None:
         a.PropertyAccessor.SetProperty(PROP_REMOVED, "\n".join(dict.fromkeys(who)))
 
-    def _at(self, a, who: str) -> list[int]:
-        """The places of an attendee in a meeting, the last one first."""
-        return [i for i in range(a.Recipients.Count, 0, -1)
-                if who.casefold() in (str(self._person(a.Recipients.Item(i))["email"]).casefold(),
-                                      str(a.Recipients.Item(i).Name).casefold())]
+    @staticmethod
+    def _key(person: dict[str, Any]) -> str:
+        return (person["email"] or person["name"]).casefold()
+
+    @staticmethod
+    def _last_sent(a) -> str | None:
+        try:
+            return str(a.PropertyAccessor.GetProperty(PROP_LAST_SENT))
+        except Exception:  # noqa: BLE001 - not there
+            return None
+
+    def _added(self, a) -> list[str]:
+        """Who was added since the meeting was last sent, from here or from
+        Outlook's window."""
+        try:
+            when, *who = str(a.PropertyAccessor.GetProperty(PROP_ADDED)).split("\n")
+        except Exception:  # noqa: BLE001 - not there: no one
+            return []
+        return who if when == self._last_sent(a) else []
+
+    def _set_added(self, a, who: list[str]) -> None:
+        when = self._last_sent(a)
+        if when is not None:
+            a.PropertyAccessor.SetProperty(PROP_ADDED, "\n".join([when, *dict.fromkeys(who)]))
+
+    def _at(self, a, who: str) -> int:
+        """The place of an attendee in a meeting, 0 if not there."""
+        return next((i for i in range(a.Recipients.Count, 0, -1)
+                     if self._key(self._person(a.Recipients.Item(i))) == who.casefold()), 0)
 
     def _afresh(self, id: str):
         """Your event, opened anew: Outlook keeps one copy while anything here
@@ -1739,22 +1777,26 @@ class WinBackend:
         gc.collect()
         return self._own(id)
 
-    def _put_back(self, id: str, removed: list[str]) -> list[str]:
+    def _not_there(self, id: str, removed: list[str]) -> list[str]:
+        """Those removed who were not invited again since."""
+        a = self._afresh(id)
+        return [x for x in removed if not self._at(a, x)]
+
+    def _put_back(self, id: str, who: list[str]) -> None:
         """Make those removed attendees again, and save."""
         a = self._afresh(id)
-        who = [x for x in removed if not self._at(a, x)]  # not those invited again since
         for x in who:
             r = a.Recipients.Add(x)
             r.Type = 1
             r.Resolve()
         self._set_removed(a, [])
         a.Save()
-        return who
 
     def _take_off(self, id: str, who: list[str], send: bool) -> None:
         a = self._afresh(id)
         for x in who:
-            for i in self._at(a, x):
+            i = self._at(a, x)
+            if i:
                 a.Recipients.Remove(i)
         if send:
             a.Send()  # only to those just taken off, as a cancellation
@@ -1766,18 +1808,21 @@ class WinBackend:
         """Send a cancellation to those update_event took off the meeting. Once
         that was saved, Outlook sends them nothing by itself, so they are put
         back, saved, and taken off again in the same step as the sending."""
+        who: list[str] = []
         try:
-            who = self._put_back(id, removed)
+            who = self._not_there(id, removed)
+            self._put_back(id, who)
             if who:
                 self._take_off(id, who, send=True)
             return {"told_removed": who} if who else {}
         except Exception as exc:  # noqa: BLE001 - the meeting itself is sent: say what was not
             why = str(exc)
         try:
-            self._take_off(id, removed, send=False)
+            if who:
+                self._take_off(id, who, send=False)
         except Exception:  # noqa: BLE001 - said below
             why += " They may be attendees again: check the meeting."
-        return {"removed_not_told": removed, "removed_not_told_reason": why}
+        return {"removed_not_told": who or removed, "removed_not_told_reason": why}
 
     def send_meeting(self, id: str) -> dict[str, Any]:
         a = self._own(id)
