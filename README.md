@@ -218,7 +218,7 @@ Events in a range (each occurrence on its own on Windows), a shared mailbox's ca
 
 ### 🧹 Bulk changes, safely
 
-Mark read, flag, categorize, move and delete take up to 100 messages a call and answer per message. Move and delete take `dry_run` to list what each id is without changing anything, and more than 10 at once need `confirmed_count`, the number the user agreed to after seeing the list. Delete moves to Deleted Items and refuses what is already there, since that would be permanent.
+Mark read, flag, categorize, move and delete take up to 100 messages a call and answer per message. Move and delete take `dry_run` to list what each id is without changing anything, and more than 10 at once need `confirmed_count`, the number the user agreed to after seeing the list. That also counts moves and deletes over all the steps of one run, the messages in a folder to delete, and the Inbox when a new rule that moves or deletes runs over it. Delete moves to Deleted Items and refuses what is already there, since that would be permanent.
 
 ## ⚙️ Settings
 
@@ -228,7 +228,7 @@ Environment variables for the server:
 |---|---|
 | `OUTLOOK_MCP_ALLOW_SEND=1` | Lets the server send mail, meeting invitations, updates, cancellations and answers. Off by default: the server then makes drafts and saves meetings, and you send them from Outlook. |
 | `OUTLOOK_TOOL_MODE=full` | Lists every tool by itself instead of the three catalog tools. |
-| `OUTLOOK_MCP_CONFIRM_OVER=10` | How many messages one move or delete may take before it needs `confirmed_count`. 0 asks every time. |
+| `OUTLOOK_MCP_CONFIRM_OVER=10` | How many messages one move or delete, or one run of steps, may take before it needs `confirmed_count`. 0 asks every time. |
 | `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` | Windows: lets `outlook_delete_event` with `permanent` remove an event already in Deleted Items. Off by default: nothing is deleted for good. |
 
 ### The tool list: catalog mode

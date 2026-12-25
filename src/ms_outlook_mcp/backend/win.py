@@ -755,7 +755,7 @@ class WinBackend:
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
                         event: bool = False) -> dict[str, Any]:
-        from . import target_path
+        from . import replacing, target_path
         m = self._appointment(id) if event else self._item(id)
         count = m.Attachments.Count
         if index > count:
@@ -767,26 +767,32 @@ class WinBackend:
         else:
             name = a.FileName
         path = target_path(directory, name, overwrite)
-        a.SaveAsFile(path)
+        with replacing(path):
+            a.SaveAsFile(path)
         import os
         return {"path": path, "size": os.path.getsize(path)}
 
     def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]:
         import os
-        import tempfile
-        from . import target_path
+        from . import replacing, target_path
         if fmt == "eml":
             raise OutlookError("Outlook for Windows cannot write .eml; save as msg (Outlook's own, "
                                "which it opens again) or pdf.")
         m = self._item(id)
         subject = (m.Subject or "").strip() or "message"
         path = target_path(directory, f"{subject}.{fmt}", overwrite)
-        if os.path.exists(path):
-            os.remove(path)  # overwrite: SaveAs would ask or fail
-        if fmt != "pdf":
-            m.SaveAs(path, {"msg": 9, "html": 5, "txt": 0}[fmt])  # olMSGUnicode, olHTML, olTXT
-            return {"path": path, "size": os.path.getsize(path), "format": fmt}
-        # PDF: Outlook's own HTML (with its From/To/Subject block) printed by Word.
+        with replacing(path):  # SaveAs over a file would ask or fail
+            if fmt == "pdf":
+                self._save_pdf(m, path)
+            else:
+                m.SaveAs(path, {"msg": 9, "html": 5, "txt": 0}[fmt])  # olMSGUnicode, olHTML, olTXT
+        return {"path": path, "size": os.path.getsize(path), "format": fmt}
+
+    @staticmethod
+    def _save_pdf(m, path: str) -> None:
+        """Outlook's own HTML (with its From/To/Subject block) printed by Word."""
+        import os
+        import tempfile
         import pythoncom
         import win32com.client
         try:
@@ -811,7 +817,6 @@ class WinBackend:
                     word.Quit(0)
                 del doc, word
                 pythoncom.CoFreeUnusedLibraries()
-        return {"path": path, "size": os.path.getsize(path), "format": fmt}
 
     def message_file_text(self, path: str) -> str:
         """The text of a saved .msg: Outlook opens it without showing it."""
@@ -1485,7 +1490,7 @@ class WinBackend:
             rp = a.GetRecurrencePattern()
             out["recurrence"] = {
                 "every": {0: "day", 1: "week", 2: "month", 3: "month", 5: "year", 6: "year"}.get(rp.RecurrenceType, str(rp.RecurrenceType)),
-                "interval": rp.Interval,
+                "interval": rp.Interval // 12 if rp.RecurrenceType in (5, 6) and rp.Interval % 12 == 0 else rp.Interval,
                 "from": iso(rp.PatternStartDate)[:10],
                 "until": None if rp.NoEndDate else iso(rp.PatternEndDate)[:10],
                 "count": None if rp.NoEndDate else rp.Occurrences,
@@ -1618,13 +1623,12 @@ class WinBackend:
         rp.RecurrenceType = {"day": 0, "week": 1, "month": 2, "year": 5}[r.every]
         if r.every == "week":
             days = r.days or [("mon", "tue", "wed", "thu", "fri", "sat", "sun")[start.weekday()]]
-            rp.DayOfWeekMask = sum(DAY_MASK[d] for d in days)
+            rp.DayOfWeekMask = sum(DAY_MASK[d] for d in set(days))
         if r.every == "month":
             rp.DayOfMonth = start.day
         if r.every == "year":
             rp.DayOfMonth, rp.MonthOfYear = start.day, start.month
-        if r.every != "year":
-            rp.Interval = r.interval
+        rp.Interval = r.interval * (12 if r.every == "year" else 1)  # Outlook counts years in months
         if r.count:
             rp.Occurrences = r.count
         elif r.until:
@@ -2849,13 +2853,32 @@ class WinBackend:
         self.forget_folders()
         return {"renamed": old, "now": path_of(f)}
 
-    def delete_folder(self, folder) -> dict[str, Any]:
+    def _deletable(self, folder):
         f = self._folder(folder)
         if self._special(f):
             raise OutlookError(f"{path_of(f)!r} is one of Outlook's own folders; it can't be deleted.")
         if self._in_deleted(f.Parent) or self._in_deleted(f):
             raise OutlookError("That folder is already in Deleted Items: deleting it again is "
                                "permanent, which is left to you in Outlook.")
+        return f
+
+    def folder_contents(self, folder) -> dict[str, Any]:
+        """How much a folder that may be deleted holds, its subfolders included."""
+        f = self._deletable(folder)
+        items, inside, left = 0, 0, [f]
+        while left:
+            x = left.pop()
+            try:
+                items += x.Items.Count
+                more = list(x.Folders)
+            except Exception as exc:  # noqa: BLE001
+                raise OutlookError(f"Outlook can't say how much is in {path_of(x)!r}, so nothing was deleted: {exc}") from None
+            left += more
+            inside += len(more)
+        return {"folder": path_of(f), "items": items, "subfolders": inside}
+
+    def delete_folder(self, folder) -> dict[str, Any]:
+        f = self._deletable(folder)
         path, count = path_of(f), f.Items.Count
         f.Delete()
         self.forget_folders()
@@ -2954,11 +2977,14 @@ class WinBackend:
         return found[0]
 
     def create_rule(self, p) -> dict[str, Any]:
+        from ..tools import check_run_now
         s = self._rules_store(p.store)
         if p.categories:
             p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         move = self._mail_folder(p.move_to) if p.move_to else None
         copy = self._mail_folder(p.copy_to) if p.copy_to else None
+        if p.run_now and (p.move_to or p.delete):
+            check_run_now(s.GetDefaultFolder(OL_FOLDER_INBOX).Items.Count, p.confirmed_count, "delete" if p.delete else "move")
         rules = s.GetRules()
         if any(r.Name.casefold() == p.name.casefold() for r in rules):
             raise OutlookError(f"There is already a rule {p.name!r}.")

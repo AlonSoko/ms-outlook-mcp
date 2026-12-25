@@ -10,6 +10,7 @@ store is looked up in the default store, so "Inbox" works.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from typing import Any, Protocol
 
@@ -74,6 +75,7 @@ class Backend(Protocol):
     def delete_category(self, name: str) -> dict[str, Any]: ...
     def create_folder(self, parent: str, name: str) -> dict[str, Any]: ...
     def rename_folder(self, folder: str, name: str) -> dict[str, Any]: ...
+    def folder_contents(self, folder: str) -> dict[str, Any]: ...
     def delete_folder(self, folder: str) -> dict[str, Any]: ...
     def get_auto_reply(self, account: str | None) -> dict[str, Any]: ...
     def set_auto_reply(self, p: Any) -> dict[str, Any]: ...
@@ -144,6 +146,45 @@ def target_path(directory: str, name: str, overwrite: bool) -> str:
     if os.path.exists(path) and not overwrite:
         raise OutlookError(f"{path} already exists. Pass overwrite true to replace it, or choose another folder.")
     return path
+
+
+@contextlib.contextmanager
+def replacing(path: str):
+    """While a file is written to `path`, keep the one that is there: it moves
+    aside, and comes back when the writing fails. The new one gets its own name
+    from the start, since Outlook names an HTML file's pictures folder after it."""
+    import os
+    import time
+    import uuid
+    from ..errors import OutlookError
+    if not os.path.exists(path):
+        yield
+        return
+    if os.path.isdir(path) or not os.access(path, os.W_OK):
+        raise OutlookError(f"{path} is " + ("a folder" if os.path.isdir(path) else "read-only") + ", so it was not replaced.")
+    folder, name = os.path.split(path)
+    stem, ext = os.path.splitext(name)
+    kept = os.path.join(folder, f"{stem[:200]} (old {uuid.uuid4().hex[:6]}){ext}")
+    try:
+        os.rename(path, kept)
+    except OSError as exc:
+        raise OutlookError(f"{path} could not be replaced ({exc.strerror or exc}) and is as it was. "
+                           "Is it open in another program?") from None
+    try:
+        yield
+        if not os.path.exists(path):
+            raise OutlookError(f"The new file was not written; {path} is as it was.")
+    except BaseException as exc:
+        try:
+            os.replace(kept, path)
+        except OSError:
+            raise OutlookError(f"{path} was not written ({exc}). The file that was there is now {kept}.") from None
+        raise
+    for wait in (0, 0.2, 0.5, 1):  # a virus scanner may be reading it
+        time.sleep(wait)
+        with contextlib.suppress(OSError):
+            os.remove(kept)
+            break
 
 
 def cut(text: str | None, max_chars: int) -> dict:

@@ -188,3 +188,90 @@ def test_printed_header():
                                        "Subject: a < b\nAttachments: r.pdf\n\nHi")
     page = printable_html(m, "<html><head><style>p{x:1}</style></head><body><p>Hi</p></body></html>")
     assert "<b>Subject:</b> a &lt; b" in page and "<style>p{x:1}</style>" in page and page.endswith("<p>Hi</p></body></html>")
+
+
+class Folder:
+    def __init__(self, items, *inside):
+        self.Items, self.Folders = type("Items", (), {"Count": items})(), list(inside)
+
+
+def test_a_folder_with_many_messages_needs_a_yes(rec):
+    from ms_outlook_mcp.backend import win
+    b = object.__new__(win.WinBackend)
+    top = Folder(6, Folder(3), Folder(0, Folder(4)))
+    top.FolderPath = "\\\\Mine\\Old"
+    b._deletable = lambda folder: top
+    assert b.folder_contents("Old") == {"folder": "Mine/Old", "items": 13, "subfolders": 3}
+    rec.folder_contents = b.folder_contents
+    rec.delete_folder = lambda folder: rec.calls.append(folder) or {"deleted": folder, "items": 6}
+    look = call("outlook_delete_folder", {"folder": "Old", "dry_run": True})
+    assert look["items"] == 13 and "confirmed_count 13" in look["to_go_ahead"]
+    for more in ({}, {"confirmed_count": 6}):
+        with pytest.raises(OutlookError, match="holds 13 messages.*3 subfolder.*confirmed_count 13. Nothing was changed"):
+            call("outlook_delete_folder", {"folder": "Old", **more})
+    assert not rec.calls
+    assert call("outlook_delete_folder", {"folder": "Old", "confirmed_count": 13})["items"] == 13 and rec.calls == ["Old"]
+    top.Folders = []
+    call("outlook_delete_folder", {"folder": "Old"})  # 6: no question
+
+
+def test_a_rule_run_over_a_large_inbox_needs_a_yes(monkeypatch):
+    from ms_outlook_mcp.backend import win
+    from ms_outlook_mcp.tools import CreateRule, check_run_now
+    asked = []
+
+    class Store:
+        def GetDefaultFolder(self, kind):
+            return Folder(500)
+
+        def GetRules(self):
+            asked.append("rules")
+            raise RuntimeError("far enough")
+    b = object.__new__(win.WinBackend)
+    b._rules_store = lambda store: Store()
+    rule = dict(name="r", subject_contains=["x"], delete=True, run_now=True)
+    with pytest.raises(OutlookError, match="delete every message that matches, out of the 500 now in the Inbox.*confirmed_count 500"):
+        b.create_rule(CreateRule(**rule))
+    assert not asked
+    for fine in ({"confirmed_count": 497}, {"run_now": False}, {"delete": False, "categories": []}):
+        with pytest.raises(RuntimeError):
+            b.create_rule(CreateRule(**{**rule, **fine}))
+    check_run_now(10, None, "move")
+    with pytest.raises(OutlookError):
+        check_run_now(500, 10, "move")
+
+
+@pytest.mark.parametrize("steps, refused", [
+    ([[f"a{i}" for i in range(6)], [f"b{i}" for i in range(6)]], True),
+    ([[f"a{i}" for i in range(6)], [f"a{i}" for i in range(6)]], False),   # the same six
+    ([["a"], ["b"]], False),
+])
+def test_deletes_split_over_steps_are_counted_together(steps, refused):
+    from ms_outlook_mcp.tools import check_steps
+    run = [{"tool": "outlook_delete_messages", "params": {"ids": ids}} for ids in steps]
+    if not refused:
+        assert check_steps(run) == len({i for ids in steps for i in ids})
+        return
+    with pytest.raises(OutlookError, match="12 messages in all.*Nothing was run"):
+        check_steps(run)
+    check_steps([{**s, "params": {**s["params"], "dry_run": True}} for s in run])
+    check_steps([{**s, "params": {**s["params"], "confirmed_count": 6}} for s in run])
+    check_steps([run[0], {"tool": "outlook_mark_read", "params": run[1]["params"]}, "?", {"tool": "outlook_move_messages"}])
+    check_steps([{**s, "params": {**s["params"], "dry_run": "true"}} for s in run])
+    check_steps([{**s, "params": {**s["params"], "confirmed_count": 6.0}} for s in run])
+    with pytest.raises(OutlookError):
+        check_steps([{**s, "params": {**s["params"], "dry_run": "false"}} for s in run])
+
+
+def test_the_threshold_is_read_only_when_something_is_counted(monkeypatch):
+    from ms_outlook_mcp.tools import check_steps
+    monkeypatch.setenv("OUTLOOK_MCP_CONFIRM_OVER", "ten")
+    assert check_steps([{"tool": "outlook_get_status"}]) == 0
+
+
+def test_a_folder_that_cant_be_counted_is_named():
+    from ms_outlook_mcp.backend import win
+    b = object.__new__(win.WinBackend)
+    b._deletable = lambda folder: type("F", (), {"FolderPath": "\\\\Mine\\Old", "Items": property(lambda s: 1 / 0)})()
+    with pytest.raises(OutlookError, match="how much is in 'Mine/Old', so nothing was deleted: division"):
+        b.folder_contents("Old")

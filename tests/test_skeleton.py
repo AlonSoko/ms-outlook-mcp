@@ -259,6 +259,7 @@ def test_a_step_that_failed_for_some_items_stops_the_run(fake, stop):
         return be.each(ids, one)
     fake.move_messages = move
     fake.delete_folder = lambda folder: deleted.append(folder) or {"deleted": folder}
+    fake.folder_contents = lambda folder: {"folder": folder, "items": 1, "subfolders": 0}
     out = json.loads(text(run(build("catalog"), "outlook_run_steps", {"stop_on_error": stop, "steps": [
         {"tool": "outlook_move_messages", "params": {"ids": ["1", "2"], "folder": "Mine/Archive"}},
         {"tool": "outlook_delete_folder", "params": {"folder": "Mine/Old"}}]})))["steps"]
@@ -288,3 +289,42 @@ def test_the_handshake_names_the_package_version(mode):
     assert options.server_name == "outlook"
     assert __version__
     assert options.server_version == __version__
+
+
+def test_describe_gives_the_fields_of_nested_arguments():
+    import json
+    event, draft, all_ = describe(["outlook_create_event"])[0], describe(["outlook_update_draft"])[0], describe(sorted(TOOLS))
+    assert "$ref" not in json.dumps(all_)
+    repeat = next(x for x in event["arguments"]["recurrence"]["anyOf"] if x.get("type") == "object")
+    assert {"every", "interval", "days", "count", "until"} == set(repeat["properties"]) and repeat["required"] == ["every"]
+    assert {"find", "replace", "every"} <= set(draft["arguments"]["edits"]["items"]["properties"])
+
+
+def test_a_run_of_steps_with_too_many_deletes_runs_nothing(fake):
+    with pytest.raises(Exception, match="12 messages in all"):
+        run(build("catalog"), "outlook_run_steps", {"steps": [{"tool": "outlook_get_status"}, *(
+            {"tool": "outlook_delete_messages", "params": {"ids": [f"{a}{i}" for i in range(6)]}} for a in "ab")]})
+    assert not fake.calls
+
+
+@pytest.mark.parametrize("steps, deleted, words", [
+    ([("F", 6), ("G", 6)], ["F"], "'G' holds 6 messages, and this run of steps moves or deletes 6 more"),
+    ([("F", 6), 5], [], "'F' holds 6 messages, and this run of steps moves or deletes 5 more"),
+    ([("F", 6), ("G", 6, 6)], ["F", "G"], ""),       # the user agreed to the second
+    ([("F", 6), ("G", 0), ("H", 4)], ["F", "G", "H"], ""),
+])
+def test_folder_deletes_are_counted_over_a_run(fake, steps, deleted, words):
+    import json
+    holds, run_, gone = {}, [], []
+    for s in steps:
+        if isinstance(s, int):
+            run_.append({"tool": "outlook_delete_messages", "params": {"ids": [f"m{i}" for i in range(s)]}})
+        else:
+            holds[s[0]] = s[1]
+            run_.append({"tool": "outlook_delete_folder", "params": {"folder": s[0], **({"confirmed_count": s[2]} if len(s) > 2 else {})}})
+    fake.folder_contents = lambda folder: {"folder": folder, "items": holds[folder], "subfolders": 0}
+    fake.delete_folder = lambda folder: gone.append(folder) or {"deleted": folder}
+    fake.delete_messages = lambda ids: gone.append(len(ids)) or {"done": len(ids)}
+    out = json.loads(text(run(build("catalog"), "outlook_run_steps", {"steps": run_})))["steps"]
+    assert gone == deleted and words in out[-1].get("error", "")
+    assert bool(words) == ("error" in out[-1])

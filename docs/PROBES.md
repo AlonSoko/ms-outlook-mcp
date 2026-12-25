@@ -495,3 +495,16 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   sent, from a program or from its window; saving does not change it.
 - A named property set on a meeting stays on the organizer's copy: it is not
   on the requests in Sent Items.
+
+## Found while making changes safer (2026-12-25)
+
+- A yearly `RecurrencePattern.Interval` counts months: 12 is every year, 24
+  every 2 years, and that is what it reads back as. It is set after
+  `DayOfMonth` and `MonthOfYear`.
+- `SaveAs` as HTML puts the pictures in a folder named after the file
+  ("Plan_files"), so writing under another name and renaming the file breaks
+  its links. Outlook lets go of a file once `SaveAs` or `SaveAsFile` returns.
+- A file open in another program can't be renamed on Windows, so moving the
+  old file aside also tells whether it can be replaced.
+- `Items.Add(0)` on a mail folder makes the draft in Drafts, not there; make
+  it with `CreateItem` and `Move` it.
