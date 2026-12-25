@@ -1,0 +1,314 @@
+"""Windows calendar rules measured on Outlook (docs/PROBES.md, 2026-12-25),
+against fakes that behave the same: free/busy, a whole series, removed attendees."""
+
+from __future__ import annotations
+
+import datetime as dt
+import time
+import weakref
+
+import pytest
+
+from ms_outlook_mcp.backend.win import PROP_FINVITED, PROP_REMOVED, WinBackend
+from ms_outlook_mcp.errors import OutlookError
+from ms_outlook_mcp.tools import UpdateEvent
+
+D = dt.datetime
+UTC = dt.timezone.utc
+
+
+class Person:
+    """Recipient.FreeBusy: 29 days from a midnight, a digit for each `step` of
+    real time, the highest digit when several things are in it."""
+
+    Name = "Ana"
+
+    def __init__(self, busy, days=29):
+        self.busy, self.days, self.asked = busy, days, []
+
+    def Resolve(self):
+        return True
+
+    def FreeBusy(self, start, step, complete):
+        day = start.replace(tzinfo=None)
+        assert start.tzinfo and day.time() == dt.time() and complete is True
+        self.asked.append(day.date())
+        zero, out = day.astimezone(UTC), ["0"] * (self.days * 1440 // step)
+        for s, e, digit in self.busy:
+            first = (s.astimezone(UTC) - zero).total_seconds() / 60 / step
+            last = (e.astimezone(UTC) - zero).total_seconds() / 60 / step
+            for i in range(max(0, int(first)), min(len(out), int(-(-last // 1)))):
+                out[i] = max(out[i], digit)
+        return "".join(out)
+
+
+def free_busy(person, start, end, interval=30):
+    b = object.__new__(WinBackend)
+    b.session = lambda: type("NS", (), {"CreateRecipient": lambda _s, who: person})()
+    out = b.get_free_busy(["ana"], start, end, interval)
+    return [(x["start"], x["end"], x["status"]) for x in out["people"][0]["busy"]], out["all_free"]
+
+
+@pytest.fixture
+def jerusalem(monkeypatch):
+    """Clocks go forward on Friday 2027-03-26, back on Sunday 2027-10-31."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows takes its time zone from the system")
+    monkeypatch.setenv("TZ", "Asia/Jerusalem")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_start_between_two_slots_does_not_move_the_busy_times():
+    ana = Person([(D(2027, 4, 6, 10), D(2027, 4, 6, 11), "2")])
+    busy, free = free_busy(ana, D(2027, 4, 6, 9, 10), D(2027, 4, 6, 12, 10))
+    assert busy == [("2027-04-06T09:40", "2027-04-06T11:10", "busy")]  # the slots that hold it
+    assert free == [{"start": "2027-04-06T09:10", "end": "2027-04-06T09:40"},
+                    {"start": "2027-04-06T11:10", "end": "2027-04-06T12:10"}]
+    busy, _ = free_busy(ana, D(2027, 4, 6, 9, 7), D(2027, 4, 6, 12), interval=7)
+    assert busy == [("2027-04-06T09:56", "2027-04-06T11:06", "busy")]
+
+
+def test_a_meeting_past_outlooks_29_days_is_found():
+    ana = Person([(D(2027, 5, 14, 9), D(2027, 5, 14, 10), "2")])
+    busy, _ = free_busy(ana, D(2027, 4, 5), D(2027, 5, 16))
+    assert busy == [("2027-05-14T09:00", "2027-05-14T10:00", "busy")] and len(ana.asked) == 2
+
+
+def test_what_outlook_gives_no_answer_for_is_unknown():
+    busy, free = free_busy(Person([], days=0), D(2027, 4, 5, 9), D(2027, 4, 5, 10))
+    assert busy == [("2027-04-05T09:00", "2027-04-05T10:00", "unknown")] and free == []
+
+
+def test_busy_wins_in_a_slot_and_working_elsewhere_is_not_called_free():
+    ana = Person([(D(2027, 4, 8, 9), D(2027, 4, 8, 9, 10), "2"), (D(2027, 4, 8, 9, 10), D(2027, 4, 8, 11), "5")])
+    busy, free = free_busy(ana, D(2027, 4, 8, 9), D(2027, 4, 8, 11))
+    assert busy == [("2027-04-08T09:00", "2027-04-08T09:30", "busy"), ("2027-04-08T09:30", "2027-04-08T11:00", "unknown")]
+    assert free == []
+
+
+@pytest.mark.parametrize("start, day", [(D(2027, 3, 20), 30), (D(2027, 3, 26), 26), (D(2027, 3, 26), 30)])
+def test_times_are_right_after_the_clocks_go_forward(jerusalem, start, day):
+    ana = Person([(D(2027, 3, day, 9), D(2027, 3, day, 10), "2")])
+    busy, _ = free_busy(ana, start, D(2027, 4, 2))
+    assert busy == [(f"2027-03-{day}T09:00", f"2027-03-{day}T10:00", "busy")]
+
+
+def test_times_are_right_after_the_clocks_go_back(jerusalem):
+    ana = Person([(D(2027, 10, d, 9), D(2027, 10, d, 10), "2") for d in (30, 31)] + [(D(2027, 11, 20, 9), D(2027, 11, 20, 10), "3")])
+    busy, _ = free_busy(ana, D(2027, 10, 20), D(2027, 11, 25))
+    assert busy == [("2027-10-30T09:00", "2027-10-30T10:00", "busy"), ("2027-10-31T09:00", "2027-10-31T10:00", "busy"),
+                    ("2027-11-20T09:00", "2027-11-20T10:00", "out_of_office")]
+
+
+class Pattern:
+    PatternStartDate = D(2027, 5, 3, tzinfo=UTC)
+
+    def __init__(self, changed=0, start=dt.time(9), minutes=30):
+        self.StartTime, self.Duration = D.combine(dt.date(1899, 12, 30), start, UTC), minutes
+        self.Exceptions = type("Exceptions", (), {"Count": changed})()
+
+
+class Series:
+    """The whole series: Outlook refuses Start, End and AllDayEvent on it."""
+
+    MeetingStatus, RecurrenceState, AllDayEvent = 0, 1, False
+
+    def __init__(self, pattern):
+        self.__dict__.update(rp=pattern, set={}, saved=False)
+        self.__dict__["Recipients"] = self.__dict__["Attachments"] = type("None_", (), {"Count": 0})()
+
+    def GetRecurrencePattern(self):
+        return self.rp
+
+    def __setattr__(self, name, value):
+        assert name not in ("Start", "End", "AllDayEvent"), "The object does not support this method."
+        self.set[name] = value
+
+    def Save(self):
+        self.__dict__["saved"] = True
+
+
+def update_series(series, **fields):
+    b = object.__new__(WinBackend)
+    b._appointment = lambda id: series
+    b._event_result = lambda a, note=None, invited=False: {"note": note}
+    return b.update_event(UpdateEvent(id="1", **fields))
+
+
+def test_a_whole_series_gets_its_new_time_in_the_pattern():
+    s = Series(Pattern())
+    out = update_series(s, subject="x", start="2027-05-03T10:30", end="2027-05-03T11:15")
+    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(10, 30), 45)
+    assert s.set == {"Subject": "x"} and s.saved and "new ids" in out["note"]
+    s = Series(Pattern())
+    update_series(s, start="2027-05-03T23:45")  # the length stays, past midnight too
+    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(23, 45), 30)
+    s = Series(Pattern())
+    update_series(s, end="2027-05-03T10:00")
+    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(9), 60)
+
+
+@pytest.mark.parametrize("fields, pattern, words", [
+    ({"start": "2027-05-17T10:00"}, Pattern(), "2027-05-03"),
+    ({"end": "2027-05-03T08:00"}, Pattern(), "after `start`"),
+    ({"end": "2027-05-17T10:00"}, Pattern(), "within a day"),
+    ({"all_day": True}, Pattern(), "all-day"),
+    ({"start": "2027-05-03T10:00"}, Pattern(changed=2), "2 occurrence.*reset_changed_occurrences"),
+])
+def test_a_series_is_left_alone_when_its_new_time_cant_be_set(fields, pattern, words):
+    s = Series(pattern)
+    with pytest.raises(OutlookError, match=words):
+        update_series(s, subject="x", **fields)
+    assert not s.saved and not s.set and (pattern.StartTime.time(), pattern.Duration) == (dt.time(9), 30)
+
+
+def test_the_same_time_again_does_not_touch_changed_occurrences():
+    s = Series(Pattern(changed=2))
+    update_series(s, subject="x", start="2027-05-03T09:00", end="2027-05-03T09:30", all_day=False)
+    assert s.set == {"Subject": "x"} and s.saved
+    update_series(s, start="2027-05-03T10:00", reset_changed_occurrences=True)
+    assert s.rp.StartTime.time() == dt.time(10)
+
+
+class Outlook:
+    """One sent meeting. Outlook keeps one copy of an event while anything
+    refers to it. Send tells those taken off since the last save, and only
+    them, but only on a copy that was opened after it; else everyone in it."""
+
+    def __init__(self, *people):
+        self.saved, self.props, self.sent = list(people), {PROP_FINVITED: True}, []
+        self.open, self.fail = None, None
+
+    def item(self, id):
+        a = self.open and self.open()
+        if a is None:
+            a = Meeting(self)
+            self.open = weakref.ref(a)
+        return a
+
+
+class Meeting:
+    MeetingStatus, Subject, Start, RecurrenceState = 1, "x", D(2027, 5, 3, 9, tzinfo=UTC), 0
+
+    def __init__(self, box):
+        self.box, self.people, self.props, self.resaved = box, list(box.saved), dict(box.props), False
+        self.Attachments = type("None_", (), {"Count": 0})()
+
+    @property
+    def Recipients(self):
+        people = self.people
+        person = lambda p: type("R", (), {"Name": p, "Address": p, "Type": 1, "Resolved": True, "Resolve": lambda _s: True})()  # noqa: E731
+
+        class Recipients(list):
+            Count = property(len)
+            Item = lambda _s, i: person(people[i - 1])  # noqa: E731
+            Remove = lambda _s, i: people.pop(i - 1)  # noqa: E731
+            Add = lambda _s, p: people.append(p) or person(p)  # noqa: E731
+        return Recipients(map(person, people))
+
+    @property
+    def PropertyAccessor(self):
+        return type("PA", (), {"GetProperty": lambda _s, n: self.props[n],
+                               "SetProperty": lambda _s, n, v: self.props.update({n: v})})()
+
+    def Save(self):
+        self.box.saved, self.box.props, self.resaved = list(self.people), dict(self.props), True
+
+    def Send(self):
+        off = [p for p in self.box.saved if p not in self.people]
+        if off and self.box.fail:
+            raise RuntimeError(self.box.fail)
+        if off and not self.resaved:
+            self.box.sent.append(("cancelled", off))
+        else:
+            self.box.sent.append(("invited", list(self.people)))
+        self.Save()
+
+    def Delete(self):
+        self.box.saved = None
+
+
+def meeting(*people):
+    box, b = Outlook(*people), object.__new__(WinBackend)
+    b._appointment = box.item
+    b._person = lambda r: {"name": r.Name, "email": r.Name}
+    b._attendee = lambda r: {"name": r.Name, "email": r.Name, "kind": "person"}
+    b._add_attendees = lambda a, people, kind: [a.Recipients.Add(p) for p in people]
+    b._event_result = lambda a, note=None, invited=False: {"note": note}
+    return box, b
+
+
+def test_a_removed_attendee_is_told_with_the_next_send():
+    box, b = meeting("ben", "chen", "dan")
+    out = b.update_event(UpdateEvent(id="1", remove_attendees=["chen", "dan"]))
+    assert "tells dan, chen" in out["note"] and box.saved == ["ben"] and box.sent == []
+    out = b.send_meeting("1")
+    assert box.sent == [("invited", ["ben"]), ("cancelled", ["dan", "chen"])]
+    assert out["to"] == ["ben"] and out["told_removed"] == ["dan", "chen"] and box.saved == ["ben"]
+    assert "told_removed" not in b.send_meeting("1") and box.sent[-1] == ("invited", ["ben"])  # once
+
+
+def test_one_removed_and_invited_again_is_not_cancelled():
+    box, b = meeting("ben", "chen")
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    b.update_event(UpdateEvent(id="1", add_attendees=["chen"]))
+    out = b.send_meeting("1")
+    assert box.sent == [("invited", ["ben", "chen"])] and "told_removed" not in out
+    assert not box.props[PROP_REMOVED]
+
+
+def test_when_the_cancellation_fails_they_stay_removed_and_the_answer_says_so():
+    box, b = meeting("ben", "chen")
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    box.fail = "Outlook is offline"
+    out = b.send_meeting("1")
+    assert out["sent"] and out["removed_not_told"] == ["chen"] and "offline" in out["removed_not_told_reason"]
+    assert box.saved == ["ben"]
+    box.fail = None
+    assert b.send_meeting("1")["told_removed"] == ["chen"]  # the next send tells them
+
+
+def test_cancelling_the_meeting_tells_those_removed_before_too():
+    box, b = meeting("ben", "chen")
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    out = b.cancel_meeting("1", "")
+    assert out["told"] == ["ben"] and out["told_removed"] == ["chen"] and box.sent[0] == ("cancelled", ["chen"])
+
+
+def test_the_last_attendee_of_a_sent_meeting_is_not_removed():
+    box, b = meeting("ben")
+    with pytest.raises(OutlookError, match="outlook_cancel_meeting"):
+        b.update_event(UpdateEvent(id="1", remove_attendees=["ben"]))
+    assert box.saved == ["ben"]
+    box, b = meeting("ben")
+    box.props[PROP_FINVITED] = False  # never sent: no one to tell
+    b.update_event(UpdateEvent(id="1", remove_attendees=["ben"]))
+    assert box.saved == [] and PROP_REMOVED not in box.props
+
+
+def test_find_time_asks_from_the_quarter_hour_and_times_may_have_a_zone(monkeypatch):
+    from ms_outlook_mcp import backend as be
+    from ms_outlook_mcp.backend.worker import Worker
+    from ms_outlook_mcp.tools import call
+
+    class Calendars:
+        asked: list = []
+
+        def setup_thread(self): pass
+        def teardown_thread(self): pass
+
+        def get_free_busy(self, people, start, end, interval):
+            self.asked.append((start, end, interval))
+            return {"people": [{"who": w, "busy": []} for w in people]}
+    be.use(Calendars(), Worker(budget=2, queue_wait=2))
+    try:
+        call("outlook_find_time", {"people": ["a"], "start": "2027-05-03T10:07:31", "end": "2027-05-03T16:00"})
+        assert Calendars.asked[-1] == (D(2027, 5, 3, 10), D(2027, 5, 3, 16), 15)
+        call("outlook_get_free_busy", {"people": ["a"], "start": "2027-05-03T10:00Z", "end": "2027-05-03T12:00Z"})
+        s, e, _ = Calendars.asked[-1]
+        assert s.tzinfo is None and s == D(2027, 5, 3, 10, tzinfo=UTC).astimezone().replace(tzinfo=None) and e - s == dt.timedelta(hours=2)
+    finally:
+        be.worker().stop()

@@ -476,6 +476,49 @@ def busy_blocks(codes: str, start, interval_minutes: int) -> list[dict]:
              "status": b["status"]} for b in blocks]
 
 
+def clock_after(day, minutes: int):
+    """This computer's clock `minutes` of real time after midnight of `day`:
+    an hour more or less than counted once the clocks have changed."""
+    import datetime as dt
+    t = day.astimezone(dt.timezone.utc) + dt.timedelta(minutes=minutes)
+    return t.astimezone().replace(tzinfo=None)
+
+
+def busy_spans(codes: str, day, minutes: int) -> list[tuple]:
+    """Outlook's free/busy string from midnight of `day`, one digit for every
+    `minutes`, as (start, end, digit) in local time, free time left out.
+    Outlook counts real time: a day the clocks change has 23 or 25 hours."""
+    from itertools import groupby
+    import datetime as dt
+    out, i = [], 0
+    for digit, run in groupby(codes):
+        n = len(list(run))
+        if digit != "0":
+            s, e = clock_after(day, i * minutes), clock_after(day, (i + n) * minutes)
+            out.append((s, e if e > s else s + dt.timedelta(minutes=n * minutes), digit))
+        i += n
+    return out
+
+
+# What a time slot is when several things are in it: the last of these wins.
+# Outlook for Windows says 5 for "working elsewhere", also when a meeting is
+# in that time, so 5 is unknown ("?") and not free.
+STRONGEST = "041?23"
+
+
+def slot_codes(spans: list[tuple], start, end, interval_minutes: int) -> str:
+    """One digit for each interval from `start` to `end`, from busy_spans."""
+    import datetime as dt
+    step = dt.timedelta(minutes=interval_minutes)
+    out = ["0"] * -((start - end) // step)
+    for s, e, digit in spans:
+        if e <= start or s >= end:
+            continue
+        for i in range(max(0, (s - start) // step), min(len(out), -((start - e) // step))):
+            out[i] = max(out[i], digit if digit in STRONGEST else "?", key=STRONGEST.index)
+    return "".join(out)
+
+
 def common_free(all_codes: list[str], start, interval_minutes: int, min_slots: int = 1) -> list[dict]:
     """The times every code string is "0" (free), as blocks."""
     import datetime as dt
