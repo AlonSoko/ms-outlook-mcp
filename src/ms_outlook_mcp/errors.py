@@ -19,6 +19,12 @@ class OutlookTimeout(OutlookError):
         return f"{self.what} Look at Outlook, close it, then try again."
 
 
+def no_answer(exc: BaseException) -> bool:
+    """Whether Apple Events gave up waiting for Outlook (-1712). Outlook still
+    has the request, and may carry it out."""
+    return type(exc).__name__ == "CommandError" and getattr(exc, "errornumber", None) == -1712
+
+
 def unexpected(exc: Exception) -> str:
     """An error the tool did not foresee, in words: Outlook's own message for a
     COM error (its excepinfo), else the exception's text."""

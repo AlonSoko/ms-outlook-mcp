@@ -5,7 +5,7 @@ the COM apartment of the thread that got them. So every call goes through one
 worker thread, in order.
 
 - A call waits up to QUEUE_WAIT to start, then up to its own budget to finish.
-- A call the caller gave up on before it started is never run later.
+- A call the caller gave up on, or cancelled, before it started is never run later.
 - A call stuck inside Outlook past its budget is abandoned with its thread,
   and a fresh thread takes over the queue behind it. It can still finish, when
   the dialog that held it is answered: OutlookTimeout carries its future.
@@ -35,6 +35,7 @@ class _Job:
     args: tuple
     future: Future = field(default_factory=Future)
     started: threading.Event = field(default_factory=threading.Event)
+    queue: queue.Queue | None = None  # the one it started from
 
 
 class Worker:
@@ -68,6 +69,7 @@ class Worker:
                     return
                 if not job.future.set_running_or_notify_cancel():
                     continue  # the caller gave up before it started
+                job.queue = q
                 job.started.set()
                 try:
                     job.future.set_result(job.func(*job.args))
@@ -82,33 +84,40 @@ class Worker:
                 except Exception:  # noqa: BLE001
                     logger.exception("worker teardown failed")
 
-    def call(self, func: Callable[..., Any], *args: Any, budget: float | None = None) -> Any:
-        """Run `func(*args)` on the worker thread and return what it returns."""
+    def call(self, func: Callable[..., Any], *args: Any, budget: float | None = None,
+             queued: Callable[[Future], None] | None = None) -> Any:
+        """Run `func(*args)` on the worker thread and return what it returns.
+        `queued` gets the call's future before it is queued: cancelling that
+        keeps the call from running, unless it has started."""
         job = _Job(func, args)
+        job.future.add_done_callback(lambda _: job.started.set())  # a cancelled one stops waiting
+        if queued:
+            queued(job.future)
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._start()
             assert self._queue is not None
             self._queue.put(job)
-            my_queue = self._queue
         if not job.started.wait(self.queue_wait):
             if job.future.cancel():
                 raise OutlookError(
                     f"Outlook did not get to this call within {self.queue_wait:.0f} s: "
                     "an earlier call is still running. Try again shortly.")
             job.started.wait()
+        if job.future.cancelled():
+            raise OutlookError("Cancelled before Outlook got to it: nothing was run.")
         limit = self.budget if budget is None else budget
         try:
             return job.future.result(timeout=limit)
         except FutureTimeout:
             with self._lock:
-                if self._queue is my_queue:
+                if self._queue is job.queue:  # its thread was not replaced already
                     # Move what is still queued to a fresh thread; the stuck one
                     # is abandoned and exits when (if) Outlook lets it go.
                     rest = []
                     while True:
                         try:
-                            rest.append(my_queue.get_nowait())
+                            rest.append(self._queue.get_nowait())
                         except queue.Empty:
                             break
                     self._start()

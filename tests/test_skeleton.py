@@ -99,6 +99,28 @@ def test_a_call_that_never_started_is_not_run_later():
     w.stop()
 
 
+def test_a_second_stuck_call_is_abandoned_too():
+    """The one waiting behind a stuck call moves to the new thread, and can get stuck there."""
+    w = Worker(budget=0.2, queue_wait=2)
+    release = threading.Event()
+    said = []
+
+    def stuck():
+        try:
+            w.call(release.wait)
+        except OutlookError as e:
+            said.append(str(e))
+    ts = [threading.Thread(target=stuck, daemon=True) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(5)
+    assert len(said) == 2 and all("did not answer within" in x for x in said)
+    assert w.call(lambda: "after") == "after"
+    release.set()
+    w.stop()
+
+
 # -- tools --------------------------------------------------------------------
 def test_tools_validate_and_pass_their_arguments(fake):
     assert call("outlook_list_messages", {"folder": "Mine/Inbox", "limit": 5})["folder"] == "Mine/Inbox"
@@ -199,6 +221,51 @@ def test_run_steps_stops_at_the_first_error(fake):
     ]}))
     assert "No folder 'Nope'" in out
     assert "outlook_get_status" not in out
+
+
+@pytest.mark.parametrize("mode, tool, arguments, says", [
+    ("catalog", "outlook_run", {"tool": "outlook_list_messages", "arguments": {"folder": "Mine/Inbox"}},
+     "outlook_run has no 'arguments'. It takes 'tool', 'params'. The Outlook tool's own arguments go inside"),
+    ("catalog", "outlook_run", {"tool": "outlook_list_messages", "folder": "Mine/Inbox"}, "outlook_run has no 'folder'"),
+    ("catalog", "outlook_run_steps", {"steps": [], "stop": True}, "outlook_run_steps has no 'stop'. It takes 'steps', 'stop_on_error'."),
+    ("catalog", "outlook_describe", {"name": "outlook_reply"}, "outlook_describe has no 'name'. It takes 'names'."),
+    ("full", "outlook_list_messages", {"folder": "Mine/Inbox"}, "outlook_list_messages has no 'folder'. It takes 'params'."),
+])
+def test_an_argument_the_tool_does_not_have_is_refused(fake, mode, tool, arguments, says):
+    """The MCP library drops it, and the call would run without it."""
+    with pytest.raises(Exception, match="^Nothing was run: ") as e:
+        run(build(mode), tool, arguments)
+    assert says in str(e.value)
+    assert not fake.calls
+
+
+def test_a_step_with_an_argument_in_the_wrong_place_is_not_run(fake):
+    out = text(run(build("catalog"), "outlook_run_steps", {"steps": [
+        {"tool": "outlook_list_messages", "folder": "Mine/Inbox"}, {"tool": "outlook_get_status"}]}))
+    assert "a step has no 'folder'" in out and "platform" not in out
+    assert not fake.calls
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_a_step_that_failed_for_some_items_stops_the_run(fake, stop):
+    """Else a folder is deleted with the messages that could not be moved out of it."""
+    import json
+    deleted = []
+
+    def move(ids, folder):
+        def one(i):
+            if i == "2":
+                raise OutlookError("Access denied.")
+        return be.each(ids, one)
+    fake.move_messages = move
+    fake.delete_folder = lambda folder: deleted.append(folder) or {"deleted": folder}
+    out = json.loads(text(run(build("catalog"), "outlook_run_steps", {"stop_on_error": stop, "steps": [
+        {"tool": "outlook_move_messages", "params": {"ids": ["1", "2"], "folder": "Mine/Archive"}},
+        {"tool": "outlook_delete_folder", "params": {"folder": "Mine/Old"}}]})))["steps"]
+    assert out[0]["result"]["done"] == 1
+    if stop:
+        assert out[0]["stopped"] == "1 of its items failed, so the 1 step(s) after it were not run."
+    assert len(out) == (1 if stop else 2) and deleted == ([] if stop else ["Mine/Old"])
 
 
 def test_unexpected_errors_keep_outlooks_words():
