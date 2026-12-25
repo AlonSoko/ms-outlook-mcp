@@ -167,3 +167,20 @@ def test_a_file_that_cant_be_replaced_is_left_alone(tmp_path, monkeypatch):
     with pytest.raises(OutlookError, match=r"boom.*The file that was there is now .*a \(old \w{6}\)\.pdf"), replacing(str(old)):
         raise RuntimeError("boom")
     assert [p.read_text() for p in tmp_path.glob("a (old*")] == ["old"]
+
+
+def test_an_old_file_that_stays_behind_is_told(tmp_path, monkeypatch):
+    import os
+    import time
+
+    def held(path):
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(os, "remove", held)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    (tmp_path / "A long enough name.msg").write_text("old")
+    save, b = saver(lambda path: (tmp_path / "A long enough name.msg").write_text("new"), "A long enough name")
+    b.where = tmp_path
+    note = save()["note"]
+    assert "could not be deleted, and is now" in note
+    old = next(p for p in tmp_path.iterdir() if "(old " in p.name)
+    assert str(old) in note and old.read_text() == "old" and len(old.name) == len("A long enough name.msg")

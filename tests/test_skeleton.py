@@ -311,6 +311,7 @@ def test_a_run_of_steps_with_too_many_deletes_runs_nothing(fake):
     ([("F", 6), ("G", 6)], ["F"], "'G' holds 6 messages, and this run of steps moves or deletes 6 more"),
     ([("F", 6), 5], [], "'F' holds 6 messages, and this run of steps moves or deletes 5 more"),
     ([("F", 6), ("G", 6, 6)], ["F", "G"], ""),       # the user agreed to the second
+    ([("F", 6, 6), ("G", 6)], ["F", "G"], ""),       # or to the first: the order makes no difference
     ([("F", 6), ("G", 0), ("H", 4)], ["F", "G", "H"], ""),
 ])
 def test_folder_deletes_are_counted_over_a_run(fake, steps, deleted, words):
