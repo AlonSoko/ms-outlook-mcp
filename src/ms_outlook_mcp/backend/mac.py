@@ -3,8 +3,9 @@
 New Outlook for Mac cannot be scripted: its accounts are invisible to Apple
 Events (Phase 0). The server checks for it and says how to switch back.
 
-Lists are read in bulk (one Apple Event per property for a whole folder):
-576 subjects took 24 ms that way and 4.8 s one message at a time.
+Lists are read in bulk (one Apple Event per property for many messages):
+576 subjects took 24 ms that way and 4.8 s one message at a time. In a big
+folder that is done for the page asked for, not for all of it.
 """
 
 from __future__ import annotations
@@ -59,6 +60,19 @@ def iso(value: Any) -> str | None:
     if isinstance(value, dt.datetime):
         return value.replace(tzinfo=None).isoformat(timespec="seconds")
     return None
+
+
+def _spans(places: list[int], apart: int = 200) -> list[tuple[int, int]]:
+    """Stretches (first, one past the last) that hold all these ascending
+    places. Two that are less than `apart` from each other share one: reading
+    200 messages more takes Outlook less time than one more question."""
+    out: list[tuple[int, int]] = []
+    for i in places:
+        if out and i - out[-1][1] < apart:
+            out[-1] = (out[-1][0], i + 1)
+        else:
+            out.append((i, i + 1))
+    return out
 
 
 def is_running() -> bool:
@@ -322,34 +336,111 @@ class MacBackend:
         return {"folders": out}
 
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]:
+        acct, f = self._folder(folder)
+        total, rows = self._steady(lambda: self._newest(f.messages, limit, offset, unread_only))
+        return {"folder": self._folder_path(f), "total": total, "offset": offset, "messages": rows}
+
+    @staticmethod
+    def _steady(read):
+        """What `read` gives; again when it gives None, as the folder changed
+        between two of its questions."""
+        for _ in range(4):
+            got = read()
+            if got is not None:
+                return got
+        raise OutlookError("The folder kept changing while it was read, as when much mail comes in. Try again in a moment.")
+
+    def _newest(self, msgs, limit: int, offset: int, unread_only: bool):
+        """(how many there are, a page of them) newest first; None if the folder
+        changed meanwhile. One property of a whole folder is one question to
+        Outlook, but takes 0.5 s for 10,000 messages, so only the times are
+        read so; the rest is read for the page alone, by its place in the
+        folder."""
         import appscript
         k = appscript.k
-        acct, f = self._folder(folder)
-        msgs = f.messages
-        ids = msgs.id.get()
-        if not ids:
-            return {"folder": self._folder_path(f), "total": 0, "offset": offset, "messages": []}
-        subjects = msgs.subject.get()
-        senders = msgs.sender.get()
-        received = msgs.time_received.get()
-        read = msgs.is_read.get()
-        cats = msgs.category.get()
-        rows = []
-        for i in range(len(ids)):
-            if unread_only and read[i]:
-                continue
-            s = senders[i] if isinstance(senders[i], dict) else {}
-            rows.append({
-                "id": str(ids[i]),
-                "subject": subjects[i] if subjects[i] != k.missing_value else "",
-                "from": s.get(k.name) or s.get(k.address) or "",
-                "received": iso(received[i]),
-                "unread": not read[i],
-                "categories": [c.name.get() for c in (cats[i] or [])],
-            })
-        rows.sort(key=lambda r: r["received"] or "", reverse=True)
-        return {"folder": self._folder_path(f), "total": len(rows),
-                "offset": offset, "messages": rows[offset:offset + limit]}
+        times = msgs.time_received.get()
+        read = msgs.is_read.get() if unread_only else [False] * len(times)
+        if unread_only and (len(read) != len(times) or msgs.time_received.get() != times):  # one came and one went
+            return None
+        order = [i for i in range(len(times)) if not read[i]]
+        order.sort(key=lambda i: iso(times[i]) or "", reverse=True)  # Outlook's own order, but for messages without a time
+        page = order[offset:offset + limit]
+        names, rows, spans = self._category_names(), dict.fromkeys(page), _spans(sorted(page))
+        whole = None
+        # Where neighbours have the same time, or none as drafts do, the times
+        # don't show that messages moved up or down a place; their ids do.
+        if any(len({iso(x) for x in near}) < len(near) for near in (times[max(a - 1, 0):z + 1] for a, z in spans)):
+            whole = msgs.id.get()
+            if len(whole) != len(times):
+                return None
+        for first, last in spans:
+            part = msgs[first + 1:last]  # counted from 1, and the last one is in it
+            try:
+                ids, subjects, senders, received, unread, cats, again = (
+                    part.id.get(), part.subject.get(), part.sender.get(), part.time_received.get(),
+                    [not r for r in part.is_read.get()], part.category.get(), part.id.get())
+            except Exception as exc:  # noqa: BLE001
+                if getattr(exc, "errornumber", None) == -1719:  # no such place any more
+                    return None
+                raise
+            if ids != again or received != times[first:last] or (whole and ids != whole[first:last]):
+                return None
+            if unread_only and not all(unread[i - first] for i in page if first <= i < last):  # read meanwhile
+                return None
+            for n, i in enumerate(range(first, last)):
+                if i not in rows:  # between two that are on the page
+                    continue
+                s = self._address(senders[n])
+                rows[i] = {"id": str(ids[n]), "subject": subjects[n] if subjects[n] != k.missing_value else "",
+                           "from": s["name"] or s["email"] or "", "received": iso(received[n]), "unread": unread[n],
+                           "categories": [names(c) for c in (cats[n] or [])]}
+        return len(order), [rows[i] for i in page]
+
+    def _columns(self, ref, *props: str, sure: bool = True) -> tuple[list, ...]:
+        """The ids of some messages and these properties of each. `sure` asks
+        for the ids again after, so that no row holds two messages; with a
+        test that takes Outlook a second or two more."""
+        def read():
+            ids = ref.id.get()
+            cols = [getattr(ref, prop).get() for prop in props] if ids else [[] for _ in props]
+            return (ids, *cols) if all(len(x) == len(ids) for x in cols) and (not sure or ref.id.get() == ids) else None
+        return self._steady(read)
+
+    @staticmethod
+    def _look(m, folder: int) -> tuple | None:
+        """One message's subject, sender and whether it is read; None when it
+        isn't in the folder with this id any more."""
+        try:
+            if m.folder.id.get() != folder:
+                return None
+            return m.subject.get(), m.sender.get(), m.is_read.get()
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "errornumber", None) != -1728:
+                raise
+            try:
+                m.id.get()
+            except Exception:  # noqa: BLE001
+                return None
+            raise  # it is there, and something else is wrong
+
+    def _category_names(self):
+        """A function that gives a category's name. Outlook is asked for all of
+        them once, when the first is needed, not once for each message."""
+        known: dict = {}
+        asked = False
+
+        def name(category) -> str:
+            nonlocal asked
+            if not asked:
+                asked = True
+                cats = self.app().categories
+                refs, names = cats.get(), cats.name.get()
+                if len(refs) == len(names):  # none was made or deleted in between
+                    known.update(zip(refs, names))
+            if category not in known:
+                known[category] = category.name.get()
+            return known[category]
+        return name
 
     # -- one message ------------------------------------------------------
     def _message(self, id: str):
@@ -529,38 +620,64 @@ class MacBackend:
             cond = both(cond, its.subject.contains(c.text).OR(its.plain_text_content.contains(c.text)))
         if c.subject:
             cond = both(cond, its.subject.contains(c.subject))
-        if c.since:
-            cond = both(cond, its.time_received >= c.since.replace(tzinfo=None))
-        if c.until:
-            cond = both(cond, its.time_received < c.until.replace(tzinfo=None))
-        if c.unread_only:
-            cond = both(cond, its.is_read == False)  # noqa: E712 - an Apple Event test
+        since, until = (t.replace(tzinfo=None) if t else None for t in (c.since, c.until))
+        # Outlook runs a test on the whole folder again for each question about
+        # `ref` (1 to 2 s for 6,600 messages; a property of all of them takes
+        # 0.3 s). So only the words are left to its tests, with the rest to
+        # narrow them down, and the details are read for the messages in the
+        # answer only.
+        if cond is not None:
+            if since:
+                cond = both(cond, its.time_received >= since)
+            if until:
+                cond = both(cond, its.time_received < until)
+            if c.unread_only:
+                cond = both(cond, its.is_read == False)  # noqa: E712 - an Apple Event test
+        asked = [("is_read", c.unread_only and cond is None), ("sender", c.sender), ("category", c.category),
+                 ("attachments", c.has_attachments)]
+        asked = [prop for prop, wanted in asked if wanted]
+        names = self._category_names()
+
+        def fits(received, row: dict) -> bool:
+            if (since or until) and not isinstance(received, dt.datetime):  # a draft has none
+                return False
+            if (since and received < since) or (until and received >= until) or row.get("is_read"):
+                return False
+            if c.sender and not any(c.sender.casefold() in (v or "").casefold() for v in self._address(row["sender"]).values()):
+                return False
+            if c.category and c.category not in [names(x) for x in (row["category"] or [])]:
+                return False
+            return bool(row["attachments"]) if c.has_attachments else True
         found = []
         for f in folders:
             ref = f.messages if cond is None else f.messages[cond]
-            ids = ref.id.get()
-            if not ids:
-                continue
-            subjects, senders, received, read = (ref.subject.get(), ref.sender.get(),
-                                                 ref.time_received.get(), ref.is_read.get())
-            cats = ref.category.get() if c.category else [None] * len(ids)
-            atts = ref.attachments.get() if c.has_attachments else [None] * len(ids)
-            path = self._folder_path(f)
+            ids, *cols = self._columns(ref, "time_received", *asked, sure=cond is None)
             for i, mid in enumerate(ids):
-                who = self._address(senders[i])
-                if c.sender and not any(c.sender.casefold() in (v or "").casefold() for v in who.values()):
-                    continue
-                if c.category and c.category not in [x.name.get() for x in (cats[i] or [])]:
-                    continue
-                if c.has_attachments and not atts[i]:
-                    continue
-                found.append({"id": str(mid), "folder": path,
-                              "subject": subjects[i] if subjects[i] != k.missing_value else "",
-                              "from": who["name"] or who["email"], "received": iso(received[i]),
-                              "unread": not read[i]})
-        found.sort(key=lambda r: r["received"] or "", reverse=True)
-        return {"folders_searched": len(folders), "count": min(len(found), limit),
-                "more": len(found) > limit, "messages": found[:limit]}
+                received, *rest = (col[i] for col in cols)
+                if fits(received, dict(zip(asked, rest))):
+                    found.append((iso(received), mid, f, ref))
+        found.sort(key=lambda hit: hit[0] or "", reverse=True)
+        # One message takes 25 ms, so many are read with their whole folder.
+        many, details, paths = 50 if cond is None else 250, {}, {}
+        for f, ref in {id(f): (f, ref) for _, _, f, ref in found[:limit]}.values():
+            if sum(hit[2] is f for hit in found[:limit]) > many:
+                ids, *cols = self._columns(ref, "subject", "sender", "is_read")
+                details.update(zip(ids, zip(*cols)))
+        messages, everything, looked = [], self.app().messages, 0
+        for looked, (received, mid, f, _) in enumerate(found, 1):
+            if id(f) not in paths:
+                paths[id(f)] = self._folder_path(f), f.id.get()
+            path, there = paths[id(f)]
+            subject, sender, read = details.get(mid) or self._look(everything.ID(mid), there) or (None,) * 3
+            if read is None:  # moved or deleted since it was found
+                continue
+            who, unread = self._address(sender), not read
+            messages.append({"id": str(mid), "folder": path, "subject": subject if subject != k.missing_value else "",
+                             "from": who["name"] or who["email"], "received": received, "unread": unread})
+            if len(messages) == limit:
+                break
+        return {"folders_searched": len(folders), "count": len(messages),
+                "more": looked < len(found), "messages": messages}
 
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
@@ -633,9 +750,9 @@ class MacBackend:
     def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:
         """(name, address) for a recipient; address None if Outlook cannot find one."""
         import appscript
-        from . import parse_recipient
+        from . import is_address, parse_recipient
         name, address = parse_recipient(text)
-        if "@" in address:
+        if is_address(address):
             return name, address
         try:  # a name: ask the directory (EWS ResolveNames)
             found = self.app().resolve_names(acct, for_name=address)
@@ -647,6 +764,8 @@ class MacBackend:
         return address, None
 
     def _add_recipients(self, msg, acct, people: list[str], kind) -> list[str]:
+        """Those Outlook finds no address for stay in the draft by name, as on
+        Windows: the user sees them there, and send_draft refuses."""
         import appscript
         k = appscript.k
         unresolved = []
@@ -654,10 +773,11 @@ class MacBackend:
             name, address = self._resolve(acct, text)
             if address is None:
                 unresolved.append(text)
-                continue
-            record = {k.address: address}
-            if name:
-                record[k.name] = name
+                record = {k.name: text}
+            else:
+                record = {k.address: address}
+                if name:
+                    record[k.name] = name
             self.app().make(new=kind, at=msg, with_properties={k.email_address: record})
         return unresolved
 
@@ -816,10 +936,29 @@ class MacBackend:
         return out
 
     def send_draft(self, id: str) -> dict[str, Any]:
+        import appscript
+        from . import is_address
         m = self._draft(id)
         summary = self._summary(m, [])
         if not (summary["to"] or summary["cc"] or summary["bcc"]):
             raise OutlookError("The draft has no recipients; nothing was sent.")
+        k = appscript.k
+        people = [r for ref in (m.to_recipients, m.cc_recipients, m.bcc_recipients) for r in ref.email_address.get()]
+        bad = []
+        for r in people:
+            r = r if isinstance(r, dict) else {k.type: k.unresolved_address}
+            address = r.get(k.address)
+            if not isinstance(address, str) or not address:
+                # Outlook gives every recipient a type, in replies too: this one
+                # for all but groups from the user's contacts, which need no address.
+                if r.get(k.type) == k.unresolved_address:
+                    bad.append(r.get(k.name) or "?")
+            elif not is_address(address.strip()) and ("@" in address or "/" not in address):
+                # Several in one, or a name; Exchange's own ("/o=Org/cn=ana") has slashes.
+                bad.append(address)
+        if bad:
+            raise OutlookError("Outlook has no address for " + ", ".join(repr(b) for b in bad)
+                               + "; nothing was sent. Fix the addresses in the draft first.")
         m.send()
         return {"sent": True, "subject": summary["subject"], "to": summary["to"],
                 "cc": summary["cc"], "bcc": summary["bcc"],
@@ -1762,6 +1901,13 @@ class MacBackend:
             return {"categories": [by_fold[n.casefold()].name.get() for n in new]}
         return each(ids, work)
 
+    @staticmethod
+    def _account_id(folder):
+        """The id of a folder's account; None on On My Computer."""
+        import appscript
+        acct = folder.account.get()
+        return None if acct == appscript.k.missing_value else acct.id.get()
+
     def _mail_folder(self, path: str):
         acct, f = self._folder(path)
         if f is None:
@@ -1771,22 +1917,41 @@ class MacBackend:
     def move_messages(self, ids, folder) -> dict[str, Any]:
         from . import each
         acct, dest = self._mail_folder(folder)
-        dest_path = self._folder_path(dest)
+        there = dest.id.get()
+        home = self._account_id(dest)
+        # The ids in the folder, which take long to read in a big one. A move
+        # within the account keeps the message's id (but out of "Temporary
+        # Items"), so there they are read once; else right before each move, as
+        # mail may come in.
+        before: set[int] | None = None
+
+        def is_there(i) -> bool:
+            try:
+                return self.app().messages.ID(int(i)).folder.get().id.get() == there
+            except Exception as exc:  # noqa: BLE001
+                if getattr(exc, "errornumber", None) == -1728:  # no message has that id now
+                    return False
+                raise
 
         def work(i):
+            nonlocal before
             m = self._message(i)
-            if self._folder_path(m.folder.get()) == dest_path:
+            if is_there(i):
                 return {"new_id": i, "note": "already there"}
-            # Moving returns nothing and changes the id: the new one is the id
-            # that was not in the folder before.
-            before = set(dest.messages.id.get())
+            if before is None or self._account_id(m.folder.get()) != home:
+                before = set(dest.messages.id.get())
             m.move(to=dest)
-            new = [n for n in dest.messages.id.get() if n not in before]
+            if is_there(i):  # as it is within an account
+                before.add(int(i))
+                return {"new_id": i}
+            # Moving returns nothing: the new id is the one that was not in the
+            # folder before.
+            new, before = set(dest.messages.id.get()) - before, None
             if len(new) != 1:
                 return {"new_id": None, "note": "moved, but its new id could not be told apart"}
-            return {"new_id": str(new[0])}
+            return {"new_id": str(new.pop())}
         out = each(ids, work)
-        out["folder"] = dest_path
+        out["folder"] = self._folder_path(dest)
         return out
 
     def _special_folders(self, acct) -> dict[str, Any]:

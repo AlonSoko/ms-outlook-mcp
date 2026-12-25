@@ -797,13 +797,28 @@ def parse_headers(text: str | None) -> dict[str, Any]:
 
 
 def parse_recipient(text: str) -> tuple[str | None, str]:
-    """"Name <a@b>" -> ("Name", "a@b"); "a@b" -> (None, "a@b"); "Name" -> (None, "Name")."""
+    """"Name <a@b>" -> ("Name", "a@b"); "a@b" -> (None, "a@b"); "Name" -> (None, "Name").
+    Text with more than one address in it comes back whole."""
     import re
     text = text.strip()
-    m = re.fullmatch(r"\s*\"?([^\"<]*?)\"?\s*<([^<>]+)>\s*", text)
+    m = re.fullmatch(r"([^<>]*)<([^<>]+)>", text)
     if m:
-        return (m.group(1).strip() or None), m.group(2).strip()
+        name = m.group(1).strip()
+        marks = name.count('"')
+        if len(name) > 1 and name[0] == name[-1] == '"' and (marks == 2 or marks % 2):  # not the one in ד"ר
+            name = name[1:-1].strip()
+        elif marks == 1:  # one side of a pair, at an end
+            name = name.strip('"').strip()
+        address = m.group(2).strip()
+        if "@" not in address or is_address(address):  # without one it is Exchange's own, "/o=Org/cn=ana"
+            return name or None, address
     return None, text
+
+
+def is_address(text: str | None) -> bool:
+    """Whether this is one e-mail address, and nothing else."""
+    import re
+    return re.fullmatch(r'(?:"[^"<>]+"|[^\s<>,;"@]+)@[^\s<>,;"@]+', text or "") is not None
 
 
 def reach(attendees: list[dict]) -> dict:

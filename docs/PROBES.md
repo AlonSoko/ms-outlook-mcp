@@ -251,7 +251,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   there instead of using `delete`.
 - On the Mac a deleted contact or task can no longer be reached by its id;
   a deleted draft can (2026-12-25).
-- **Mac moves between an Exchange account's folders keep the id**; the server
+- **Mac moves between an Exchange account's folders keep the id**, as do
+  moves between folders on this computer (2026-12-25); the server
   still finds the new id by comparing the folder before and after, since moves
   out of "Temporary Items" do change it.
 - **Mac categories are shared by every account** in the app (the user's
@@ -538,6 +539,25 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - **Saving a message as HTML writes into the pictures folder that is there**:
   its own files are replaced, any other stays. The folder always holds a
   `filelist.xml`.
+
+## Big folders and recipients on the Mac (2026-12-25, Outlook 16.118)
+
+- One property of a whole folder is one question and quick: 0.3 s for 6,600
+  messages. A test (`messages whose ...`) runs over the folder again for each
+  property read: 1 to 2 s each. One message's property is 8 ms, so 25 messages
+  asked one by one with their categories take longer than the whole column.
+- `messages a thru b` counts from 1 and has both ends in it; past the end it is
+  error -1719. Outlook's own order is newest first, but for messages without a
+  time (drafts in Deleted Items), which can be anywhere.
+- Moving inside an account keeps a message's id; to another account or to On My
+  Computer gives a new one.
+- A recipient with a name and no address is accepted and shown in the draft. One
+  whose address holds two ("a@x, b@x") is too, as one broken recipient.
+- `make new incoming message` fails, and from then on Outlook ignores every
+  change without an error, until it is started again.
+- Every recipient has a type, in drafts, replies, forwards and received mail:
+  `unresolved address`, also when it has an address. One that Outlook doesn't
+  know has no address.
 
 ## Folder names, stores and conversations (2026-12-25)
 

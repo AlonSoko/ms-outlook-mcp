@@ -592,6 +592,7 @@ def test_mac_searches_a_whole_account_and_makes_folders_where_told():
     b, made, looked = mac(acct), [], []
     app = b.app()
     app.make = lambda new, at, with_properties: made.append(at) or MacFolder("New")
+    app.messages = None
     b.app = lambda: app
 
     def messages(name):
