@@ -21,6 +21,19 @@ from ..errors import OutlookError
 class Params(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator("*", mode="after")
+    @classmethod
+    def _local_time(cls, v):
+        """A time given with an offset, as this computer's local time: every
+        time in the tools, and in Outlook, is local and has none."""
+        from ..search import local
+        if isinstance(v, dt.time) and v.tzinfo is not None:
+            raise ValueError("give the time of day as local time, without an offset")
+        try:
+            return local(v) if isinstance(v, dt.datetime) else v
+        except OverflowError:
+            raise ValueError("give this time as local time, without an offset") from None
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -293,8 +306,7 @@ class SendOptions(Params):
 def _check_options(p: SendOptions) -> None:
     from ..errors import OutlookError
     if p.send_at is not None:
-        when = p.send_at if p.send_at.tzinfo is None else p.send_at.astimezone().replace(tzinfo=None)
-        if when <= dt.datetime.now():
+        if p.send_at <= dt.datetime.now():
             raise OutlookError(f"send_at {p.send_at.isoformat()} is not in the future.")
 
 
@@ -593,9 +605,9 @@ class ListEvents(Params):
 @tool("outlook_list_events", ListEvents)
 def list_events(p: ListEvents) -> dict[str, Any]:
     """Events between two times, each occurrence of a recurring event on its own,
-    in order: subject, times, place, whether it is a meeting, your answer. On
-    Windows an occurrence's id ("<series_id>@<time>") reaches that occurrence
-    alone; its `series_id` reaches the whole series."""
+    in order: subject, times, place, whether it is a meeting, your answer. An
+    occurrence's id ("<series_id>@<time>") reaches that occurrence alone, on
+    the Mac only to read it; its `series_id` reaches the whole series."""
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -637,11 +649,9 @@ def search_events(p: SearchEvents) -> dict[str, Any]:
     if not (p.text or p.subject or p.location or p.category):
         raise OutlookError("Give text, subject, location or category to search for; "
                            "outlook_list_events lists a time range.")
-    def local(t):  # a time with an offset, as this computer's local time
-        return t.astimezone().replace(tzinfo=None) if t is not None and t.tzinfo else t
     now = dt.datetime.now().replace(second=0, microsecond=0)
-    since = local(p.since) or now - dt.timedelta(days=365)
-    until = local(p.until) or now + dt.timedelta(days=365)
+    since = p.since or now - dt.timedelta(days=365)
+    until = p.until or now + dt.timedelta(days=365)
     if since >= until:
         raise OutlookError("`since` must be before `until`.")
     if (until - since).days > 5 * 366:
@@ -691,17 +701,36 @@ ADDRESS_BOOK_ONLY = ("Refuse, before anything is saved, attendees the address bo
                      "Windows only.")
 
 
+def _reads_as(kind, value):
+    """An argument as this type; None if it can't be."""
+    from pydantic import TypeAdapter
+    try:
+        return None if value is None else TypeAdapter(kind).validate_python(value)
+    except ValueError:
+        return None
+
+
 class EventFields(Params):
     subject: str | None = None
     start: dt.datetime | None = Field(None, description="Local time (ISO 8601).")
     end: dt.datetime | None = None
-    all_day: bool | None = Field(None, description="An all-day event: give start and end as dates; end is the day after the last.")
+    all_day: bool | None = Field(None, description="An all-day event: give start and end as dates; end is the day after the last. Say it again when moving one that is all-day already to a time with an offset.")
     location: str | None = None
     body: str | None = Field(None, description="The description (plain text).")
     show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = None
     reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder. Left out of a new event: Outlook's own default, which the result gives.")
     categories: list[str] | None = Field(None, description="Names from outlook_list_categories; one Outlook doesn't have is refused (outlook_create_category adds it). On Windows a series has one set for all its occurrences: a call that sets others on one occurrence is refused whole.")
     private: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_days(cls, data):
+        """An all-day event is on the days written, whatever offset stands by
+        them: midnight UTC would be another time, or day, here."""
+        if not isinstance(data, dict) or not _reads_as(bool, data.get("all_day")):
+            return data
+        times = {f: _reads_as(dt.datetime, data.get(f)) for f in ("start", "end")}
+        return {**data, **{f: t.replace(tzinfo=None) for f, t in times.items() if t is not None}}
 
 
 # What only a meeting's organizer can change, attachments included. On a
@@ -787,7 +816,8 @@ class UpdateEvent(EventFields):
 
 @tool("outlook_update_event", UpdateEvent, read_only=False)
 def update_event(p: UpdateEvent) -> dict[str, Any]:
-    """Change an event (the fields given; the rest stay). An occurrence's id
+    """Change an event (the fields given; the rest stay, and `start` alone
+    moves the event at its length). An occurrence's id
     changes that occurrence only (Windows); the series_id changes every one
     (give `start` and `end` on the date outlook_get_event gives for the
     series_id: only the time of day changes, and the occurrences then have
@@ -885,9 +915,7 @@ def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
     `skipped` counts items Outlook couldn't read, and `unreachable` names
     Deleted Items folders that weren't searched."""
     from ..errors import OutlookError
-    def local(t):  # a time with an offset, as this computer's local time
-        return t.astimezone().replace(tzinfo=None) if t is not None and t.tzinfo else t
-    since, until = local(p.since), local(p.until)
+    since, until = p.since, p.until
     if since and until and since >= until:
         raise OutlookError("`since` must be before `until`.")
     return be.backend().list_deleted_events(p.subject, since, until, p.limit)
@@ -937,7 +965,7 @@ def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     """When each person (or room) is busy between two times, as Outlook sees it,
     with the times everyone is free."""
     from ..errors import OutlookError
-    start, end = _local(p.start), _local(p.end)
+    start, end = p.start, p.end
     if start >= end:
         raise OutlookError("`start` must be before `end`.")
     if (end - start).days > 42:
@@ -967,10 +995,6 @@ class FindTime(Params):
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
-def _local(t: dt.datetime) -> dt.datetime:
-    return t if t.tzinfo is None else t.astimezone().replace(tzinfo=None)
-
-
 @tool("outlook_find_time", FindTime)
 def find_time(p: FindTime) -> dict[str, Any]:
     """Suggest meeting times: when everyone in `people` is free for
@@ -980,7 +1004,7 @@ def find_time(p: FindTime) -> dict[str, Any]:
     Outlook cannot see is listed under `unknown` and left out of the check.
     Then create the event with outlook_create_event."""
     from ..errors import OutlookError
-    start, end = _local(p.start), _local(p.end)
+    start, end = p.start, p.end
     if start >= end:
         raise OutlookError("`start` must be before `end`.")
     if (end - start).days > 31:

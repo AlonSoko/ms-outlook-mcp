@@ -14,6 +14,7 @@ import subprocess
 from typing import Any
 
 from ..errors import OutlookError
+from ..recurrence import Unclear, occurrences
 from . import descend, name_in_path, same_name, split_path, written
 
 APP_NAME = "Microsoft Outlook"
@@ -166,15 +167,29 @@ class MacBackend:
         acct = self._account_named(lambda n: same_name(n, parts[0]))
         return (None, parts) if acct is None else (acct, parts[1:])
 
-    def _in_account(self, path: str | None, usual: str, things, what: str):
+    @staticmethod
+    def _default_of(acct, prop: str):
+        """An account's own calendar, contacts or tasks folder, whatever its
+        name is in the mailbox's language; None if it has none."""
+        try:
+            f = getattr(acct, prop).get()
+            return f if isinstance(f.name.get(), str) else None
+        except Exception:  # noqa: BLE001 - an account without one, or with no such property
+            return None
+
+    def _in_account(self, path: str | None, usual: str, things, what: str, prop: str):
         """(account, folder) for a calendar, contacts or tasks folder, which
-        lies right in its account; the default account's `usual` one if no path
-        is given."""
+        lies right in its account; the default account's own one if no path is
+        given. `usual`, its name in English, stands for the account's own one
+        where no folder has that name."""
         parts = split_path(path) if path else [usual]
         acct, rest = self._account_of(parts) if len(parts) > 1 else (None, parts)
         named = acct is not None
         if not named:
             acct = self._account(None)
+        own = self._default_of(acct, prop) if len(rest) == 1 and same_name(usual, rest[0]) else None
+        if own is not None and not path:
+            return acct, own
         names = []
         for t in things.get():
             try:
@@ -186,6 +201,8 @@ class MacBackend:
             if len(rest) == 1 and same_name(name, rest[0]):
                 return acct, t
             names.append(name)
+        if own is not None:
+            return acct, own
         raise OutlookError(f"No {what} {'/'.join(rest)!r} in {acct.name.get()!r}. There: {written(names, rest[0])}"
                            + ("" if named or len(parts) < 2 else f" No account is named {parts[0]!r} either. {self._which_accounts()}"))
 
@@ -516,7 +533,7 @@ class MacBackend:
         import os
         import mactypes
         from . import replacing, target_path
-        m = self._event(id) if event else self._message(id)
+        m = self._to_read(id)[0] if event else self._message(id)
         atts = m.attachments.get()
         if index > len(atts):
             raise OutlookError(f"The {'event' if event else 'message'} has {len(atts)} attachment(s); "
@@ -789,7 +806,7 @@ class MacBackend:
         if owner:
             raise OutlookError("Reading someone else's calendar isn't available on the Mac; "
                                "use outlook_get_free_busy.")
-        return self._in_account(calendar, "Calendar", self.app().calendars, "calendar")
+        return self._in_account(calendar, "Calendar", self.app().calendars, "calendar", "default_calendar")
 
     @staticmethod
     def _show_as(value) -> str:
@@ -802,31 +819,93 @@ class MacBackend:
         import appscript
         its = appscript.its
         acct, cal = self._calendar(calendar, owner)
-        ref = cal.calendar_events[(its.start_time < end.replace(tzinfo=None)).AND(its.end_time > start.replace(tzinfo=None))]
-        events = self._event_rows(ref, acct)
+        # Outlook has a series as one event, at its first time.
+        events = [r for r in self._event_rows(cal.calendar_events[(its.start_time < end).AND(its.end_time > start)], acct)
+                  if not r["recurring"] or "series_id" in r]
+        series = cal.calendar_events[(its.is_recurring == True).AND(its.start_time < end)]  # noqa: E712 - an appscript test
+        unclear, last = [], self._last_days(series)
+        for row in self._event_rows(series, acct):
+            if "series_id" in row:  # a changed occurrence, listed above
+                continue
+            if row["id"] in last and row["start"] and row["end"]:
+                length = dt.datetime.fromisoformat(row["end"]) - dt.datetime.fromisoformat(row["start"])
+                if last[row["id"]] + length + dt.timedelta(days=1) < start:  # long over
+                    continue
+            try:
+                times = self._occurrences(row["id"], start, end)
+            except Unclear as why:
+                unclear.append(f"{row['subject']!r} (id {row['id']}: {why})")
+                if (row["end"] or "") > iso(start):
+                    events.append(row)
+                continue
+            events += [{**row, "id": self._occurrence_id(row["id"], s), "start": iso(s), "end": iso(e), "series_id": row["id"]}
+                       for s, e in times]
         events.sort(key=lambda x: x["start"] or "")
-        return {"calendar": self._at(acct, cal), "count": min(len(events), limit),
-                "more": len(events) > limit, "events": events[:limit],
-                "note": self.SERIES_NOTE}
+        out = {"calendar": self._at(acct, cal), "count": min(len(events), limit),
+               "more": len(events) > limit, "events": events[:limit]}
+        notes = []
+        if any("@" in e["id"] for e in out["events"]):
+            notes.append("On the Mac one occurrence of a series (an id with \"@\") can be read, not changed: a change or "
+                         "deletion takes its series_id and applies to the whole series, past ones too.")
+        if unclear:
+            notes.append("The times of these series could not be worked out, so they are listed at their first time at "
+                         "most; look in Outlook for the others: " + "; ".join(unclear) + ".")
+        if notes:
+            out["note"] = " ".join(notes)
+        return out
 
-    SERIES_NOTE = ("On the Mac a recurring event is listed once, at its first time; ask "
-                   "outlook_get_event for its pattern. A change or deletion through its id "
+    @staticmethod
+    def _last_days(series) -> dict[str, dt.datetime]:
+        """{id: its last day} of the series that end on a day: one question for
+        all of them, where the times of each one take 8 ms."""
+        import appscript
+        k = appscript.k
+        out = {}
+        try:
+            for i, pattern in zip(series.id.get(), series.recurrence.get()):
+                until = pattern[k.end_date].get(k.data_) if isinstance(pattern, dict) and k.end_date in pattern else None
+                if isinstance(until, dt.datetime):
+                    out[str(i)] = until
+        except Exception:  # noqa: BLE001 - it only saves time
+            return {}
+        return out
+
+    @staticmethod
+    def _occurrence_id(series: str, start) -> str:
+        return f"{series}@{iso(start)[:16]}"
+
+    def _occurrences(self, series: str, start, end) -> list[tuple[dt.datetime, dt.datetime]]:
+        """(start, end) of a series' occurrences between two times."""
+        ev = self.app().calendar_events.ID(int(series))
+        try:
+            text, begins = ev.icalendar_data.get(), ev.start_time.get()
+        except Exception as exc:  # noqa: BLE001 - one bad series must not hide the others
+            raise Unclear(f"Outlook does not give its pattern ({exc})") from None
+        if not isinstance(text, str):
+            raise Unclear("Outlook does not give its pattern")
+        try:
+            return occurrences(text, start, end, begins)
+        except (ValueError, OverflowError, OSError) as exc:  # a time no computer has, such as after the year 9999
+            raise Unclear(f"it has a time that can't be worked out ({exc})") from None
+
+    SERIES_NOTE = ("On the Mac a series that matches is listed once, at its first time; "
+                   "outlook_list_events lists its occurrences. A change or deletion through its id "
                    "applies to the whole series.")
 
     def _calendars(self) -> list[tuple[Any, Any, bool]]:
-        """(account, calendar, is the default) for every account's calendars."""
+        """(account, calendar, is the account's default) for every account's
+        calendars."""
         import appscript
-        try:
-            default_acct = self._account(None)
-        except OutlookError:
-            default_acct = None
+        own: dict = {}
         out = []
         for c in self.app().calendars.get():
             try:
                 acct, name = c.account.get(), c.name.get()
                 if not isinstance(name, str) or not name or acct == appscript.k.missing_value:
                     continue  # On My Computer: no account to name it by
-                out.append((acct, c, acct == default_acct and name == "Calendar"))
+                if acct not in own:
+                    own[acct] = self._default_of(acct, "default_calendar")
+                out.append((acct, c, c == own[acct] if own[acct] is not None else name == "Calendar"))
             except Exception:  # noqa: BLE001 - local calendars have no account
                 continue
         return out
@@ -887,6 +966,9 @@ class MacBackend:
         ids = ref.id.get()
         cols = [ref.subject.get(), ref.start_time.get(), ref.end_time.get(), ref.all_day_flag.get(),
                 ref.location.get(), ref.organizer.get(), ref.free_busy_status.get(), ref.is_recurring.get()]
+        # An occurrence that was moved or changed is an event of its own.
+        masters = ref.master.get() if any(ref.is_occurrence.get()) else [k.missing_value] * len(ids)
+        series: dict = {}
         me = acct.email_address.get().casefold()
         events = []
         for i, eid in enumerate(ids):
@@ -900,13 +982,16 @@ class MacBackend:
                            "organizer": organizer,
                            "i_organize": organizer is not None and me in organizer.casefold(),
                            "show_as": self._show_as(fbs), "recurring": bool(rec)})
+            if masters[i] != k.missing_value:
+                if masters[i] not in series:
+                    series[masters[i]] = str(masters[i].id.get())
+                events[-1].update(recurring=True, series_id=series[masters[i]], changed_occurrence=True)
         return events
 
     def _event(self, id: str):
         if "@" in id:
-            raise OutlookError("One occurrence of a series can only be reached on Windows: Outlook "
-                               "for Mac offers its scripts the whole series only. Change that "
-                               "occurrence in Outlook.")
+            raise OutlookError("On the Mac one occurrence of a series can be read, not changed; nothing was changed. "
+                               f"Change that occurrence in Outlook, or the whole series with its id: {id.partition('@')[0]!r}.")
         try:
             n = int(id)
         except ValueError:
@@ -925,11 +1010,33 @@ class MacBackend:
             pass
         raise OutlookError(f"No event with id {id}. Ids come from outlook_list_events.")
 
+    def _to_read(self, id: str):
+        """(event, None), or for one occurrence of a series (the series, the
+        occurrence's start and end)."""
+        series, at, when = id.partition("@")
+        if not at:
+            return self._event(id), None
+        ev = self._event(series)
+        try:
+            start = dt.datetime.strptime(when, "%Y-%m-%dT%H:%M")
+        except ValueError:
+            start = None
+        try:
+            near = self._occurrences(series, start - dt.timedelta(minutes=1), start + dt.timedelta(minutes=1)) if start else []
+        except Unclear as why:
+            raise OutlookError(f"The times of the series {series!r} could not be worked out ({why}); look in Outlook, or read "
+                               "the whole series with its id.") from None
+        for times in near:
+            if self._occurrence_id(series, times[0]) == id:
+                return ev, times
+        raise OutlookError(f"The series {series!r} has no occurrence at {when!r}, or it was moved or changed since. "
+                           "outlook_list_events gives the ids.")
+
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
         from . import cut
         k = appscript.k
-        ev = self._event(id)
+        ev, when = self._to_read(id)
         p = ev.properties.get()
         attendees = []
         for a in ev.attendees.get():
@@ -958,6 +1065,10 @@ class MacBackend:
             "attendees": attendees,
             "attachments": self._event_attachments(ev),
         }
+        if when:
+            out.update(start=iso(when[0]), end=iso(when[1]), series_id=id.partition("@")[0])
+        elif p.get(k.master, k.missing_value) != k.missing_value:
+            out.update(recurring=True, series_id=str(p[k.master].id.get()), changed_occurrence=True)
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
         if out["recurring"]:
@@ -1028,9 +1139,9 @@ class MacBackend:
         if p.all_day is not None:
             ev.all_day_flag.set(p.all_day)
         if p.start is not None:
-            ev.start_time.set(p.start.replace(tzinfo=None))
+            ev.start_time.set(p.start)
         if p.end is not None:
-            ev.end_time.set(p.end.replace(tzinfo=None))
+            ev.end_time.set(p.end)
         if p.location is not None:
             ev.location.set(p.location)
         if p.body is not None:
@@ -1059,7 +1170,7 @@ class MacBackend:
         acct, cal = self._calendar(p.calendar, None)
         cats = self._precheck(p)  # before anything is made
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
-            k.subject: p.subject, k.start_time: p.start.replace(tzinfo=None), k.end_time: p.end.replace(tzinfo=None)})
+            k.subject: p.subject, k.start_time: p.start, k.end_time: p.end})
         try:
             self._add_files(ev, p.attachments)
         except OutlookError:
@@ -1085,6 +1196,34 @@ class MacBackend:
         return bool(ev.attendees.get() and isinstance(org, str) and org
                     and ev.account.get().email_address.get().casefold() not in org.casefold())
 
+    @staticmethod
+    def _with_end(ev, p):
+        """The change with the end it leads to. Outlook for Mac moves the start
+        alone and takes an end before the start; on Windows an event keeps its
+        length. A series' first date is refused as on Windows: a new one would
+        drop the occurrences before it."""
+        if p.start is None and p.end is None:
+            return p
+        first, last = ev.start_time.get(), ev.end_time.get()
+        if p.all_day is None and ev.all_day_flag.get() and any(t and t.time() != dt.time() for t in (p.start, p.end)):
+            raise OutlookError("This is an all-day event: give `start` and `end` as dates, or all_day false with them to give it "
+                               "times; nothing was changed.")
+        length = last - first
+        if p.all_day and not ev.all_day_flag.get():  # every day it touches
+            length = dt.timedelta(days=max(1, (last.date() - first.date()).days + (last.time() != dt.time())))
+        start = first if p.start is None else p.start
+        end = start + length if p.end is None else p.end
+        if p.end is not None and end <= start:
+            raise OutlookError(f"`end` must be after the start, which is {iso(start)}; nothing was changed.")
+        if ev.is_recurring.get():
+            if start.date() != first.date():
+                raise OutlookError("For a whole series only the time of day can change, so `start` keeps the date the series "
+                                   f"starts on, {first:%Y-%m-%d}; nothing was changed. To move one occurrence, do it in Outlook.")
+            if end - start > max(dt.timedelta(days=1), length):
+                raise OutlookError(f"`end` must be within a day of `start`. The series starts {iso(start)[:16]}; "
+                                   "nothing was changed.")
+        return p.model_copy(update={"end": end})
+
     def update_event(self, p) -> dict[str, Any]:
         from ..tools import INVITED_NOTE, not_organizer
         ev = self._event(p.id)
@@ -1097,6 +1236,7 @@ class MacBackend:
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
         self._own(p.id, ev)
+        p = self._with_end(ev, p)
         cats = self._precheck(p)  # everything that can be refused, before the first change
         detach = self._attachment_picks(ev, p.remove_attachments)
         self._add_files(ev, p.add_attachments)  # what can still fail, undone if it does
@@ -1296,9 +1436,12 @@ class MacBackend:
     def _book(self, path: str | None, acct=None):
         """An account's contacts folder ("address book"); None when it has none."""
         if path:
-            return self._in_account(path, "Contacts", self.app().address_books, "contacts folder")[1]
+            return self._in_account(path, "Contacts", self.app().address_books, "contacts folder", "default_address_book")[1]
         if acct is None:
             acct = self._account(None)
+        own = self._default_of(acct, "default_address_book")
+        if own is not None:
+            return own
         for b in self.app().address_books.get():
             try:
                 if b.account.get() == acct and same_name(b.name.get(), "Contacts"):
@@ -1425,7 +1568,7 @@ class MacBackend:
 
     # -- tasks ------------------------------------------------------------
     def _task_folder(self, path: str | None):
-        return self._in_account(path, "Tasks", self.app().task_folders, "tasks folder")
+        return self._in_account(path, "Tasks", self.app().task_folders, "tasks folder", "default_task_folder")
 
     def _task(self, id: str):
         try:

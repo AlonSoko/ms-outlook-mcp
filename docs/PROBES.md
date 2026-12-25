@@ -208,8 +208,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   filled only for the account's own calendar).
 - **Mac attendee `status` can't be read** (-1728) for meetings others organize;
   the server reports "unknown".
-- **Mac recurring events** are listed once, at the first time (no occurrence
-  expansion in the dictionary); `get_event` gives the pattern.
+- **Mac recurring events** are one event each, at the first time (no occurrence
+  expansion in the dictionary); see "Series on the Mac" below.
 - **Mac `accept meeting`** with `sending response` sent "Accepted:" from Ben
   (in his Sent Items) to Ana.
 - **Mac empty events**: a few calendar events with no subject (left by the
@@ -417,8 +417,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - An occurrence's `Parent` is its series, not the calendar folder.
 - Deleting an occurrence does not put anything in Deleted Items.
 - Mac: the dictionary has `is occurrence`, `recurrence id` and `master`, but
-  only for occurrences already changed in Outlook (exceptions); a plain
-  occurrence can't be reached, so ids with "@" are refused there.
+  only for occurrences Outlook has an event of their own for; the plain ones
+  are worked out from the series (see "Series on the Mac" below).
 
 ## Found while adding the small items (2026-12-18)
 
@@ -543,3 +543,23 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   once the column is added, and puts an unsent draft at its own time.
   `GetItemFromID` with the wrong store's id fails; the row's
   `PR_STORE_ENTRYID`, through `BinaryToString`, is the right one.
+
+## Series on the Mac (2026-12-25, Outlook 16.118)
+
+- A series is one event, at its first time. `get occurrence of <series> at
+  <exact start>` gives an occurrence, but makes an event of it in the calendar,
+  even when it is only looked at. So the server works the times out from the
+  event's `icalendar data` (8 ms each) and leaves the calendar as it is.
+- An occurrence that was moved, changed or only looked at has an event of its
+  own (`is occurrence`, `master`, `recurrence id` = its planned start), and a
+  VEVENT with a RECURRENCE-ID in the series' text. A deleted one is an EXDATE.
+- What Outlook makes of rules: the 31st is the last day of a shorter month,
+  29 February is the 28th in other years, "the last weekday" is written
+  `BYDAY=-1MO,-1TU,-1WE,-1TH,-1FR`, UNTIL is the last day at 23:59:59, and a
+  first day that the rule doesn't name is not one of COUNT.
+- Times are in the series' own time zone. `X-ENTOURAGE-CFTIMEZONE` in its
+  VTIMEZONE is the name the system knows ("US/Eastern").
+- Setting `start time` leaves the end where it was, and an end before the start
+  is accepted without an error.
+- `default calendar`, `default address book` and `default task folder` of an
+  account give its own folders, whatever the language of their names.

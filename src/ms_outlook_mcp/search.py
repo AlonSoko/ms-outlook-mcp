@@ -45,9 +45,25 @@ def like(prop: str, value: str) -> str:
     return f'"{prop}" LIKE {quote("%" + value + "%")}'
 
 
+EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def local(value: dt.datetime) -> dt.datetime:
+    """A time as this computer's local time, without an offset."""
+    if value.tzinfo is None:
+        return value
+    try:
+        return value.astimezone().replace(tzinfo=None)
+    except OSError:  # Windows converts none before 1970: as far from 1970 here
+        return dt.datetime.fromtimestamp(0) + (value - EPOCH)
+
+
 def utc(value: dt.datetime) -> str:
     if value.tzinfo is None:
-        value = value.astimezone()  # naive = local time
+        try:
+            value = value.astimezone()  # naive = local time
+        except OSError:
+            value = EPOCH + (value - dt.datetime.fromtimestamp(0))
     return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 

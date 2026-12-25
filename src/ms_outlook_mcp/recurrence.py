@@ -1,0 +1,225 @@
+"""When a recurring event takes place, from the calendar text (iCalendar) that
+Outlook for Mac gives for it.
+
+Outlook for Mac gives scripts a series as one event, at its first time. Its
+`get occurrence of` command makes a calendar entry of each occurrence it is
+asked about, so the times are worked out here instead, and the calendar stays
+as it was. Only what Outlook itself can make is understood; anything else is an
+`Unclear`, never a guess.
+"""
+
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import re
+from typing import Iterator
+
+DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+KNOWN = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST"}
+BY = {"DAILY": set(), "WEEKLY": {"BYDAY"}, "MONTHLY": {"BYDAY", "BYMONTHDAY", "BYSETPOS"},
+      "YEARLY": {"BYDAY", "BYMONTHDAY", "BYSETPOS", "BYMONTH"}}
+
+
+class Unclear(Exception):
+    """A series whose times can't be told from its text."""
+
+
+Line = tuple[str, dict, str]  # name, parameters, value
+
+
+def _components(text: str) -> tuple[list[list[Line]], dict[str, str]]:
+    """The lines of each event in the text, without those of what is inside it
+    (an alarm), and each time zone's name in the system's own list."""
+    events, zones, within, tzid = [], {}, [], None
+    for line in re.split(r"\r\n|\r|\n", re.sub(r"(?:\r\n|\r|\n)[ \t]", "", text)):
+        m = re.match(r'([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^";:])*)*):(.*)$', line, re.DOTALL)
+        if not m:
+            continue
+        name, value = m[1].upper(), m[3]
+        if name == "BEGIN":
+            within.append(value.upper())
+            if within[-1] == "VEVENT":
+                events.append([])
+        elif name == "END":
+            del within[-1:]
+        elif within[-1:] == ["VEVENT"]:
+            params = {k.upper(): v.strip('"') for k, v in re.findall(r';([\w-]+)=("[^"]*"|[^";:]*)', m[2])}
+            events[-1].append((name, params, value))
+        elif within[-1:] == ["VTIMEZONE"]:
+            if name == "TZID":
+                tzid = value
+            elif name == "X-ENTOURAGE-CFTIMEZONE" and tzid:
+                zones[tzid] = value
+    return events, zones
+
+
+def _zone(name: str | None, zones: dict[str, str]):
+    """The time zone called `name` in the text; None for the computer's own."""
+    from zoneinfo import ZoneInfo
+    if name is None:
+        return None
+    try:
+        return ZoneInfo(zones.get(name, name))
+    except Exception:  # noqa: BLE001 - not found, or no such name can be
+        raise Unclear(f"its time zone, {name!r}, is not one this computer knows") from None
+
+
+def _time(line: Line, zones: dict[str, str]) -> tuple[dt.datetime, object]:
+    """(clock time, time zone) of one date line; a day alone is its midnight."""
+    name, params, value = line
+    m = re.fullmatch(r"(\d{8})(?:T(\d{6})(Z?))?", value.strip())
+    if not m:
+        raise Unclear(f"{name} is {value!r}")
+    try:
+        when = dt.datetime.strptime(m[1] + (m[2] or "000000"), "%Y%m%d%H%M%S")
+    except ValueError:
+        raise Unclear(f"{name} is {value!r}") from None
+    return when, dt.timezone.utc if m[3] else _zone(params.get("TZID"), zones)
+
+
+def _in_zone(when: dt.datetime, zone, other) -> dt.datetime:
+    """A clock time of `zone` as the clock shows it in `other` (None: here)."""
+    if zone is other or zone == other:
+        return when
+    return (when.astimezone() if zone is None else when.replace(tzinfo=zone)).astimezone(other).replace(tzinfo=None)
+
+
+def _whole(rule: dict[str, str], part: str, default: int | None = None) -> int | None:
+    if part not in rule:
+        return default
+    if not re.fullmatch(r"-?\d{1,4}", rule[part]):
+        raise Unclear(f"its rule has {part}={rule[part]}")
+    return int(rule[part])
+
+
+def _weekdays(rule: dict[str, str], default: int | None) -> tuple[set[int], int | None]:
+    """(days of the week, which of them in the month). Outlook writes "the last
+    weekday" as -1MO,-1TU,-1WE,-1TH,-1FR: one place for all of them together."""
+    if "BYDAY" not in rule:
+        if default is None:
+            raise Unclear("its rule names no days")
+        return {default}, None
+    days, places = set(), set()
+    for one in rule["BYDAY"].split(","):
+        m = re.fullmatch(r"([+-]?\d)?(MO|TU|WE|TH|FR|SA|SU)", one.strip().upper())
+        if not m:
+            raise Unclear(f"its rule has BYDAY={rule['BYDAY']}")
+        days.add(DAYS.index(m[2]))
+        places.add(int(m[1]) if m[1] else None)
+    if "BYSETPOS" in rule:
+        places.add(_whole(rule, "BYSETPOS"))
+        places.discard(None)
+    if len(places) != 1:
+        raise Unclear(f"its rule has BYDAY={rule['BYDAY']}")
+    return days, places.pop()
+
+
+def _in_month(year: int, month: int, rule: dict[str, str], first: dt.date) -> dt.date:
+    """The rule's day in one month."""
+    last = calendar.monthrange(year, month)[1]
+    if "BYDAY" not in rule:
+        if "BYSETPOS" in rule:
+            raise Unclear(f"its rule has BYSETPOS={rule['BYSETPOS']} and no days")
+        day = _whole(rule, "BYMONTHDAY", first.day)
+        if day == -1:
+            day = 31
+        if not 1 <= day <= 31:
+            raise Unclear(f"its rule has BYMONTHDAY={day}")
+        return dt.date(year, month, min(day, last))  # the 31st is the last day of a shorter month
+    days, place = _weekdays(rule, None)
+    if place not in (1, 2, 3, 4, 5, -1) or "BYMONTHDAY" in rule or (place == 5 and "BYSETPOS" in rule):
+        raise Unclear(f"its rule has BYDAY={rule['BYDAY']}")
+    fit = [d for d in range(1, last + 1) if dt.date(year, month, d).weekday() in days]
+    return dt.date(year, month, fit[-1 if place in (5, -1) else place - 1])  # Outlook's fifth is the last
+
+
+def _days(first: dt.date, rule: dict[str, str]) -> Iterator[dt.date]:
+    """Every day of the rule from `first` on, in order, without an end."""
+    freq, step = rule.get("FREQ", "").upper(), _whole(rule, "INTERVAL", 1)
+    if freq not in BY or not step or step < 1 or not set(rule) <= KNOWN | BY[freq]:
+        raise Unclear("its rule is " + ";".join(f"{k}={v}" for k, v in rule.items()))
+    if freq == "DAILY":
+        while True:
+            yield first
+            first += dt.timedelta(days=step)
+    if freq == "WEEKLY":
+        days, place = _weekdays(rule, first.weekday())
+        begins = rule.get("WKST", "MO").upper()
+        if place is not None or begins not in DAYS:
+            raise Unclear(f"its rule has BYDAY={rule.get('BYDAY')}, WKST={begins}")
+        week = first - dt.timedelta(days=(first.weekday() - DAYS.index(begins)) % 7)
+        while True:
+            for n in range(7):
+                day = week + dt.timedelta(days=n)
+                if day >= first and day.weekday() in days:
+                    yield day
+            week += dt.timedelta(weeks=step)
+    if freq == "YEARLY":
+        if "BYDAY" in rule and "BYMONTH" not in rule:
+            raise Unclear(f"its rule has BYDAY={rule['BYDAY']} and no month")
+        month, step = _whole(rule, "BYMONTH", first.month), step * 12
+        if not 1 <= month <= 12:
+            raise Unclear(f"its rule has BYMONTH={month}")
+    else:
+        month = first.month
+    n = first.year * 12 + month - 1
+    while n < 10000 * 12:
+        day = _in_month(n // 12, n % 12 + 1, rule, first)
+        if day >= first:
+            yield day
+        n += step
+
+
+def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.datetime | None = None) -> list[tuple[dt.datetime, dt.datetime]]:
+    """(start, end) of each occurrence between two times, in this computer's
+    time as all of them are. The occurrences that were moved or changed are
+    left out, as Outlook has an event for each; so are the deleted ones.
+    `begins` is the start Outlook gives for the series, which its text has to
+    agree with."""
+    events, zones = _components(text)
+    masters, gone = [], set()
+    for lines in events:
+        found: dict[str, list[Line]] = {}
+        for line in lines:
+            found.setdefault(line[0], []).append(line)
+        if "RECURRENCE-ID" in found:
+            gone.add(_time(found["RECURRENCE-ID"][0], zones))
+        else:
+            masters.append(found)
+    if len(masters) != 1:
+        raise Unclear(f"its text holds {len(masters)} series")
+    series = masters[0]
+    if not all(len(series.get(x, ())) == 1 for x in ("DTSTART", "DTEND", "RRULE")) or "RDATE" in series or "EXRULE" in series:
+        raise Unclear("its text has no single start, end and rule")
+    first, zone = _time(series["DTSTART"][0], zones)
+    if begins is not None and _in_zone(first, zone, None) != begins:
+        raise Unclear(f"its text has it start at {_in_zone(first, zone, None):%Y-%m-%d %H:%M}")
+    length = _in_zone(*_time(series["DTEND"][0], zones), zone) - first
+    for name, params, value in series.get("EXDATE", ()):
+        gone.update(_time((name, params, one), zones) for one in value.split(","))
+    skip = {_in_zone(when, z, zone).date() for when, z in gone}
+    rule = {}
+    for part in series["RRULE"][0][2].strip().strip(";").split(";"):
+        key, _, value = part.partition("=")
+        rule[key.strip().upper()] = value.strip()
+    count, until = _whole(rule, "COUNT"), None
+    if "UNTIL" in rule:
+        until = _in_zone(*_time(("UNTIL", {}, rule["UNTIL"]), zones), zone).date() if rule["UNTIL"].upper().endswith("Z") \
+            else _time(("UNTIL", {}, rule["UNTIL"]), zones)[0].date()
+    # The days are the series' own time zone's, which can be a day off from here.
+    out = []
+    try:
+        beyond = end + dt.timedelta(days=2)
+        for n, day in enumerate(_days(first.date(), rule)):
+            if (count is not None and n >= count) or (until and day > until) or day > beyond.date():
+                break
+            if day in skip:
+                continue
+            clock = dt.datetime.combine(day, first.time())
+            here = _in_zone(clock, zone, None), _in_zone(clock + length, zone, None)
+            if here[0] < end and here[1] > start:
+                out.append(here)
+    except OverflowError:  # past the year 9999
+        pass
+    return out
