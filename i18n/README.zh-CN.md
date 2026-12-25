@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，就地修改
 
-`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（引用的原文、签名和格式保持不变），`body` 用于整体重写。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。
+`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（格式保持不变），`body` 用于重写你自己的文字。两种方式都会保留引用的原文和签名。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。
 
 ### 🧵 会话
 

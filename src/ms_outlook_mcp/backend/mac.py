@@ -17,7 +17,7 @@ from typing import Any
 from ..errors import OutlookError, no_answer, unexpected
 from ..recurrence import Unclear, occurrences
 from . import descend, name_in_path, same_name, split_path, written
-from . import DEFAULT_FOLDERS, default_name
+from . import DEFAULT_FOLDERS, as_signature, body_of, default_name
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
@@ -852,9 +852,17 @@ class MacBackend:
         fragment = (p.body if p.body_format == "html" else text_to_html(p.body, inline=True)) if p.body else ""
         fragment += sig
         if fragment:
-            r.content.set(insert_html_on_top(r.content.get() or "", fragment))
+            r.content.set(insert_html_on_top(self._html_of(r), fragment))
         self._attach(r, p.attachments)
         return self._summary(r, unresolved)
+
+    @staticmethod
+    def _html_of(m) -> str:
+        """A draft's HTML. Outlook answers a plain-text message in plain text,
+        and as HTML that has no lines, and no address where "<address>" is."""
+        from . import html_of_plain
+        content = m.content.get() or ""
+        return html_of_plain(content) if m.has_html.get() is False else content
 
     def _into_drafts(self, msg, acct):
         """Move a reply or forward from "Temporary Items" into the account's Drafts.
@@ -882,11 +890,12 @@ class MacBackend:
 
     def update_draft(self, p) -> dict[str, Any]:
         import appscript
-        from . import edit_html_text, text_to_html
+        from . import edit_html_text, rewrite, text_to_html, topic
         k = appscript.k
         self._no_options(p)
         m = self._draft(p.id)
         changed: list[str] = []
+        kept, note = [], None
         atts = m.attachments.get()
         names = [str(a.name.get()) for a in atts]
         missing = [n for n in p.remove_attachments if n.casefold() not in {x.casefold() for x in names}]
@@ -895,7 +904,12 @@ class MacBackend:
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(n) for n in names) or "none") + ".")
         if p.edits:  # first, so a failed edit leaves the draft untouched
-            html, counts = edit_html_text(m.content.get() or "", p.edits)
+            html, counts = edit_html_text(self._html_of(m), p.edits)
+        if p.body is not None:
+            new = p.body if p.body_format == "html" else text_to_html(p.body, inline=True)
+            if not p.whole:
+                subject = (m.subject.get() or "").strip()  # all there is here to tell a reply; its quote has an element or headers
+                new, kept, note = rewrite(self._html_of(m), new, self._signatures_html, topic(subject) != subject)
         acct = m.account.get()
         unresolved: list[str] = []
         if p.subject is not None:
@@ -916,7 +930,7 @@ class MacBackend:
                             "high": k.priority_high}[p.importance])
             changed.append("importance")
         if p.body is not None:
-            m.content.set(p.body if p.body_format == "html" else text_to_html(p.body, inline=True))
+            m.content.set(new)
             changed.append("body")
         if p.edits:
             m.content.set(html)
@@ -931,6 +945,10 @@ class MacBackend:
             changed.append("attachments")
         out = self._summary(m, unresolved)
         out["changed"] = changed
+        if kept:
+            out["kept"] = kept
+        if note:
+            out["notes"] = [note]
         if p.edits:
             out["edits"] = counts
         return out
@@ -1499,8 +1517,14 @@ class MacBackend:
                 out.append({"who": who, "error": "not found in the address book"})
                 continue
             # One person per query: several at once come back "no info".
-            raw = account_for(address).query_freebusy(for_attendees=address, range_start_time=start.replace(tzinfo=None),
-                                      range_end_time=end.replace(tzinfo=None), interval=interval)
+            try:
+                raw = account_for(address).query_freebusy(for_attendees=address, range_start_time=start.replace(tzinfo=None),
+                                                          range_end_time=end.replace(tzinfo=None), interval=interval)
+            except Exception as exc:  # noqa: BLE001 - of this person; the others may have an answer
+                if no_answer(exc):
+                    raise
+                out.append({"who": name or address, "error": f"no free/busy information ({unexpected(exc)})"})
+                continue
             statuses = raw[4::3] if isinstance(raw, list) else []
             if not statuses or all(s == "no info" for s in statuses):
                 out.append({"who": name or address, "error": "no free/busy information"})
@@ -2211,12 +2235,16 @@ class MacBackend:
         raise OutlookError(self.NO_RULES)
 
     def _signature_html(self, name: str) -> str:
-        from . import body_of
         if name.casefold() == "default":
             raise OutlookError("signature \"default\" isn't possible on the Mac: legacy Outlook's "
                                "scripting does not say which signature is an account's default. "
                                "Give its name (outlook_list_signatures); nothing was changed.")
-        return '<p class=MsoNormal style="margin:0">&nbsp;</p>' + body_of(self._signature(name).content.get() or "")
+        return ('<p class=MsoNormal style="margin:0">&nbsp;</p>'
+                + as_signature(body_of(self._signature(name).content.get() or "")))
+
+    def _signatures_html(self) -> list[str]:
+        """Every signature Outlook has, for finding one in a draft."""
+        return [body_of(s) for s in self.app().signatures.content.get() if isinstance(s, str)]
 
     def _signature(self, name: str):
         for s in self.app().signatures.get():

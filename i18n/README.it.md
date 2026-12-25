@@ -198,7 +198,7 @@ Basta descrivere ciò che vuoi con parole tue.
 
 ### ✍️ Bozze, modificate sul posto
 
-`outlook_create_draft`, `outlook_reply` e `outlook_forward` accettano testo semplice (con righe vuote tra i paragrafi) oppure HTML. `signature` aggiunge la tua firma sotto il testo ("default", o un nome restituito da `outlook_list_signatures`). Quando chiedi delle modifiche, `outlook_update_draft` modifica la stessa bozza: `edits` per poche parole (l'originale citato, la firma e la formattazione restano), `body` per riscriverla tutta. Su Windows, le bozze possono avere anche il recapito ritardato, le conferme di lettura e di recapito e il livello di riservatezza.
+`outlook_create_draft`, `outlook_reply` e `outlook_forward` accettano testo semplice (con righe vuote tra i paragrafi) oppure HTML. `signature` aggiunge la tua firma sotto il testo ("default", o un nome restituito da `outlook_list_signatures`). Quando chiedi delle modifiche, `outlook_update_draft` modifica la stessa bozza: `edits` per poche parole (la formattazione resta), `body` per riscrivere il tuo testo. In entrambi i casi l'originale citato e la firma restano. Su Windows, le bozze possono avere anche il recapito ritardato, le conferme di lettura e di recapito e il livello di riservatezza.
 
 ### 🧵 Conversazioni
 

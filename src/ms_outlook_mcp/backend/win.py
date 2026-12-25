@@ -7,6 +7,7 @@ that no one sees (Phase 0, docs/PROBES.md).
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import re
 import threading
@@ -14,7 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from ..errors import OutlookError
+from ..errors import OutlookError, unexpected
 from . import DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
@@ -842,7 +843,7 @@ class WinBackend:
         return {"name": recipient.Name, "email": address}
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
-        from . import cut
+        from . import NO_HTML, cut
         m = self._item(id)
         cls = str(m.MessageClass)
         sender = None
@@ -901,8 +902,10 @@ class WinBackend:
             except Exception:  # noqa: BLE001 - a response has no appointment of its own
                 pass
         if body != "none":
-            text = m.HTMLBody if body == "html" else m.Body
-            out.update(cut(text, max_chars))
+            html = self._html(m) if body == "html" else None
+            out.update(cut(m.Body if html is None else html, max_chars))
+            if body == "html" and html is None:
+                out["body_note"] = NO_HTML
         return out
 
     # -- conversations ----------------------------------------------------
@@ -1254,9 +1257,22 @@ class WinBackend:
     def _named_signature(self, name: str) -> tuple[str, list[str]]:
         """A signature's HTML, from its .htm file (else its .txt), and notes;
         an empty line above it."""
+        from . import EMPTY_LINE, as_signature
         html, notes = self._signature_body(name)
-        from . import EMPTY_LINE
-        return EMPTY_LINE + html, notes
+        return EMPTY_LINE + as_signature(html), notes
+
+    def _signatures_html(self) -> list[str]:
+        """Every signature Outlook has, for finding one in a draft: with its
+        pictures, which the draft has too when Outlook added it."""
+        from . import body_of, text_to_html
+        out = []
+        for name in self.list_signatures()["signatures"]:
+            try:
+                sig = self._read_signature(name)
+                out.append(body_of(sig["html"]) if "html" in sig else text_to_html(sig["text"]))
+            except Exception:  # noqa: BLE001 - a file that can't be read
+                continue
+        return out
 
     def _signature_body(self, name: str) -> tuple[str, list[str]]:
         from . import body_of, text_to_html
@@ -1307,7 +1323,7 @@ class WinBackend:
         first (it knows signatures that roam with Microsoft 365); else the
         signature the profile names. Returns HTML to add ourselves (None when
         Outlook added it) and notes."""
-        if self._outlook_signature(m):
+        if self._html(m) is not None and self._outlook_signature(m):
             return None, []
         name = self._profile_signature(account, reply) if account is not None else None
         if name:
@@ -1317,11 +1333,54 @@ class WinBackend:
 
     def _outlook_signature(self, m) -> bool:
         """Let Outlook put its own signature in: creating the item's inspector
-        (never shown) adds the account's default one. Whether one was added."""
+        (never shown) adds the account's default one. Whether one was added:
+        an empty one, or the one in the message a reply quotes, is none."""
+        from . import signature_added
         before = m.HTMLBody or ""
         m.GetInspector  # noqa: B018 - the property get is what adds it
-        after = m.HTMLBody or ""
-        return after != before and "_MailAutoSig" in after
+        return signature_added(before, m.HTMLBody or "")
+
+    @staticmethod
+    def _html(item) -> str | None:
+        """An item's HTML; None for invitations and cancellations, of which
+        Outlook gives none: the property isn't there (an AttributeError). A COM
+        error is something else, a refused prompt or a lost connection."""
+        try:
+            return item.HTMLBody or ""
+        except AttributeError:
+            return None
+
+    def _write_above(self, item, fragment: str) -> None:
+        """Put HTML above the text of a forwarded invitation, which only the
+        editor of its (never shown) window can change. That has no way to take
+        HTML, so a new message, never saved, lays it out."""
+        from . import _text_lines, with_body
+        before, window, why, left = item.Body, None, "", "no draft was made"
+        page = self.app().CreateItem(0)
+        try:
+            # _template opens the page's editor. The user's default signature, if any,
+            # is put in then, and goes with the text that is replaced here.
+            page.HTMLBody = with_body(self._template(page), fragment)
+            window = item.GetInspector
+            window.WordEditor.Range(0, 0).FormattedText = page.GetInspector.WordEditor.Content.FormattedText
+            window.Close(0)  # olSave: only then does the item have what its editor has
+            if item.Body != before or not any(x.strip() for x in _text_lines(fragment)[0]):
+                return  # of a picture alone, `Body` shows nothing
+        except Exception as exc:  # noqa: BLE001 - told below, once nothing is left of the draft
+            why = f" ({unexpected(exc)})"
+            if window is not None:
+                with contextlib.suppress(Exception):  # closed already
+                    window.Close(1)  # olDiscard
+        finally:
+            with contextlib.suppress(Exception):
+                page.Close(1)
+        with contextlib.suppress(Exception):
+            if item.EntryID:  # saved
+                left = "the draft without it is still in Drafts"
+                item.Delete()
+                left = "the draft without it is in Deleted Items"
+        raise OutlookError(f"Outlook did not take the text above the invitation{why}; {left}. "
+                           "Forward it without `body` and `signature`, and the user can write the text in Outlook.")
 
     @staticmethod
     def _template(m) -> str:
@@ -1382,7 +1441,7 @@ class WinBackend:
         return out
 
     def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
-        from . import insert_html_on_top, text_to_html
+        from . import _image_sources, insert_html_on_top, text_to_html
         m = self._item(p.id)
         if not str(m.MessageClass).startswith("IPM.Note") and not str(m.MessageClass).startswith("IPM.Schedule"):
             raise OutlookError(f"Only messages can be replied to or forwarded, not {m.MessageClass}.")
@@ -1400,8 +1459,13 @@ class WinBackend:
         elif p.signature:
             sig, notes = self._named_signature(p.signature)
             fragment += sig
-        if fragment:
-            r.HTMLBody = insert_html_on_top(r.HTMLBody, fragment)
+        html = self._html(r)
+        if fragment and html is None:
+            self._write_above(r, fragment)
+            if _image_sources(fragment):
+                notes.append("Outlook keeps no linked pictures in a forwarded invitation: those in `body` are not in the draft.")
+        elif fragment:
+            r.HTMLBody = insert_html_on_top(html, fragment)
         out = self._finish(r, p.attachments)
         if notes:
             out["notes"] = notes
@@ -1409,14 +1473,20 @@ class WinBackend:
 
     def _draft(self, id: str):
         m = self._item(id)
-        if bool(getattr(m, "Sent", True)) or not str(m.MessageClass).startswith("IPM.Note"):
+        if bool(getattr(m, "Sent", True)) or not str(m.MessageClass).startswith(
+                ("IPM.Note", "IPM.Schedule.Meeting.Request", "IPM.Schedule.Meeting.Canceled")):  # forwarded, of a meeting
             raise OutlookError("That item is not an unsent draft, so it was left alone.")
         return m
 
     def update_draft(self, p) -> dict[str, Any]:
-        from . import edit_html_text, text_to_html, with_body
+        from . import edit_html_text, rewrite, text_to_html, topic, with_body
         m = self._draft(p.id)
+        document = self._html(m) if p.edits or p.body is not None else ""
+        if document is None:
+            raise OutlookError("Outlook gives programs no way to change the text of a forwarded invitation; nothing was "
+                               "changed. Discard this draft and forward the invitation again with the new text.")
         changed: list[str] = []
+        kept, note = [], None
         names = {str(a.FileName).casefold(): a for a in m.Attachments}
         missing = [n for n in p.remove_attachments if n.casefold() not in names]
         if missing:
@@ -1424,7 +1494,21 @@ class WinBackend:
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(str(a.FileName)) for a in m.Attachments) or "none") + ".")
         if p.edits:  # first, so a failed edit leaves the draft untouched
-            html, counts = edit_html_text(m.HTMLBody, p.edits)
+            html, counts = edit_html_text(document, p.edits)
+        if p.body is not None:
+            new = p.body if p.body_format == "html" else text_to_html(p.body)
+            # into the draft's own HTML, which keeps its styles (fonts)
+            if p.whole:
+                new = new if "<body" in new.lower() else with_body(document, new)
+            else:
+                # 22 bytes in a new message, 5 more for each reply or forward.
+                try:
+                    reply = len(m.ConversationIndex or "") > 44
+                except Exception:  # noqa: BLE001 - not every store has one
+                    reply = False
+                subject = (m.Subject or "").strip()
+                reply = reply or topic(subject) != subject
+                new, kept, note = rewrite(document, new, self._signatures_html, reply)
         if p.subject is not None:
             m.Subject = p.subject
             changed.append("subject")
@@ -1441,9 +1525,7 @@ class WinBackend:
             m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
             changed.append("importance")
         if p.body is not None:
-            new = p.body if p.body_format == "html" else text_to_html(p.body)
-            # into the draft's own HTML, which keeps its styles (fonts)
-            m.HTMLBody = new if "<body" in new.lower() else with_body(m.HTMLBody or "", new)
+            m.HTMLBody = new
             changed.append("body")
         if p.edits:
             m.HTMLBody = html
@@ -1458,6 +1540,10 @@ class WinBackend:
             changed.append("attachments")
         out = self._finish(m, p.attach)
         out["changed"] = changed
+        if kept:
+            out["kept"] = kept
+        if note:
+            out["notes"] = [note]
         if p.edits:
             out["edits"] = counts
         return out
@@ -1771,7 +1857,7 @@ class WinBackend:
         return out
 
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
-        from . import cut
+        from . import NO_HTML, cut
         a = self._appointment(id)
         out = self._event_row(a)
         if "@" not in id:
@@ -1803,6 +1889,8 @@ class WinBackend:
             }
         if body != "none":
             out.update(cut(a.Body, max_chars))
+            if body == "html":
+                out["body_note"] = NO_HTML
         return out
 
     @staticmethod
@@ -2450,9 +2538,13 @@ class WinBackend:
                 out.append({"who": who, "error": "not found in the address book"})
                 continue
             try:
-                s = slot_codes(self._busy_spans(r, start, end), start, end, interval)
+                spans = self._busy_spans(r, start, end)
+                s = slot_codes(spans, start, end, interval)
             except Exception as exc:  # noqa: BLE001
-                out.append({"who": r.Name, "error": f"no free/busy information ({exc})"})
+                out.append({"who": r.Name, "error": f"no free/busy information ({unexpected(exc)})"})
+                continue
+            if set(s) == {"?"} == {digit for first, last, digit in spans if first < end and last > start}:  # no answer, not even "working elsewhere"
+                out.append({"who": r.Name, "error": "no free/busy information for this time"})
                 continue
             codes.append(s)
             out.append({"who": r.Name, "busy": busy_blocks(s, start, interval)})
@@ -3504,21 +3596,23 @@ class WinBackend:
         return {"signatures": sorted(names, key=str.casefold)}
 
     def get_signature(self, name) -> dict[str, Any]:
-        import os
-
-        from ..extract import decode
-        d = self._signature_dir()
         # Only one of those listed: the name becomes a file's, and one such as
         # "..\\notes" would be a file elsewhere.
         names = self.list_signatures()["signatures"]
         real = name if name in names else next((n for n in names if n.casefold() == name.strip().casefold()), None)
         if real is None:
             raise OutlookError(f"No signature {name!r}. Signatures: " + ", ".join(repr(n) for n in names))
-        name = real
+        return self._read_signature(real)
+
+    def _read_signature(self, name: str) -> dict[str, Any]:
+        """The files of a signature, by its name from list_signatures."""
+        import os
+
+        from ..extract import decode
         out: dict[str, Any] = {"name": name}
 
         def read(ext):
-            path = os.path.join(d, name + ext)
+            path = os.path.join(self._signature_dir(), name + ext)
             if not os.path.isfile(path):
                 return None
             with open(path, "rb") as f:

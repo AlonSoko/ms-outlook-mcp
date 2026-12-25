@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，原地修改
 
-`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（引用嘅原文、簽名同格式都會保留），成篇重寫就用 `body`。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。
+`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（格式會保留），重寫你自己嗰段文字就用 `body`。兩種做法都會保留引用嘅原文同簽名。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。
 
 ### 🧵 對話串
 

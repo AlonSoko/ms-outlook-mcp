@@ -198,7 +198,7 @@ Describe lo que quieres con tus propias palabras.
 
 ### ✍️ Borradores, cambiados en su sitio
 
-`outlook_create_draft`, `outlook_reply` y `outlook_forward` aceptan texto sin formato (con líneas en blanco entre párrafos) o HTML. `signature` pone tu firma debajo del texto ("default", o un nombre de `outlook_list_signatures`). Cuando pides cambios, `outlook_update_draft` cambia el mismo borrador: `edits` para unas pocas palabras (el original citado, la firma y el formato se mantienen), `body` para reescribirlo entero. En Windows, los borradores también pueden llevar entrega retrasada, confirmaciones de lectura y de entrega, y confidencialidad.
+`outlook_create_draft`, `outlook_reply` y `outlook_forward` aceptan texto sin formato (con líneas en blanco entre párrafos) o HTML. `signature` pone tu firma debajo del texto ("default", o un nombre de `outlook_list_signatures`). Cuando pides cambios, `outlook_update_draft` cambia el mismo borrador: `edits` para unas pocas palabras (el formato se mantiene), `body` para reescribir tu texto. En ambos casos se mantienen el original citado y la firma. En Windows, los borradores también pueden llevar entrega retrasada, confirmaciones de lectura y de entrega, y confidencialidad.
 
 ### 🧵 Conversaciones
 

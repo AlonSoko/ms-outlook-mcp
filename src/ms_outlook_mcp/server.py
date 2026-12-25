@@ -73,8 +73,8 @@ them from Outlook.
    in a list and use outlook_create_drafts (preview first).
 5. When the user asks for changes, change the same draft with
    outlook_update_draft: `edits` for a few words (the quoted original, the
-   signature and the formatting stay), `body` to rewrite it all. Do not make a
-   new draft for each round.
+   signature and the formatting stay), `body` for a new text (the quoted
+   original and the signature stay). Do not make a new draft for each round.
 6. outlook_send_draft sends only when sending is allowed; otherwise tell the
    user the draft is in Drafts for them to check and send.
 7. Moving or deleting many messages: run outlook_move_messages or

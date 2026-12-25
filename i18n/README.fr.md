@@ -198,7 +198,7 @@ Décrivez simplement ce que vous voulez, en langage courant.
 
 ### ✍️ Brouillons, modifiés sur place
 
-`outlook_create_draft`, `outlook_reply` et `outlook_forward` acceptent du texte brut (lignes vides entre les paragraphes) ou du HTML. `signature` place la vôtre sous le texte (« default », ou un nom renvoyé par `outlook_list_signatures`). Quand vous demandez des modifications, `outlook_update_draft` modifie le même brouillon : `edits` pour quelques mots (l'original cité, la signature et la mise en forme sont conservés), `body` pour tout réécrire. Sous Windows, les brouillons peuvent aussi porter une remise différée, des accusés de lecture et de remise, et un niveau de confidentialité.
+`outlook_create_draft`, `outlook_reply` et `outlook_forward` acceptent du texte brut (lignes vides entre les paragraphes) ou du HTML. `signature` place la vôtre sous le texte (« default », ou un nom renvoyé par `outlook_list_signatures`). Quand vous demandez des modifications, `outlook_update_draft` modifie le même brouillon : `edits` pour quelques mots (la mise en forme est conservée), `body` pour réécrire votre texte. Dans les deux cas, l'original cité et la signature sont conservés. Sous Windows, les brouillons peuvent aussi porter une remise différée, des accusés de lecture et de remise, et un niveau de confidentialité.
 
 ### 🧵 Conversations
 

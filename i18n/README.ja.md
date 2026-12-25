@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 下書きをその場で直す
 
-`outlook_create_draft`、`outlook_reply`、`outlook_forward` は、プレーンテキスト（段落の間は空行）か HTML を受け取ります。`signature` で本文の下にあなたの署名を入れます（"default"、または `outlook_list_signatures` で得た名前）。変更を頼むと、`outlook_update_draft` が同じ下書きを変更します。数語なら `edits`（引用された元のメール、署名、書式はそのまま）、全体を書き直すなら `body` です。Windows では、下書きに配信タイミング、開封確認と配信確認、秘密度も設定できます。
+`outlook_create_draft`、`outlook_reply`、`outlook_forward` は、プレーンテキスト（段落の間は空行）か HTML を受け取ります。`signature` で本文の下にあなたの署名を入れます（"default"、または `outlook_list_signatures` で得た名前）。変更を頼むと、`outlook_update_draft` が同じ下書きを変更します。数語なら `edits`（書式はそのまま）、自分の文章を書き直すなら `body` です。どちらの場合も、引用された元のメールと署名は残ります。Windows では、下書きに配信タイミング、開封確認と配信確認、秘密度も設定できます。
 
 ### 🧵 スレッド
 
