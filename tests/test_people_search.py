@@ -25,7 +25,8 @@ def test_the_recent_list_is_read_in_outlooks_format():
 
 
 class Entry:
-    def __init__(self, name, smtp, user_type=0):
+    def __init__(self, name, smtp, user_type=0, alias=""):
+        self.GetExchangeUser = lambda: type("User", (), {"Alias": alias})()
         self.Name, self._smtp, self.AddressEntryUserType, self.Type = name, smtp, user_type, "EX"
         self.Address = "/o=Example/cn=" + name
 
@@ -135,8 +136,8 @@ def test_recent_recipients_come_first_and_match_any_part(monkeypatch):
 class People:
     platform = "fake"
 
-    def __init__(self, people, searched=("address book: x",)):
-        self.people, self.searched, self.calls = people, list(searched), []
+    def __init__(self, people, searched=("address book: x",), **more):
+        self.people, self.searched, self.more, self.calls = people, list(searched), more, []
 
     def setup_thread(self):
         pass
@@ -146,7 +147,7 @@ class People:
 
     def find_people(self, query, limit, account, match):
         self.calls.append((query, limit, account, match))
-        return {"query": query, "count": len(self.people), "people": self.people, "searched": self.searched}
+        return {"query": query, "count": len(self.people), "people": self.people, "searched": self.searched, **self.more}
 
 
 @pytest.fixture
@@ -174,7 +175,7 @@ def test_one_recent_recipient_wins_over_the_address_book(people):
     out = call("outlook_resolve_recipient", {"query": "team"})
     assert out["resolved"] and out["recipient"]["email"] == "team@example.com"
     assert out["source"] == "recent recipients" and out["others_matching"] == 2
-    assert r.calls == [("team", 10, None, "auto")]
+    assert r.calls == [("team", 40, None, "auto")]
 
 
 def test_an_exact_address_wins(people):
@@ -226,5 +227,132 @@ def test_a_pick_from_a_name_start_search_is_flagged(people):
     people([{"name": "Joanna Lee", "email": "jl@example.com", "source": "recent recipients"},
             {"contact_id": "1", "company": "Nna Ltd", "source": "contacts"}],
            searched=["address book (9,000 entries): names from their start"])
-    out = call("outlook_resolve_recipient", {"query": "nna"})
+    out = call("outlook_resolve_recipient", {"query": "lee"})
     assert out["resolved"] and "check with them" in out["note"]
+
+
+def person(name, source="recent recipients", email=None, **kw):
+    return {"name": name, "email": email or name.split()[0].casefold() + "@example.com", "source": source, **kw}
+
+
+@pytest.mark.parametrize("query, found, chosen", [
+    ("טל", [person("מיטל ברק", email="m@example.com")], None),                       # only inside a word
+    ("טל", [person("מיטל ברק", email="m@example.com"), person("טל כהן", "address book", "t@example.com")], "טל כהן"),
+    ("dana", [person("Rami Cohen", "contacts", company="Dana Systems")], None),       # only the company
+    ("dana", [person("Danael Cohen"), person("Dana Levi", "address book")], None),    # the recent one fits less well
+    ("dana", [person("Dana Levi"), person("Danael Cohen", "address book")], "Dana Levi"),
+    ("dana", [person("Dana Levi"), person("Dana Cohen", email="dc@example.com")], None),
+    ("levi dana", [person("Dana Levi", "address book")], "Dana Levi"),
+    ("dan", [person("Dana Levi", "address book")], "Dana Levi"),                      # the start of a word
+    ("levi@exam", [person("Dana", "address book", "dana.levi@example.com")], "Dana"),
+    ("example", [person("Ben")], None),                                               # everyone's domain
+    ("dlevi", [person("Dana Levi", "address book", matched="by an alias")], "Dana Levi"),
+    ("ben", [person("Ruben Katz", "address book"), person("Ben", "address book")], "Ben"),
+    # Someone known only by an address: its domain is no name.
+    ("dana", [person("billing@dana.com", email="billing@dana.com"), person("Dana Levi", "address book")], "Dana Levi"),
+    ("tal", [person("'office@tal.org.il'", email="office@tal.org.il")], None),
+    ("billing", [person("billing@dana.com", email="billing@dana.com")], "billing@dana.com"),
+    # A company or department in brackets, and a part of a hyphenated name.
+    ("dana", [person("Yossi Levi (Dana Systems)"), person("Dana Cohen", "contacts")], "Dana Cohen"),
+    ("hr", [person("Levi, Yossi (HR)")], None),
+    ("levi (hr)", [person("Yossi Levi (HR)")], "Yossi Levi (HR)"),
+    ("ben", [person("Moshe Ben-David"), person("Ben Cohen", "address book")], None),
+    ("ben-david", [person("Moshe Ben-David"), person("Ben Cohen", "address book")], "Moshe Ben-David"),
+    ("דנה", [person("דנה-לי כהן", email="a@example.com"), person("דנה לוי", "address book", "b@example.com")], None),
+    ("o'brien", [person("Pat O\u2019Brien", "address book")], "Pat O\u2019Brien"),
+])
+def test_only_a_name_that_starts_with_it_is_chosen(people, query, found, chosen):
+    people(found)
+    out = call("outlook_resolve_recipient", {"query": query})
+    assert (out["recipient"]["name"] if out["resolved"] else None) == chosen
+    if chosen is None:
+        assert len(out["candidates"]) == len(found) and "sk the user" in out["note"]
+
+
+def test_a_search_cut_at_its_limit_chooses_no_one_from_the_book(people):
+    many = [person(f"Daniel {i}", "address book", f"b{i}@example.com") for i in range(39)]
+    people([*many, person("Dan Cohen", "contacts")])  # another Dan may come after the limit
+    out = call("outlook_resolve_recipient", {"query": "dan"})
+    assert not out["resolved"] and out["candidates"][0]["name"] == "Dan Cohen" and out["more_candidates"] == 30
+    people([person("Dan Cohen"), *many])
+    assert call("outlook_resolve_recipient", {"query": "dan"})["others_matching"] == 39
+
+
+def test_poor_matches_are_not_counted(people):
+    people([person("Dana Levi"), *[person(f"Ron {i}", "contacts", f"r{i}@example.com", company="Dana Systems") for i in range(39)]])
+    out = call("outlook_resolve_recipient", {"query": "dana"})
+    assert out["recipient"]["name"] == "Dana Levi" and "others_matching" not in out
+
+
+@pytest.mark.parametrize("query, name, alias, marked", [
+    ("dl7", "Dana Levi", "dl7", "by the alias"),
+    ("old@example.com", "Dana Levi", "dl7", "by another address"),
+    ("haifa", "Dana Levi", "dl7", None),            # by the office, say
+    ("dana", "Yossi Levi (Dana Systems)", "yossi", None),
+    ("dana", "Dana Levi", "dana", None),            # the name says it
+    (" ", "Dana", "dl7", None),
+])
+def test_what_outlook_finds_by_an_alias_is_marked(monkeypatch, query, name, alias, marked):
+    s = Session(Book([Entry(name, "new@example.com", alias=alias)]))
+    s.CreateRecipient = lambda text: type("R", (), {"Resolve": lambda _s: True, "AddressEntry": s.book.entries[0]})()
+    assert win_backend(s).find_people(query, 20, None, "auto")["people"][0].get("matched") == marked
+
+
+def test_poor_matches_leave_room_for_the_right_one(monkeypatch):
+    recent = ac.build([{ac.PR_DISPLAY_NAME: f"Yordana {i}", ac.PR_SMTP_ADDRESS: f"y{i}@example.com", ac.PR_DISPLAY_TYPE: 0} for i in range(6)])
+    b = win_backend(Session(big_book(monkeypatch), recent))
+    names = [p["name"] for p in b.find_people("dana", 5, None, "auto")["people"]]
+    assert len(names) == 5 and names[-1] == "North Dana"
+    assert [p["name"] for p in b.find_people("dana", 5, None, "anywhere")["people"]] == [f"Yordana {i}" for i in range(5)]
+
+
+def test_no_one_is_chosen_from_a_book_not_read_to_its_end(people):
+    levi = person("Levi, Dana", "address book")
+    people([levi], incomplete=True)
+    out = call("outlook_resolve_recipient", {"query": "dana"})
+    assert not out["resolved"] and out["candidates"] == [levi] and "Not every entry was read" in out["note"]
+    people([person("Dana Cohen", "contacts"), levi], incomplete=True)  # the user's own contact
+    assert call("outlook_resolve_recipient", {"query": "dana"})["resolved"]
+
+
+def test_a_poor_match_does_not_keep_the_whole_book_unread(monkeypatch):
+    from ms_outlook_mcp import autocomplete
+    book = big_book(monkeypatch)  # holds "North Dana"; nothing starts with "dana"
+    blob = autocomplete.build([{ac.PR_DISPLAY_NAME: "Yordana Katz", ac.PR_SMTP_ADDRESS: "yk@example.com", ac.PR_DISPLAY_TYPE: 0}])
+    out = win_backend(Session(book, blob)).find_people("dana", 20, None, "auto")
+    assert [p["name"] for p in out["people"]] == ["Yordana Katz", "North Dana"]
+
+
+def test_a_poor_name_match_does_not_keep_the_addresses_unread(monkeypatch):
+    b = win_backend(Session(Book([Entry("Yordana Katz", "yk@example.com"), Entry("D. Cohen", "dana@example.com")])))
+    assert {p["name"] for p in b.find_people("dana", 20, None, "auto")["people"]} == {"Yordana Katz", "D. Cohen"}
+    recent = ac.build([{ac.PR_DISPLAY_NAME: "Dana Levi", ac.PR_SMTP_ADDRESS: "dl@example.com", ac.PR_DISPLAY_TYPE: 0}])
+    b2 = win_backend(Session(b.session().book, recent))  # nor does someone found elsewhere
+    assert {p["name"] for p in b2.find_people("dana", 20, None, "auto")["people"]} == {"Dana Levi", "Yordana Katz", "D. Cohen"}
+    out = b.find_people("dana", 20, None, "anywhere")  # any match will do
+    assert [p["name"] for p in out["people"]] == ["Yordana Katz"] and "addresses were not read" in str(out["searched"])
+
+
+@pytest.mark.parametrize("query, records, chosen, note", [
+    ("dlv7", [("Dana Levi", "dana.levi@example.com")], "Dana Levi", "Tell the user who it is"),        # by the alias, or by the office
+    ("dlv7", [("Dana Levi", "dana.levi@example.com"), ("Ben Katz", "bk@example.com")], None, None),
+    ("old@example.com", [("Dana Levi", "dana.levi@example.com")], "Dana Levi", None),
+    ("dana", [("Dana Levi", "dana.levi@example.com")], "Dana Levi", None),
+    ("dana", [("Yossi (Dana Systems)", "y@example.com")], None, None),
+])
+def test_mac_a_lone_result_of_exchange_is_chosen_and_told(query, records, chosen, note):
+    appscript = pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend.mac import MacBackend
+    b = object.__new__(MacBackend)
+    b.setup_thread = b.teardown_thread = lambda: None
+    acct = type("A", (), {"name": type("N", (), {"get": staticmethod(lambda: "Mine")})})()
+    b._account, b._book, b._kind = lambda account: acct, lambda *a: None, lambda r: "person"
+    b.app = lambda: type("App", (), {"resolve_names": lambda s, a, for_name: [
+        {appscript.k.name: n, appscript.k.address: e} for n, e in records]})()
+    be.use(b, Worker(budget=2, queue_wait=2))
+    try:
+        out = call("outlook_resolve_recipient", {"query": query})
+    finally:
+        be.worker().stop()
+    assert (out["recipient"]["name"] if out["resolved"] else None) == chosen
+    assert (note in out["note"]) if note else (not out["resolved"] or "note" not in out)

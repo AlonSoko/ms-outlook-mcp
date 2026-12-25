@@ -131,3 +131,65 @@ def test_whole_names_before_an_address_are_pointed_out():
     assert _maybe_several("Dana Levi, Ben Cohen <ben@example.com>") and _maybe_several("Ana, Dana, Ben <ben@example.com>")
     assert not any(map(_maybe_several, ["Cohen, Ben <ben@example.com>", "Ben Cohen <ben@example.com>", "ben@example.com", "Ben",
                                         '"Dana Levi, Ben Cohen" <ben@example.com>']))
+
+
+@pytest.mark.parametrize("text, expected", [
+    # An apostrophe is a letter: rows between two of them stay apart.
+    ("name,to\n'Ana,ana@x.com\nBen,ben@x.com\nO'Brien,ob@x.com\n", [("'Ana", "ana@x.com"), ("Ben", "ben@x.com"), ("O'Brien", "ob@x.com")]),
+    ("name;to\n'שרה;s@x.com\nג'ורג';g@x.com\nצ'רלי;c@x.com\n", [("'שרה", "s@x.com"), ("ג'ורג'", "g@x.com"), ("צ'רלי", "c@x.com")]),
+    ('name,to\n"Cohen, Ben",ben@x.com\n"Ana ""Annie"" Ruiz",ana@x.com\n', [("Cohen, Ben", "ben@x.com"), ('Ana "Annie" Ruiz', "ana@x.com")]),
+    ('name, to\n"Cohen, Ben", ben@x.com\n', [("Cohen, Ben", "ben@x.com")]),
+    ('name,to\nד"ר כהן,k@x.com\n', [('ד"ר כהן', "k@x.com")]),
+    ("name\tto\nCohen, Ben\tben@x.com\nRuiz, Ana\tana@x.com\n", [("Cohen, Ben", "ben@x.com"), ("Ruiz, Ana", "ana@x.com")]),
+    ("name;to\nCohen, Ben;ben@x.com\nRuiz, Ana;ana@x.com;\n", [("Cohen, Ben", "ben@x.com"), ("Ruiz, Ana", "ana@x.com")]),
+    # Column names with another separator in them.
+    ('name;to\nx;y\n', [("x", "y")]),
+    ('name;to;Betrag (EUR, netto)\nHans;h@x.de;1,50\nEva;e@x.de;2,75\n', [("Hans", "h@x.de"), ("Eva", "e@x.de")]),
+    ('name,to,Cc; Bcc\nDana,d@x.com,a@x.com; b@x.com\nBen,b@x.com,c@x.com; e@x.com\n', [("Dana", "d@x.com"), ("Ben", "b@x.com")]),
+    ("name;to\n1,5;ben@x.com\n2,5;ana@x.com\n", [("1,5", "ben@x.com"), ("2,5", "ana@x.com")]),
+])
+def test_rows_of_a_csv(tmp_path, text, expected):
+    from ms_outlook_mcp.extract import table
+    (tmp_path / "l.csv").write_text(text, encoding="utf-8")
+    assert [(r["name"], r["to"]) for r in table(str(tmp_path / "l.csv"))] == expected
+
+
+def test_a_csv_with_one_column(tmp_path):
+    from ms_outlook_mcp.extract import table
+    (tmp_path / "l.csv").write_text('to\nana@x.com\nCohen; Ben\nLevi, Dana\n"Ruiz, Ana"\n', encoding="utf-8")
+    assert [r["to"] for r in table(str(tmp_path / "l.csv"))] == ["ana@x.com", "Cohen; Ben", "Levi, Dana", "Ruiz, Ana"]
+
+
+def test_a_semicolon_in_a_column_name_and_in_the_values(tmp_path):
+    from ms_outlook_mcp.extract import table
+    (tmp_path / "l.csv").write_text("Name,Note; Remark\nDana,ok; fine\nBen,no; thanks\n", encoding="utf-8")
+    assert table(str(tmp_path / "l.csv"))[0] == {"Name": "Dana", "Note; Remark": "ok; fine"}
+
+
+@pytest.mark.parametrize("sep", [";", "\t"])
+def test_a_comma_in_a_column_name_does_not_split_the_list(tmp_path, sep):
+    from ms_outlook_mcp.extract import table
+    p = tmp_path / "l.csv"
+    for cell in ("hans@x.de", '"hans@x.de; h@x.de"'):
+        p.write_text(f"Name (Nachname, Vorname){sep}to\nM\u00fcller, Hans{sep}{cell}\nSchmidt, Eva{sep}eva@x.de\n", encoding="utf-8")
+        assert table(str(p)) == [{"Name (Nachname, Vorname)": "M\u00fcller, Hans", "to": cell.strip('"')}, {"Name (Nachname, Vorname)": "Schmidt, Eva", "to": "eva@x.de"}]
+
+
+def test_trying_another_separator_does_not_fail_a_good_list(tmp_path):
+    from ms_outlook_mcp.extract import table
+    p = tmp_path / "l.csv"
+    p.write_bytes(('to;address;text\ndana@x.com;"Weg 5,\nBerlin,";x\n' + "".join(f"p{i}@x.com;Weg {i};{'word ' * 300}\n" for i in range(95))).encode())
+    rows = table(str(p))
+    assert len(rows) == 96 and rows[0] == {"to": "dana@x.com", "address": "Weg 5,\nBerlin,", "text": "x"}
+
+
+@pytest.mark.parametrize("text", [
+    "name;to\nRuiz, Ana;ana@x.com; dan@x.com\n",        # Dan would get nothing
+    "name,to\n'Cohen, Ben',ben@x.com\n",               # only " quotes a value
+    "Guests,\nname,to,cc\nDana,d@x.com,\n",             # a title above the column names
+])
+def test_a_row_with_more_values_than_columns_is_refused(tmp_path, text):
+    from ms_outlook_mcp.extract import table
+    (tmp_path / "l.csv").write_text(text, encoding="utf-8")
+    with pytest.raises(OutlookError, match="more values than the first row has column names.*double quotes"):
+        table(str(tmp_path / "l.csv"))

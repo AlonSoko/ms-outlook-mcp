@@ -166,7 +166,7 @@ def replacing(path: str):
         raise OutlookError(f"{path} is " + ("a folder" if os.path.isdir(path) else "read-only") + ", so it was not replaced.")
     folder, name = os.path.split(path)
     stem, ext = os.path.splitext(name)
-    # No longer than the name itself, since a path has a length limit on Windows.
+    # A long name is cut, so that the path stays within the limit of Windows.
     kept = os.path.join(folder, f"{stem[:max(len(stem) - 13, 4)]} (old {uuid.uuid4().hex[:6]}){ext}")
     try:
         os.rename(path, kept)
@@ -308,9 +308,10 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
     Each edit has `find`, `replace` and `every`. `find` matches text between
     tags only (never inside a tag, the <head> or a <style>), with any run of
     spacing in it matching any spacing in the document, which Outlook wraps
-    and fills with &nbsp;. Returns the new document and how many places each
-    edit changed; raises OutlookError, changing nothing, when an edit finds
-    nothing or, without `every`, more than one place."""
+    and fills with &nbsp;. The quoted earlier message is someone else's words:
+    only an edit with `quoted` reaches it. Returns the new document and how
+    many places each edit changed; raises OutlookError, changing nothing, when
+    an edit finds nothing or, without `every`, more than one place."""
     import html
     import re
     from ..errors import OutlookError
@@ -328,6 +329,16 @@ def edit_html_text(document: str, edits) -> tuple[str, list[int]]:
             return all(b <= ts or a >= te for ts, te in tags)
 
         hits = [h for h in pattern.finditer(document, start) if in_text(h.start(), h.end())]
+        if not e.quoted:
+            quotes = quotes_in_html(document)
+            own = [h for h in hits if all(h.end() <= a or h.start() >= b for a, b in quotes)]
+            if hits and not own:
+                at = max(a for a, _ in quotes if a <= hits[0].start())
+                first = " ".join(html.unescape(re.sub(r"<[^<>]*>", " ", document[at:at + 3000])).split())[:60]
+                raise OutlookError(f"{e.find!r} is only in the quoted earlier message, which edits leave as it "
+                                   f"was (it starts at {first!r}); nothing was changed. If the user wants the quoted text itself "
+                                   "changed, set `quoted` on the edit.")
+            hits = own
         if not hits:
             raise OutlookError(f"{e.find!r} is not in the draft's text as one piece; nothing was "
                                "changed. It may run across a formatting change: use a shorter "
@@ -429,16 +440,14 @@ def _quote_headers(lines: list[str], divided: bool = False) -> bool:
     return any((known or "@" in x) and _sender_line(x) for x in heads[:4])
 
 
-def new_text(body: str | None) -> tuple[str, bool]:
-    """The part of a plain-text body above the quoted earlier message, and
-    whether a quoted part was cut off. The quote starts at an "On ... wrote:"
+def _quote_line(whole: list[str]) -> int | None:
+    """The line of a plain-text body where the quoted earlier message starts,
+    None when there is none. The quote starts at an "On ... wrote:"
     line with a date, at "-----Original Message-----" in the languages of _ORIGINAL, at
     another line of that shape or Outlook's underline with the sender right
     below it, or at the headers of the earlier message (_quote_headers), below
     other dashes or by themselves."""
     import re
-    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
-    whole = text.split("\n")
     lines = [x.translate(_PLAIN) for x in whole]  # Hebrew and Arabic mail has the marks
     for i, line in enumerate(lines):
         st = line.strip()
@@ -453,8 +462,153 @@ def new_text(body: str | None) -> tuple[str, bool]:
             above = [k for k in range(i) if lines[k].strip()][-1:]
             if above and lines[above[0]].strip().casefold() in _LEAD_IN:
                 i = above[0]
-            return "\n".join(whole[:i]).rstrip(), True
-    return text.rstrip(), False
+            return i
+    return None
+
+
+def new_text(body: str | None) -> tuple[str, bool]:
+    """The part of a plain-text body above the quoted earlier message, and
+    whether a quoted part was cut off."""
+    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    i = _quote_line(lines)
+    return (text.rstrip(), False) if i is None else ("\n".join(lines[:i]).rstrip(), True)
+
+
+# The element a quoted message starts with: the headers under Outlook's line
+# (Windows and Mac) and on the web, and what Gmail and Apple Mail hold it in.
+_QUOTE_ELEMENT = (r"(?P<headers><div\b[^<>]*(?:\bstyle=(?:\"[^\"<>]*|'[^'<>]*)border-top:\s*solid #(?:E1E1E1|B5C4DF) 1\.0pt"
+                  r"|\bid=[\"']?(?:divRplyFwdMsg|mail-editor-reference-message-container)\b))"
+                  r"|(?P<holder><(?:div\b[^<>]*\bclass=[\"']?[^\"'<>]*\bgmail_quote|blockquote\b[^<>]*\btype=[\"']?cite\b))")
+_BLOCKS = {"p", "div", "br", "tr", "li", "hr", "table", "blockquote", "pre", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+
+def _text_lines(document: str) -> tuple[list[str], list[int]]:
+    """The lines of text in an HTML document, and where each starts."""
+    import html
+    import re
+    lines, starts, fresh = [], [], True
+    for t in re.finditer(r"<!--.*?(?:-->|\Z)|<(style|script|title)\b.*?(?:</\1\s*>|\Z)|<(/?)(\w+)[^<>]*>|<[!?][^<>]*>|[^<]+|<",
+                         document, re.IGNORECASE | re.DOTALL):
+        if t.group().startswith("<") and len(t.group()) > 1:
+            fresh = fresh or (t.group(3) or "").lower() in _BLOCKS
+            continue
+        text = " ".join(html.unescape(t.group()).split())
+        if not text:
+            continue
+        if fresh:
+            lines.append("")
+            starts.append(t.start())
+            fresh = False
+        lines[-1] += (" " if t.group()[0].isspace() and lines[-1] else "") + text + (" " if t.group()[-1].isspace() else "")
+    return lines, starts
+
+
+def _element_end(document: str, start: int) -> int:
+    """Where the element that starts at `start` ends."""
+    import re
+    name, depth = re.compile(r"<(\w+)").match(document, start).group(1), 0
+    for t in re.compile(rf"<(/?){name}\b[^<>]*>", re.IGNORECASE).finditer(document, start):
+        depth += -1 if t.group(1) else 1
+        if depth == 0:
+            return t.end()
+    return len(document)
+
+
+def quotes_in_html(document: str) -> list[tuple[int, int]]:
+    """Where quoted earlier messages are in an HTML body. One that an element
+    holds ends with it, and what is written below is the user's own; any other
+    goes on to the end. It starts at the element, or at the line of text above it."""
+    import re
+    from bisect import bisect_left
+    lines, starts = _text_lines(document)
+    end = len(document)
+
+    def headed(m) -> bool:
+        """With the headers deleted, what follows may be the user's own."""
+        a, b = bisect_left(starts, m.start()), bisect_left(starts, _element_end(document, m.start()))
+        return a < b and (_sender_line(lines[a].translate(_PLAIN)) or sum(":" in x.translate(_PLAIN) for x in lines[a:b]) > 1)
+
+    marks = [m for m in re.finditer(_QUOTE_ELEMENT, document, re.IGNORECASE) if m["holder"] or headed(m)]
+    found, at = [], 0
+    while True:
+        m = next((m for m in marks if m.start() >= at), None)
+        k = bisect_left(starts, at)
+        i = _quote_line(lines[k:])
+        first = starts[k + i] if i is not None else end
+        start = min(first, m.start() if m else end)
+        if start == end:
+            return found
+        # An element holds it when at most the "On ... wrote:" is above it.
+        held = m and m["holder"] and bisect_left(starts, m.start()) - bisect_left(starts, start) <= 1
+        at = _element_end(document, m.start()) if held else end
+        found.append((start, at))
+
+
+def how_well(query: str, person: dict) -> int:
+    """How well a person or group found for `query` matches it: 0 the whole
+    name or address, 1 whole words of the name (or the address up to the "@"),
+    2 the start of words or a part of a hyphenated one, 3 only inside a word
+    ("טל" in "מיטל"), in the address after the "@", or in what the name has in
+    brackets (a company, a department), 4 something else. `matched` marks
+    what Outlook's own lookup found (by an alias, say)."""
+    import re
+    q, name, email = (" ".join((x or "").translate(_PLAIN).casefold().split()) for x in (query, person.get("name"), person.get("email")))
+    if q and q in (name, email):
+        return 0
+    words = [re.escape(w) for w in re.split(r"[\s,;]+", q) if w]
+    # Someone known only by an address has it for a name too.
+    own = name if re.search(r"[()\[\]]", q) else re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", name)
+    own = own if "@" in q else re.sub(r"@\S+", " ", own)
+    local = email if "@" in q else email.split("@")[0]
+    if words and (q == local or all(re.search(rf"(?<![\w\-\u05be]){w}(?![\w\-\u05be])", own) for w in words)):
+        return 1
+    if words and (all(re.search(rf"(?<![^\W_]){w}", own) for w in words) or re.search(rf"(?<![^\W_]){re.escape(q)}", local)
+                  or person.get("matched")):
+        return 2
+    return 3 if q in name or q in email else 4
+
+
+# On the Mac nothing tells by what Exchange found a lone person.
+BY_LOOKUP = "by Exchange's lookup: the alias, or a detail such as the office"
+
+
+class Matches:
+    """The people a search has found, `limit` at most. Those that fit the query
+    poorly take no one's place, so they don't end the search either, unless any
+    match was asked for."""
+
+    def __init__(self, query: str, limit: int, any_match: bool = False) -> None:
+        self.query, self.limit, self.any_match = query, limit, any_match
+        self._kept: list[tuple[bool, dict]] = []
+
+    def _count(self, poor: bool) -> int:
+        return sum(p is poor for p, _ in self._kept)
+
+    @property
+    def full(self) -> bool:
+        return (len(self._kept) if self.any_match else self._count(False)) >= self.limit
+
+    @property
+    def good(self) -> int:
+        return self._count(False)
+
+    def add(self, person: dict) -> bool:
+        poor = how_well(self.query, person) > 2
+        if self._count(poor) >= self.limit:
+            return False
+        self._kept.append((poor, person))
+        return True
+
+    def people(self) -> list[dict]:
+        room = max(self.limit - self._count(False), 0)
+        out = []
+        for poor, person in self._kept:
+            room -= poor
+            if not poor or room >= 0:
+                out.append(person)
+        return out
+
 
 
 def thread_of(start: str, messages: dict[str, dict]) -> list[str]:

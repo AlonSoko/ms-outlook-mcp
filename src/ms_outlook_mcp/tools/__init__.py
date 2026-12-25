@@ -495,7 +495,8 @@ def forward(p: Forward) -> dict[str, Any]:
 class TextEdit(Params):
     find: str = Field(description="Text as it reads in the draft (spaces and line breaks in it match any spacing). It must not run across formatting changes, such as from plain into bold text.")
     replace: str = Field(description="What it becomes; plain text.")
-    every: bool = Field(False, description="Change every place it appears. Without it, the text must appear exactly once.")
+    every: bool = Field(False, description="Change every place it appears (in the user's own text; see `quoted`). Without it, the text must appear exactly once.")
+    quoted: bool = Field(False, description="Reach the quoted earlier message below too. Those are someone else's words, so only when the user asks for it.")
 
 
 class UpdateDraft(SendOptions):
@@ -1096,7 +1097,7 @@ class FindPeople(Params):
     match: Literal["auto", "start", "anywhere"] = Field("auto", description=(
         "Windows, address books over 3,000 entries: \"start\" finds only names that start with the "
         "query (fast); \"anywhere\" reads the whole book for any part of a name or address (up to "
-        "20 s, names first, then addresses if no name matched); \"auto\" does \"start\", then \"anywhere\" if nothing at all was found. Smaller books, "
+        "20 s, names first, then addresses if no name matched); \"auto\" does \"start\", then \"anywhere\" if no one's name or address starts with the query. Smaller books, "
         "your contacts and the recent recipients always match any part."))
     account: str | None = Field(None, description=ACCOUNT_DOC)
 
@@ -1117,8 +1118,9 @@ def find_people(p: FindPeople) -> dict[str, Any]:
     The recent recipients and contacts match any part of a name or address;
     the address book, see `match` (on the Mac, Exchange's name lookup: the
     start of any word of a name, alias or address). `searched` says what was
-    compared. To turn what the user typed into one address, use
-    outlook_resolve_recipient."""
+    compared, and `matched` on a person by what Outlook found them when their
+    name and address don't show it (the alias, an older address). To turn what
+    the user typed into one address, use outlook_resolve_recipient."""
     out = be.backend().find_people(p.query, p.limit, p.account, p.match)
     if not out.get("count"):
         out["note"] = _not_found_note(out)
@@ -1141,35 +1143,52 @@ def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
     `source` (which answered); when more than one fits and none is the clear
     choice, `candidates` instead, to ask the user which. A recent recipient
     that alone matches is chosen even when the address book has others: it
-    is the one the user writes to."""
-    out = be.backend().find_people(p.query, 10, p.account, "auto")
+    is the one the user writes to. Someone whose name only has the query
+    inside a word, or whose company matches, is a candidate, never chosen."""
+    limit = 40
+    out = be.backend().find_people(p.query, limit, p.account, "auto")
     people = out.get("people") or []
-    q = p.query.strip().casefold()
     base = {"query": p.query, "searched": out.get("searched") or []}
     if not people:
         return {**base, "resolved": False, "note": _not_found_note(out)}
-    exact = [x for x in people if q in ((x.get("email") or "").casefold(), (x.get("name") or "").casefold())]
+    fits = {id(x): be.how_well(p.query, x) for x in people}
+    people = sorted(people, key=lambda x: fits[id(x)])  # the best first, else as found
+    exact = [x for x in people if fits[id(x)] == 0]
+    fitting = [x for x in people if fits[id(x)] <= 2]
+    good = exact or fitting
     pick = None
     if len({(x.get("email") or x.get("name") or "").casefold() for x in exact}) == 1:
         pick = exact[0]
-    elif len(people) == 1:
-        pick = people[0]
     else:
         for source in SOURCE_ORDER:
-            same = [x for x in (exact or people) if x.get("source") == source]
+            same = [x for x in good if x.get("source") == source]
             if same:
-                if len(same) == 1:
+                # The only one there, and no one elsewhere matches better.
+                if len(same) == 1 and fits[id(same[0])] == fits[id(good[0])]:
                     pick = same[0]
                 break
+        if len(fitting) >= limit and pick and pick.get("source") != SOURCE_ORDER[0]:
+            pick = None  # the search stopped at the limit: there may be another
+        if out.get("incomplete") and pick and pick.get("source") == SOURCE_ORDER[-1]:
+            pick = None  # not all of the address book was read
     if pick is None:
-        return {**base, "resolved": False, "candidates": people,
-                "note": "More than one fits: ask the user which one they mean."}
-    others = len(people) - 1
+        res = {**base, "resolved": False, "candidates": people[:10],
+               "note": ("More than one fits: ask the user which one they mean." if len(good) > 1 else
+                        "Not every entry was read, so there may be others: ask the user whether they mean the first of these." if good else
+                        "No name or address starts with that: these only have it inside a word, in the company "
+                        "or in another detail. Ask the user whether they mean one of these.")}
+        if len(people) > 10:
+            res["more_candidates"] = len(people) - 10
+        return res
+    others = len(fitting) - 1
     res = {**base, "resolved": True, "recipient": pick, "source": pick.get("source")}
     if others:
         res["others_matching"] = others
-    if pick not in exact and any("names from their start" in s for s in base["searched"]):
-        res["note"] = ("Chosen as the only match among the " + str(pick.get("source")) + ", but the large "
+    if pick.get("matched") == be.BY_LOOKUP:
+        res["note"] = ("Neither the name nor the address shows the query: Exchange found this one by the alias or by a "
+                       "detail such as the office. Tell the user who it is and check that they mean them.")
+    elif pick not in exact and any("names from their start" in s for s in base["searched"]):
+        res["note"] = ("Chosen as the best match among the " + str(pick.get("source")) + ", but the large "
                        "address book was searched only for names that start with the query: if the "
                        "user may mean someone else, check with them, or call outlook_find_people "
                        "with match \"anywhere\".")
