@@ -22,7 +22,7 @@ CATEGORIES = "urn:schemas-microsoft-com:office:office#Keywords"
 
 @dataclass(frozen=True)
 class Criteria:
-    text: str | None = None          # in the subject or the body
+    text: str | None = None          # its words, each in the subject or the body
     subject: str | None = None
     sender: str | None = None        # name or address, part of it
     since: dt.datetime | None = None  # received at or after (local time)
@@ -32,8 +32,36 @@ class Criteria:
     category: str | None = None
 
     def is_empty(self) -> bool:
-        return not any((self.text, self.subject, self.sender, self.since, self.until,
+        return not any((_words(self.text), self.subject, self.sender, self.since, self.until,
                         self.unread_only, self.has_attachments, self.category))
+
+
+# Double quotes, as people and Outlook write them: straight, curly, low, angle and Hebrew.
+_MARKS = '"\u201c\u201d\u201e\u00ab\u00bb\u05f4'
+_IN_PHRASE = rf"(?:[^{_MARKS}]|(?<=\w)[{_MARKS}](?=\w))+"  # a quote inside a word is a part of it
+_IN_WORD = _IN_PHRASE.replace("[^", r"[^\s", 1)
+MOST_WORDS = 12
+
+
+def _words(text: str | None) -> list[str]:
+    import re
+    found = [" ".join(phrase.split()) or word.strip(",;:.!?()") for phrase, word in re.findall(
+        rf"(?<!\w)[{_MARKS}]({_IN_PHRASE})[{_MARKS}](?!\w)|({_IN_WORD})", text or "")]
+    found = [w for w in found if any(c.isalnum() for c in w)] or [w.strip(_MARKS) for w in (text or "").split()]
+    return list({w.casefold(): w for w in reversed(found) if w}.values())[::-1]
+
+
+def words(text: str | None) -> list[str]:
+    """The words of `text`, to be found in any order; what is in double quotes is
+    one phrase, as it is. A quote inside a word is a part of it, as in Hebrew
+    abbreviations, and signs around it are not: a word often ends a sentence.
+    Signs are looked for only where there is no word."""
+    from .errors import OutlookError
+    out = _words(text)
+    if len(out) > MOST_WORDS:  # Outlook reads every message again for each
+        raise OutlookError(f"`text` has {len(out)} words to look for: give the few that tell the message apart ({MOST_WORDS} "
+                           "at most), or put a sentence in double quotes to find it as it is.")
+    return out
 
 
 def quote(value: str) -> str:
@@ -70,13 +98,17 @@ def utc(value: dt.datetime) -> str:
 def dasl(c: Criteria) -> str:
     """The DASL filter for `c`, without the "@SQL=" prefix ("" when empty)."""
     parts: list[str] = []
-    if c.text:
-        parts.append(f"({like(SUBJECT, c.text)} OR {like(BODY, c.text)})")
+    for w in words(c.text):
+        parts.append(f"({like(SUBJECT, w)} OR {like(BODY, w)})")
     if c.subject:
         parts.append(like(SUBJECT, c.subject))
     if c.sender:
-        parts.append(f"({like(FROM_NAME, c.sender)} OR {like(FROM_EMAIL, c.sender)} "
-                     f"OR {like(SENDER_SMTP, c.sender)})")
+        # A colleague's FROM_EMAIL is Exchange's own, "/o=ExchangeLabs/ou=Exchange
+        # Administrative Group...", in which half of all words are.
+        address = like(FROM_EMAIL, c.sender)
+        if not c.sender.startswith("/"):
+            address = f"""({address} AND NOT("{FROM_EMAIL}" LIKE '/o=%'))"""
+        parts.append(f"({like(FROM_NAME, c.sender)} OR {address} OR {like(SENDER_SMTP, c.sender)})")
     if c.since:
         parts.append(f'"{RECEIVED}" >= {quote(utc(c.since))}')
     if c.until:

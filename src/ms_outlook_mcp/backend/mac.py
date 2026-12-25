@@ -10,12 +10,14 @@ folder that is done for the page asked for, not for all of it.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import subprocess
 from typing import Any
 
-from ..errors import OutlookError, no_answer, unexpected
+from ..errors import OutlookError, no_answer, reason, unexpected
 from ..recurrence import Unclear, occurrences
+from ..search import words
 from . import descend, name_in_path, same_name, split_path, written
 from . import DEFAULT_FOLDERS, as_signature, body_of, default_name
 
@@ -616,8 +618,8 @@ class MacBackend:
 
         def both(a, b):
             return b if a is None else a.AND(b)
-        if c.text:
-            cond = both(cond, its.subject.contains(c.text).OR(its.plain_text_content.contains(c.text)))
+        for w in words(c.text):
+            cond = both(cond, its.subject.contains(w).OR(its.plain_text_content.contains(w)))
         if c.subject:
             cond = both(cond, its.subject.contains(c.subject))
         since, until = (t.replace(tzinfo=None) if t else None for t in (c.since, c.until))
@@ -827,11 +829,24 @@ class MacBackend:
         msg = self.app().make(new=k.outgoing_message, at=acct.drafts.get(), with_properties={
             k.subject: p.subject, k.content: html, k.account: acct,
             k.priority: {"low": k.priority_low, "normal": k.priority_normal, "high": k.priority_high}[p.importance]})
-        unresolved = []
-        for people, kind in ((p.to, k.to_recipient), (p.cc, k.cc_recipient), (p.bcc, k.bcc_recipient)):
-            unresolved += self._add_recipients(msg, acct, people, kind)
-        self._attach(msg, p.attachments)
-        return self._summary(msg, unresolved)
+        with self._whole(msg):
+            unresolved = []
+            for people, kind in ((p.to, k.to_recipient), (p.cc, k.cc_recipient), (p.bcc, k.bcc_recipient)):
+                unresolved += self._add_recipients(msg, acct, people, kind)
+            self._attach(msg, p.attachments)
+            return self._summary(msg, unresolved)
+
+    @contextlib.contextmanager
+    def _whole(self, draft):
+        """A draft that fails on the way goes to Deleted Items, or trying again
+        makes a second one. Not when Outlook gave no answer: it may still be at it."""
+        try:
+            yield
+        except Exception as exc:
+            if not no_answer(exc):
+                with contextlib.suppress(Exception):
+                    draft.delete()
+            raise
 
     def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
         import appscript
@@ -844,17 +859,19 @@ class MacBackend:
             r = m.forward(opening_window=False)
         else:
             r = m.reply_to(opening_window=False, reply_to_all=(how == "reply_all"))
-        r = self._into_drafts(r, acct)
-        unresolved = self._add_recipients(r, acct, to, k.to_recipient) if to else []
-        cc = getattr(p, "cc", None)
-        if cc:
-            unresolved += self._add_recipients(r, acct, cc, k.cc_recipient)
-        fragment = (p.body if p.body_format == "html" else text_to_html(p.body, inline=True)) if p.body else ""
-        fragment += sig
-        if fragment:
-            r.content.set(insert_html_on_top(self._html_of(r), fragment))
-        self._attach(r, p.attachments)
-        return self._summary(r, unresolved)
+        with self._whole(r):
+            r = self._into_drafts(r, acct)
+        with self._whole(r):
+            unresolved = self._add_recipients(r, acct, to, k.to_recipient) if to else []
+            cc = getattr(p, "cc", None)
+            if cc:
+                unresolved += self._add_recipients(r, acct, cc, k.cc_recipient)
+            fragment = (p.body if p.body_format == "html" else text_to_html(p.body, inline=True)) if p.body else ""
+            fragment += sig
+            if fragment:
+                r.content.set(insert_html_on_top(self._html_of(r), fragment))
+            self._attach(r, p.attachments)
+            return self._summary(r, unresolved)
 
     @staticmethod
     def _html_of(m) -> str:
@@ -875,7 +892,7 @@ class MacBackend:
         new = [i for i in drafts.messages.id.get() if i not in before]
         if len(new) != 1:
             raise OutlookError("Outlook made the reply but it did not arrive in Drafts; "
-                               "look for it in Outlook's \"Temporary Items\".")
+                               "look for it in Outlook's Drafts, \"Temporary Items\" and Deleted Items.")
         return self.app().messages.ID(new[0])
 
     def _draft(self, id: str):
@@ -895,7 +912,7 @@ class MacBackend:
         self._no_options(p)
         m = self._draft(p.id)
         changed: list[str] = []
-        kept, note = [], None
+        kept, note, notes = [], None, []
         atts = m.attachments.get()
         names = [str(a.name.get()) for a in atts]
         missing = [n for n in p.remove_attachments if n.casefold() not in {x.casefold() for x in names}]
@@ -904,7 +921,7 @@ class MacBackend:
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(n) for n in names) or "none") + ".")
         if p.edits:  # first, so a failed edit leaves the draft untouched
-            html, counts = edit_html_text(self._html_of(m), p.edits)
+            html, counts = edit_html_text(self._html_of(m), p.edits, notes)
         if p.body is not None:
             new = p.body if p.body_format == "html" else text_to_html(p.body, inline=True)
             if not p.whole:
@@ -947,8 +964,8 @@ class MacBackend:
         out["changed"] = changed
         if kept:
             out["kept"] = kept
-        if note:
-            out["notes"] = [note]
+        if note or notes:
+            out["notes"] = [*filter(None, [note]), *notes]
         if p.edits:
             out["edits"] = counts
         return out
@@ -1113,8 +1130,8 @@ class MacBackend:
 
         def both(a, b):
             return a if b is None else (b if a is None else a.AND(b))
-        if p.text:
-            cond = both(cond, its.subject.contains(p.text).OR(its.plain_text_content.contains(p.text)))
+        for w in words(p.text):
+            cond = both(cond, its.subject.contains(w).OR(its.plain_text_content.contains(w)))
         if p.subject:
             cond = both(cond, its.subject.contains(p.subject))
         if p.location:
@@ -1286,7 +1303,7 @@ class MacBackend:
             except Exception as e:  # noqa: BLE001
                 for a in reversed(ev.attachments.get()[before:]):
                     a.delete()
-                raise OutlookError(f"Outlook did not attach {path!r} ({e}); nothing was changed.") from None
+                raise OutlookError(f"Outlook did not attach {path!r} ({reason(e)}); nothing was changed.") from None
 
     @staticmethod
     def _attachment_picks(ev, wanted: list) -> list:
@@ -2147,7 +2164,7 @@ class MacBackend:
                 items += x.count(each=appscript.k.message)
                 more = list(x.mail_folders.get() or [])
             except Exception as exc:  # noqa: BLE001
-                raise OutlookError(f"Outlook can't say how much is in {self._folder_path(x)!r}, so nothing was deleted: {exc}") from None
+                raise OutlookError(f"Outlook can't say how much is in {self._folder_path(x)!r}, so nothing was deleted: {reason(exc)}") from None
             left += more
             inside += len(more)
         return {"folder": self._folder_path(f), "items": items, "subfolders": inside}

@@ -138,7 +138,7 @@ def get_message(p: GetMessage) -> dict[str, Any]:
 
 # -- search -----------------------------------------------------------------------
 class SearchMessages(Params):
-    text: str | None = Field(None, description="Words in the subject or the body.")
+    text: str | None = Field(None, description="Words in the subject or the body, in any order; in double quotes, one phrase. A sign alone (&, -) is left out.")
     subject: str | None = Field(None, description="Part of the subject.")
     sender: str | None = Field(None, description="Part of the sender's name or address.")
     since: dt.datetime | None = Field(None, description="Received at or after this local time (ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00).")
@@ -559,7 +559,7 @@ def forward(p: Forward) -> dict[str, Any]:
 
 class TextEdit(Params):
     find: str = Field(description="Text as it reads in the draft (spaces and line breaks in it match any spacing). It must not run across formatting changes, such as from plain into bold text.")
-    replace: str = Field(description="What it becomes; plain text.")
+    replace: str = Field(description="What it becomes: plain text, whose line breaks stay. Where `find` has a line break inside, a single one here is a space too.")
     every: bool = Field(False, description="Change every place it appears (in the user's own text; see `quoted`). Without it, the text must appear exactly once.")
     quoted: bool = Field(False, description="Reach the quoted earlier message below too. Those are someone else's words, so only when the user asks for it.")
 
@@ -677,7 +677,7 @@ def list_calendars(p: Params) -> dict[str, Any]:
 
 
 class SearchEvents(Params):
-    text: str | None = Field(None, description="Words in the subject or the description.")
+    text: str | None = Field(None, description="Words in the subject or the description, in any order; in double quotes, one phrase. A sign alone (&, -) is left out.")
     subject: str | None = Field(None, description="Part of the subject.")
     location: str | None = Field(None, description="Part of the location.")
     category: str | None = Field(None, description="A category name, exactly.")
@@ -697,7 +697,8 @@ def search_events(p: SearchEvents) -> dict[str, Any]:
     the Mac a series is listed once, at its first time, when it began before
     `until`."""
     from ..errors import OutlookError
-    if not (p.text or p.subject or p.location or p.category):
+    from ..search import words
+    if not (words(p.text) or p.subject or p.location or p.category):
         raise OutlookError("Give text, subject, location or category to search for; "
                            "outlook_list_events lists a time range.")
     now = dt.datetime.now().replace(second=0, microsecond=0)
