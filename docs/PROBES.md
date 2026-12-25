@@ -496,6 +496,28 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - A named property set on a meeting stays on the organizer's copy: it is not
   on the requests in Sent Items.
 
+## Categories and repeating tasks (2026-12-25)
+
+- `Categories` is one text, joined with the region's list separator ("," here,
+  ";" in many regions). The list itself is the property
+  `urn:schemas-microsoft-com:office:office#Keywords`: `PropertyAccessor` gives
+  a tuple and takes a Python list, and a `Table` column of that name gives a
+  tuple too. `Categories.Add` refuses a name with "," or ";" in it, and a text
+  set as `Categories` is split at both, whatever the region. One
+  `GetProperty` takes about 2 ms.
+- One occurrence of a series refuses its own categories either way ("The object
+  does not support this method", "The operation failed").
+- A repeating task marked done (`MarkComplete`, `Complete` or `PercentComplete`
+  100, each on its own) moves on: the item and its id become the next turn, and
+  the finished turn becomes a new, completed item. The last turn just completes.
+  A `DueDate` or `StartDate` that moves its turn splits it off in the same way,
+  still open, even to the day of the next turn; the dates it has already do
+  not. With both in one `Save`, one turn is split off: completed, with the new
+  dates. A subject, notes, categories or priority set before `MarkComplete` are
+  in both turns, saved in between or not; Outlook puts "------------" above the
+  next turn's notes. A reminder moves on with the series by one turn, and is
+  off in the finished one.
+
 ## Found while making changes safer (2026-12-25)
 
 - A yearly `RecurrencePattern.Interval` counts months: 12 is every year, 24

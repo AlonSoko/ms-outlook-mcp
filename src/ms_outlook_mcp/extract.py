@@ -8,6 +8,7 @@ Everything else is refused with a reason, never guessed at.
 
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import zipfile
@@ -61,11 +62,11 @@ def read(path: str) -> dict[str, Any] | Picture:
     if ext == ".eml":
         return {"kind": "mail", "text": _eml(path)}
     if ext in (".html", ".htm"):
-        return {"kind": "html", "text": html_text(_decode(_bytes(path), html=True))}
+        return {"kind": "html", "text": html_text(decode(_bytes(path), html=True))}
     if ext == ".rtf":
-        return {"kind": "rtf", "text": rtf_text(_decode(_bytes(path)))}
+        return {"kind": "rtf", "text": rtf_text(decode(_bytes(path)))}
     if ext in TEXT:
-        return {"kind": "text", "text": _decode(_bytes(path))}
+        return {"kind": "text", "text": decode(_bytes(path))}
     if ext in (".doc", ".xls", ".ppt"):
         raise OutlookError(f"{ext} is the old Office format, which this tool cannot read. "
                            "Save it with outlook_save_attachment and open it in Office.")
@@ -133,27 +134,61 @@ def _code_page(data: bytes) -> str:
 AS_BROWSERS_READ = {
     **dict.fromkeys(("iso-8859-1", "latin1", "latin-1", "us-ascii"), "cp1252"), **dict.fromkeys(("gb2312", "gbk"), "gb18030"),
     **dict.fromkeys(("shift-jis", "sjis", "windows-31j"), "cp932"), **dict.fromkeys(("euc-kr", "ks-c-5601-1987"), "cp949"),
-    "big5": "cp950", "iso-8859-9": "cp1254", **dict.fromkeys(("tis-620", "iso-8859-11"), "cp874")}
+    "big5": "cp950", "iso-8859-8": "cp1255", "windows-874": "cp874", "iso-8859-9": "cp1254", **dict.fromkeys(("tis-620", "iso-8859-11"), "cp874")}
 
 
-def _decode(data: bytes, html: bool = False) -> str:
+def _page(name: str) -> str:
+    """The code page that a charset's name stands for."""
+    name = re.sub(r"^x-|(?<=^iso-8859-8)-[ie]$", "", name.lower().replace("_", "-"))
+    return AS_BROWSERS_READ.get(name, name)
+
+
+def decode(data: bytes, html: bool = False) -> str:
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", "replace")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", "replace")
+    zeros = data.count(0)
     try:
-        return data.decode("utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
-        pass
+        text = None
+    if zeros * (40 if text is None else 4) > len(data):
+        wide = _unmarked_utf16(data)
+        if wide is not None:
+            return wide
+    if text is not None:
+        return text
     # What an HTML file says it is, unless that is Unicode, which it is not.
     said = re.search(rb"charset\s*=\s*[\"']?\s*(?:x-)?((?:windows|cp|ms\d|iso|koi8|euc|gb|big5|ks_c|shift|sjis|latin|us-ascii|mac|tis)[\w-]*)",
                      data[:4096], re.I) if html else None
-    page = re.sub(r"^(iso-8859-8)-[ie]$", r"\1", said.group(1).decode("ascii", "replace").lower()) if said else ""
-    page = AS_BROWSERS_READ.get(page.replace("_", "-"), page)
+    page = _page(said.group(1).decode("ascii", "replace")) if said else ""
+    return data.decode(page if page and _knows(page) else _code_page(data), "replace")
+
+
+def _knows(page: str) -> bool:
+    """Whether this is the name of a charset that Python can read."""
     try:
-        return data.decode(page or _code_page(data), "replace")
-    except LookupError:  # a name Python does not know
-        return data.decode(_code_page(data), "replace")
+        b"x".decode(page, "replace")
+        return codecs.lookup(page).name not in ("punycode", "unicode-escape", "raw-unicode-escape")
+    except (LookupError, ValueError):  # no such name, or not a text's ("hex")
+        return False
+
+
+def _unmarked_utf16(data: bytes) -> str | None:
+    """The text of UTF-16 without its mark, whose spaces and line ends have a
+    zero byte, on one side; None if that gives what no text has, as another
+    charset with stray zeros in it does: unassigned signs, or mostly signs that
+    are two Latin letters read as one (kana, U+30xx, look so too)."""
+    import unicodedata
+    try:
+        whole = data[:len(data) // 2 * 2]  # the last sign may be cut in half
+        text = whole.decode("utf-16-le" if data[1::2].count(0) * 2 >= data.count(0) else "utf-16-be")
+    except UnicodeDecodeError:
+        return None
+    odd = {c for c in set(text.rstrip("\0")) - set("\t\n\v\f\r") if unicodedata.category(c) in ("Cc", "Cn", "Co")}
+    pairs = sum(0x20 <= ord(c) >> 8 < 0x7F and ord(c) >> 8 != 0x30 and 0x20 <= ord(c) & 0xFF < 0x7F for c in text)
+    return None if odd or pairs * 2 > len(text) else text
 
 
 # -- PDF ----------------------------------------------------------------------
@@ -340,7 +375,7 @@ def table(path: str) -> list[dict[str, str]]:
         sheets = _sheets(path)
         rows = sheets[0][1] if sheets else []
     elif ext in (".csv", ".tsv", ".txt"):
-        text = _decode(_bytes(path))
+        text = decode(_bytes(path))
         try:
             rows = [r for r in _csv_rows(text, _delimiter(text)) if any(c.strip() for c in r)]
         except csv.Error as exc:
@@ -524,15 +559,57 @@ def _drawing_text(p: ET.Element) -> str:
 
 
 # -- mail, HTML, RTF ----------------------------------------------------------
+def _part_text(part) -> str:
+    """The text of a mail's part, in the charset it names; in the one its bytes
+    look like where it names none, an unknown one or one that fits badly."""
+    data, html = part.get_payload(decode=True) or b"", part.get_content_type() == "text/html"
+    name, text = part.get_content_charset() or "us-ascii", None
+    if name not in ("us-ascii", "ascii"):
+        page = _page(name)
+        if _knows(page):
+            text = data.decode(page, "replace")
+        # A sign or two may be damaged, or missing from the charset; where most
+        # are, the name is wrong. Text in the charsets below looks like no other.
+        if text and not page.startswith(("utf-16", "utf-32", "utf-7", "iso-2022", "hz")):
+            if text.count("\ufffd") * 2 > sum(c > "\x7f" for c in text):
+                text = None
+    return (decode(data, html) if text is None else text).replace("\r\n", "\n")
+
+
+def _known_charsets(header: str) -> str:
+    """A mail's header with its charsets named as Python knows them: in
+    =?name?B?words?= and in a file name, filename*=name''words."""
+    import binascii
+
+    def word(m):
+        name, how, words = m.groups()
+        page = _page(name)
+        if not _knows(page):
+            raw = words.encode("ascii", "surrogateescape")
+            try:
+                raw = binascii.a2b_base64(raw) if how in "Bb" else binascii.a2b_qp(raw, header=True)
+            except binascii.Error:
+                pass
+            page = _code_page(raw)
+        return f"=?{page}?{how}?{words}?="
+    header = re.sub(r"=\?([\w-]+)\?([BbQq])\?([^?\s]*)\?=", word, header, flags=re.A)
+    return re.sub(r"(;\s*[\w-]+\*(?:0\*)?=\"?)([\w-]+)(?='[\w-]*')", lambda m: m[1] + _page(m[2]), header, flags=re.A)
+
+
 def _eml(path: str) -> str:
-    from email import policy
     from email.parser import BytesParser
-    msg = BytesParser(policy=policy.default).parsebytes(_bytes(path))
+    from email.policy import EmailPolicy
+
+    class Policy(EmailPolicy):
+        def header_source_parse(self, sourcelines):  # every header, a part's too, and nothing else
+            name, value = super().header_source_parse(sourcelines)
+            return name, _known_charsets(value)
+    msg = BytesParser(policy=Policy()).parsebytes(_bytes(path))
     head = [f"{h}: {msg[h]}" for h in ("From", "To", "Cc", "Date", "Subject") if msg[h]]
     body = msg.get_body(preferencelist=("plain", "html"))
     text = ""
     if body is not None:
-        text = body.get_content()
+        text = _part_text(body)
         if body.get_content_type() == "text/html":
             text = html_text(text)
     names = [p.get_filename() for p in msg.iter_attachments() if p.get_filename()]

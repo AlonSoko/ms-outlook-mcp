@@ -8,6 +8,7 @@ that no one sees (Phase 0, docs/PROBES.md).
 from __future__ import annotations
 
 import datetime as dt
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -63,6 +64,9 @@ PR_ATTACHMENT_FLAGS = "http://schemas.microsoft.com/mapi/proptag/0x37140003"
 ATTACH_KINDS = {1: "file", 4: "link", 5: "outlook item", 6: "ole object", 7: "cloud file"}
 PR_ATTR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x10F4000B"
 PR_SUBFOLDERS = "http://schemas.microsoft.com/mapi/proptag/0x360A000B"
+# An item's categories as a list. The text Outlook gives as `Categories` is
+# joined with the region's list separator: "," in some, ";" in others.
+KEYWORDS = "urn:schemas-microsoft-com:office:office#Keywords"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
 NOT_RUNNING = ("Classic Outlook is not running. Open \"Outlook (classic)\" and try again. "
                "This server never starts Outlook itself: a hidden Outlook can wait on a "
@@ -108,6 +112,41 @@ def com_time(value):
     if value.tzinfo is not None:
         value = value.astimezone().replace(tzinfo=None)  # to local wall time
     return value.replace(tzinfo=dt.timezone.utc)
+
+
+def _names(value) -> list[str]:
+    """A property that holds a list of texts, as pywin32 gives it."""
+    return [str(v) for v in ([value] if isinstance(value, str) else value or ()) if str(v).strip()]
+
+
+def categories_of(item) -> list[str]:
+    text = str(item.Categories or "").strip()
+    if not re.search(r"[^\w\s]", text):  # no separator in it, whatever the region's is
+        return [text] if text else []
+    try:
+        names = _names(item.PropertyAccessor.GetProperty(KEYWORDS))
+    except Exception:  # noqa: BLE001 - not on this item
+        names = []
+    # Outlook refuses a name with either sign, and splits a text at both itself.
+    return names or [c.strip() for c in text.replace(";", ",").split(",") if c.strip()]
+
+
+def set_categories_of(item, names: list[str]) -> None:
+    if names:
+        item.PropertyAccessor.SetProperty(KEYWORDS, list(names))
+    else:
+        item.Categories = ""
+
+
+def plain_names(names: list[str]) -> list[str]:
+    """Category names for a contact or a task, which may be new to Outlook."""
+    out: dict[str, str] = {}
+    for n in names:
+        if not n.strip() or re.search("[,;]", n):
+            raise OutlookError(f"{n!r} can't be a category: Outlook allows no empty name, and no , or ; in one. "
+                               "Give each category by itself in the list.")
+        out.setdefault(n.strip().casefold(), n.strip())  # "work", "Work": once
+    return list(out.values())
 
 
 def set_ref(obj, name: str, value) -> None:
@@ -443,7 +482,7 @@ class WinBackend:
         f = self._folder(folder)
         table = f.GetTable("[UnRead] = True" if unread_only else "")
         cols = table.Columns
-        for name in ("SenderName", "ReceivedTime", "UnRead", "Categories", "Importance"):
+        for name in ("SenderName", "ReceivedTime", "UnRead", KEYWORDS, "Importance"):
             cols.Add(name)
         cols.Add(HAS_ATTACHMENT)
         table.Sort("[ReceivedTime]", True)
@@ -461,7 +500,7 @@ class WinBackend:
                 "from": row("SenderName"),
                 "received": iso(row("ReceivedTime")),
                 "unread": bool(row("UnRead")),
-                "categories": [c.strip() for c in (row("Categories") or "").split(",") if c.strip()],
+                "categories": _names(row(KEYWORDS)),
                 "importance": ("low", "normal", "high")[row("Importance") or 1],
                 "has_attachments": bool(row(HAS_ATTACHMENT)),
                 "kind": row("MessageClass"),
@@ -624,7 +663,7 @@ class WinBackend:
             "received": iso(getattr(m, "ReceivedTime", None)),
             "unread": bool(getattr(m, "UnRead", False)),
             "importance": ("low", "normal", "high")[getattr(m, "Importance", 1) or 1],
-            "categories": [c.strip() for c in (m.Categories or "").split(",") if c.strip()],
+            "categories": categories_of(m),
             "conversation": getattr(m, "ConversationTopic", None),
             "attachments": attachments,
             **self._send_options(m),
@@ -735,7 +774,7 @@ class WinBackend:
             except Exception as exc:  # noqa: BLE001
                 raise OutlookError(f"Outlook refused the search in {path_of(f)!r}: {exc}") from None
             searched += 1
-            for name in ("SenderName", "ReceivedTime", "UnRead", "Categories"):
+            for name in ("SenderName", "ReceivedTime", "UnRead", KEYWORDS):
                 table.Columns.Add(name)
             table.Sort("[ReceivedTime]", True)
             n = 0
@@ -746,7 +785,7 @@ class WinBackend:
                     "id": row("EntryID"), "folder": path_of(f), "subject": row("Subject"),
                     "from": row("SenderName"), "received": iso(row("ReceivedTime")),
                     "unread": bool(row("UnRead")),
-                    "categories": [c.strip() for c in (row("Categories") or "").split(",") if c.strip()],
+                    "categories": _names(row(KEYWORDS)),
                 })
         found.sort(key=lambda r: r["received"] or "", reverse=True)
         return {"folders_searched": searched, "count": min(len(found), limit),
@@ -960,7 +999,6 @@ class WinBackend:
             if "<img" in html.lower() or "<v:imagedata" in html.lower():
                 notes.append("The signature's pictures were left out (they are files beside it); "
                              "\"default\" lets Outlook add the signature with its pictures.")
-                import re
                 html = re.sub(r"<img[^>]*>", "", html, flags=re.IGNORECASE)
             return html, notes
         return text_to_html(sig["text"]), []
@@ -1256,7 +1294,7 @@ class WinBackend:
             "show_as": SHOW_AS.get(a.BusyStatus, str(a.BusyStatus)),
             "recurring": bool(a.IsRecurring),
             "cancelled": status in (5, 7),
-            "categories": [c.strip() for c in (a.Categories or "").split(",") if c.strip()],
+            "categories": categories_of(a),
         }
         if a.RecurrenceState in (2, 3):
             row["series_id"] = a.EntryID
@@ -1530,7 +1568,7 @@ class WinBackend:
                 a.ReminderSet = True
                 a.ReminderMinutesBeforeStart = p.reminder_minutes
         if p.categories is not None:
-            a.Categories = ", ".join(p.categories)
+            set_categories_of(a, p.categories)
         if p.private is not None:
             a.Sensitivity = 2 if p.private else 0
 
@@ -1667,9 +1705,14 @@ class WinBackend:
 
     def update_event(self, p) -> dict[str, Any]:
         from ..tools import INVITED_NOTE, not_organizer
+        a = self._appointment(p.id)
+        if p.categories is not None and a.RecurrenceState in (2, 3):
+            if {n.casefold() for n in p.categories} != {n.casefold() for n in categories_of(a)}:
+                raise OutlookError("Outlook keeps categories on a whole series, not on one occurrence; nothing was changed. "
+                                   f"To set them on all of it, use the series' id: {p.id.partition('@')[0]!r}.")
+            p = p.model_copy(update={"categories": None})  # the ones it has
         if p.categories:
             p = p.model_copy(update={"categories": self._check_categories(p.categories)})
-        a = self._appointment(p.id)
         if a.MeetingStatus in (3, 7):  # received, or received and then cancelled
             not_organizer(p)
             # The refusals are all checked above. A COM failure part of the way
@@ -2525,12 +2568,13 @@ class WinBackend:
             "business_phone": c.BusinessTelephoneNumber, "mobile_phone": c.MobileTelephoneNumber,
             "home_phone": c.HomeTelephoneNumber, "business_address": c.BusinessAddress,
             "notes": c.Body,
-            "categories": [x.strip() for x in (c.Categories or "").split(",") if x.strip()],
+            "categories": categories_of(c),
             "folder": path_of(c.Parent),
         })
 
     @staticmethod
     def _set_contact(c, p) -> None:
+        categories = None if p.categories is None else plain_names(p.categories)  # may refuse, so before any change
         simple = {"first_name": "FirstName", "last_name": "LastName", "company": "CompanyName",
                   "job_title": "JobTitle", "department": "Department",
                   "business_phone": "BusinessTelephoneNumber", "mobile_phone": "MobileTelephoneNumber",
@@ -2543,8 +2587,8 @@ class WinBackend:
         if p.emails is not None:
             for n in (1, 2, 3):
                 setattr(c, f"Email{n}Address", p.emails[n - 1] if n <= len(p.emails) else "")
-        if p.categories is not None:
-            c.Categories = ", ".join(p.categories)
+        if categories is not None:
+            set_categories_of(c, categories)
 
     def create_contact(self, p) -> dict[str, Any]:
         f = self._typed_folder(p.folder, OL_FOLDER_CONTACTS, 2, "contacts")
@@ -2606,13 +2650,14 @@ class WinBackend:
             "completed_on": (iso(t.DateCompleted) or "")[:10] or None if t.Complete else None,
             "reminder": iso(t.ReminderTime) if t.ReminderSet else None,
             "body": t.Body,
-            "categories": [x.strip() for x in (t.Categories or "").split(",") if x.strip()],
+            "categories": categories_of(t),
             "folder": path_of(t.Parent),
         }))
         return out
 
     @staticmethod
     def _set_task(t, p) -> None:
+        categories = None if p.categories is None else plain_names(p.categories)  # may refuse, so before any change
         if p.subject is not None:
             t.Subject = p.subject
         if p.start is not None:
@@ -2626,8 +2671,8 @@ class WinBackend:
             t.Importance = {"low": 0, "normal": 1, "high": 2}[p.priority]
         if p.body is not None:
             t.Body = p.body
-        if p.categories is not None:
-            t.Categories = ", ".join(p.categories)
+        if categories is not None:
+            set_categories_of(t, categories)
 
     def create_task(self, p) -> dict[str, Any]:
         f = self._typed_folder(p.folder, OL_FOLDER_TASKS, 3, "tasks")
@@ -2639,17 +2684,40 @@ class WinBackend:
     def update_task(self, p) -> dict[str, Any]:
         t = self._typed_item(p.id, "IPM.Task", "task")
         self._set_task(t, p)
-        if p.percent_complete is not None:
-            t.PercentComplete = p.percent_complete
-        if p.completed is True:
+        finish = (p.completed is True or p.percent_complete == 100) and not t.Complete
+        repeats, due = bool(t.IsRecurring), iso(t.DueDate)
+        dated = repeats and not finish and (p.due or p.start) is not None
+        there = t.Parent.Items.Count if dated else 0
+        if finish:  # once: MarkComplete and 100 percent would each finish a turn of a repeating task
             t.MarkComplete()
-        elif p.completed is False and t.Complete:
+        elif p.percent_complete is not None:
+            t.PercentComplete = p.percent_complete
+        if p.completed is False and t.Complete:
             t.Complete = False
             t.Status = 1 if (p.percent_complete or 0) > 0 else 0
             if p.percent_complete is None:
                 t.PercentComplete = 0
         t.Save()
-        return self.get_task(p.id)
+        out = self.get_task(p.id)
+        if finish and repeats and not t.Complete:
+            # Outlook moves a repeating task on to its next turn, under the
+            # same id, and keeps the finished turn as a task of its own. A new
+            # due date given in the same call is that turn's (docs/PROBES.md),
+            # so `due`, read after it was set, names the turn that is done.
+            out["completed_turn"] = {"due": due[:10] if due else None}
+            out["note"] = ("This task repeats. The turn" + (f" due {due[:10]}" if due else "") + " is marked done; the id "
+                           "now stands for the next one" + (f", due {out['due']}" if out.get("due") else "")
+                           + ", which is open. Mark it again only when that one is done too.")
+            if any(x is not None for x in (p.subject, p.body, p.categories, p.priority)):
+                out["note"] += " The other changes in this call are in both turns."
+            if p.start or p.due:
+                out["note"] += " The new dates are the finished turn's alone."
+        elif dated and t.Parent.Items.Count > there:  # a turn moved to another day becomes a task of its own
+            out["note"] = ("This task repeats. Outlook gave the new date to this turn alone, now a task of its own"
+                           + (f" due {p.due.isoformat()}" if p.due else "") + " (outlook_list_tasks shows it); the id now "
+                           "stands for the next turn" + (f", due {out['due']}" if out.get("due") else "")
+                           + ". Making the change again would split that one off too.")
+        return out
 
     def delete_task(self, id: str) -> dict[str, Any]:
         t = self._typed_item(id, "IPM.Task", "task")
@@ -2738,10 +2806,10 @@ class WinBackend:
 
         def work(i):
             m = self._mail(i)
-            current = [c.strip() for c in (m.Categories or "").split(",") if c.strip()]
+            current = categories_of(m)
             new = merge_categories(current, add, remove, replace)
             if new != current:
-                m.Categories = ", ".join(new)
+                set_categories_of(m, new)
                 m.Save()
             return {"categories": new}
         return each(ids, work)
@@ -3177,6 +3245,8 @@ class WinBackend:
 
     def get_signature(self, name) -> dict[str, Any]:
         import os
+
+        from ..extract import decode
         d = self._signature_dir()
         out: dict[str, Any] = {"name": name}
 
@@ -3184,13 +3254,8 @@ class WinBackend:
             path = os.path.join(d, name + ext)
             if not os.path.isfile(path):
                 return None
-            raw = open(path, "rb").read()
-            for enc in ("utf-8-sig", "utf-16", "cp1252"):
-                try:
-                    return raw.decode(enc)
-                except UnicodeDecodeError:
-                    continue
-            return raw.decode("latin-1")
+            with open(path, "rb") as f:
+                return decode(f.read(), html=ext == ".htm")
         text, html = read(".txt"), read(".htm")
         if text is None and html is None:
             raise OutlookError(f"No signature {name!r}. Signatures: "

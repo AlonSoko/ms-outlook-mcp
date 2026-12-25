@@ -309,7 +309,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_resolve_recipient`: what the user typed, made into one address the way the To box does it: recent recipients first, then contacts, then the address book, saying which one answered
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: your own contacts
 - `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a call, answered per message
-- `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: on the Mac a rename or deletion reaches the messages too; on Windows messages keep the old name
+- `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: on the Mac a rename or deletion reaches the messages too; on Windows messages keep the old name, and one occurrence of a series can't have its own
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: mail folders you made; Outlook's own folders are refused
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on or off, schedule, replies inside and outside
 - `outlook_list_rules`, `outlook_create_rule`, `outlook_update_rule`, `outlook_enable_rule`, `outlook_delete_rule` (Windows): incoming-mail rules
