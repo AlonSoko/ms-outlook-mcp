@@ -467,12 +467,12 @@ class MacBackend:
                                f"there is no number {index}.")
         a = atts[index - 1]
         path = target_path(directory, a.name.get(), overwrite)
-        with replacing(path):
+        with replacing(path) as left:
             a.save(in_=mactypes.File(path))
             if not os.path.exists(path):
                 raise OutlookError(f"Outlook did not write {path}. If Outlook asked for access to the "
                                    "folder, allow it and try again.")
-        return {"path": path, "size": os.path.getsize(path)}
+        return {"path": path, "size": os.path.getsize(path), **left}
 
     def message_file_text(self, path: str) -> str:
         raise OutlookError("Outlook for Mac cannot open .msg files (a Windows Outlook format). "
@@ -489,7 +489,7 @@ class MacBackend:
         subject = m.subject.get()
         subject = subject if isinstance(subject, str) and subject.strip() else "message"
         path = target_path(directory, f"{subject}.{fmt}", overwrite)
-        with replacing(path):
+        with replacing(path) as left:
             if fmt == "eml":
                 source = m.source.get()
                 if not isinstance(source, str) or not source.strip():
@@ -519,7 +519,7 @@ class MacBackend:
                         if done.returncode != 0 or not os.path.exists(path):
                             raise OutlookError("macOS could not make the PDF: "
                                                + done.stderr.decode(errors="replace").strip()[-300:])
-        return {"path": path, "size": os.path.getsize(path), "format": fmt}
+        return {"path": path, "size": os.path.getsize(path), "format": fmt, **left}
 
     # -- writing mail -----------------------------------------------------
     def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:

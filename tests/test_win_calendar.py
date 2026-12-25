@@ -384,3 +384,8 @@ def test_repeats_outlook_would_drop_are_refused(given, words):
     from ms_outlook_mcp.tools import Recurrence
     with pytest.raises(ValidationError, match=words):
         Recurrence(**given)
+
+
+@pytest.mark.parametrize("kind, interval, expected", [(5, 12, ("year", 1)), (6, 24, ("year", 2)), (5, 18, ("month", 18)), (2, 24, ("month", 24)), (1, 2, ("week", 2))])
+def test_how_often_a_series_repeats_is_read_as_written(kind, interval, expected):
+    assert WinBackend._how_often(type("P", (), {"RecurrenceType": kind, "Interval": interval})()) == expected

@@ -277,15 +277,15 @@ def build(mode: str | None = None) -> Server:
                 continue
             try:
                 refuse_unknown("a step", step, ("tool", "params"))
-                look = folder_step(step)
+                look, holds = folder_step(step), {}
                 if look:
                     holds = await run_tool(name, look, caller=caller)
                     try:
                         check_folder_step(holds["folder"], holds["items"], counted)
                     except OutlookError as exc:
                         raise ToolError(str(exc)) from None
-                    counted += holds["items"]
                 result = await run_tool(name, step.get("params"), pictures=False, caller=caller)
+                counted += holds.get("items", 0)
                 results.append({"step": i, "tool": name, "result": result})
                 if stop_on_error and isinstance(result, dict) and result.get("failed"):
                     left = len(steps) - i - 1

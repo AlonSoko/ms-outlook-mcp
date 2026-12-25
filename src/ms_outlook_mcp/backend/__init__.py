@@ -152,26 +152,29 @@ def target_path(directory: str, name: str, overwrite: bool) -> str:
 def replacing(path: str):
     """While a file is written to `path`, keep the one that is there: it moves
     aside, and comes back when the writing fails. The new one gets its own name
-    from the start, since Outlook names an HTML file's pictures folder after it."""
+    from the start, since Outlook names an HTML file's pictures folder after it.
+    Gives a dict that gets a `note` when the old file could not be removed."""
     import os
     import time
     import uuid
     from ..errors import OutlookError
+    left: dict[str, str] = {}
     if not os.path.exists(path):
-        yield
+        yield left
         return
     if os.path.isdir(path) or not os.access(path, os.W_OK):
         raise OutlookError(f"{path} is " + ("a folder" if os.path.isdir(path) else "read-only") + ", so it was not replaced.")
     folder, name = os.path.split(path)
     stem, ext = os.path.splitext(name)
-    kept = os.path.join(folder, f"{stem[:200]} (old {uuid.uuid4().hex[:6]}){ext}")
+    # No longer than the name itself, since a path has a length limit on Windows.
+    kept = os.path.join(folder, f"{stem[:max(len(stem) - 13, 4)]} (old {uuid.uuid4().hex[:6]}){ext}")
     try:
         os.rename(path, kept)
     except OSError as exc:
         raise OutlookError(f"{path} could not be replaced ({exc.strerror or exc}) and is as it was. "
                            "Is it open in another program?") from None
     try:
-        yield
+        yield left
         if not os.path.exists(path):
             raise OutlookError(f"The new file was not written; {path} is as it was.")
     except BaseException as exc:
@@ -184,7 +187,8 @@ def replacing(path: str):
         time.sleep(wait)
         with contextlib.suppress(OSError):
             os.remove(kept)
-            break
+            return
+    left["note"] = f"The file that was there could not be deleted, and is now {kept}."
 
 
 def cut(text: str | None, max_chars: int) -> dict:

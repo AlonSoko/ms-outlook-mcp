@@ -1387,10 +1387,10 @@ def _check_count(ids: list[str], confirmed: int | None, action: str) -> None:
 
 
 def check_run_now(inbox: int, confirmed: int | None, action: str) -> None:
-    """A rule run over the Inbox may take any part of it. Mail that came or went
-    since the user was asked does not make it another question."""
+    """A rule run over the Inbox may take any part of it. A little mail that came
+    or went since the user was asked (1 in 20) does not make it another question."""
     from ..errors import OutlookError
-    if inbox > confirm_over() and (confirmed is None or abs(inbox - confirmed) > 20):
+    if inbox > confirm_over() and (confirmed is None or abs(inbox - confirmed) > inbox // 20):
         raise OutlookError(
             f"With run_now this rule would {action} every message that matches, out of the {inbox} now in the Inbox, so it "
             f"needs the user's agreement: tell them, and if they agree call again with confirmed_count {inbox}. Without "
@@ -1629,11 +1629,11 @@ def delete_folder(p: DeleteFolder) -> dict[str, Any]:
             out["to_go_ahead"] = f"Tell the user and ask; if they agree, call again without dry_run and with confirmed_count {n}."
         return out
     if (n > limit or p.confirmed_count is not None) and p.confirmed_count != n:
-        got = "" if p.confirmed_count is None else f" (confirmed_count is {p.confirmed_count})"
+        why = (f"Deleting more than {limit} at once needs the user's agreement" if p.confirmed_count is None else
+               f"That is not the {p.confirmed_count} of confirmed_count, so ask the user again")
         raise OutlookError(
-            f"{holds['folder']!r} holds {n} messages{got}, those in its {holds['subfolders']} subfolder(s) counted. Deleting "
-            f"more than {limit} at once needs the user's agreement: tell them how many, and if they agree call again "
-            f"with confirmed_count {n}. Nothing was changed.")
+            f"{holds['folder']!r} holds {n} messages, those in its {holds['subfolders']} subfolder(s) counted. {why}: tell them "
+            f"how many, and if they agree call again with confirmed_count {n}. Nothing was changed.")
     return {**be.backend().delete_folder(p.folder), "items": n, "subfolders": holds["subfolders"]}
 
 

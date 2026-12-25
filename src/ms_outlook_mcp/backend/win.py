@@ -767,10 +767,10 @@ class WinBackend:
         else:
             name = a.FileName
         path = target_path(directory, name, overwrite)
-        with replacing(path):
+        with replacing(path) as left:
             a.SaveAsFile(path)
         import os
-        return {"path": path, "size": os.path.getsize(path)}
+        return {"path": path, "size": os.path.getsize(path), **left}
 
     def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]:
         import os
@@ -781,12 +781,12 @@ class WinBackend:
         m = self._item(id)
         subject = (m.Subject or "").strip() or "message"
         path = target_path(directory, f"{subject}.{fmt}", overwrite)
-        with replacing(path):  # SaveAs over a file would ask or fail
+        with replacing(path) as left:  # SaveAs over a file would ask or fail
             if fmt == "pdf":
                 self._save_pdf(m, path)
             else:
                 m.SaveAs(path, {"msg": 9, "html": 5, "txt": 0}[fmt])  # olMSGUnicode, olHTML, olTXT
-        return {"path": path, "size": os.path.getsize(path), "format": fmt}
+        return {"path": path, "size": os.path.getsize(path), "format": fmt, **left}
 
     @staticmethod
     def _save_pdf(m, path: str) -> None:
@@ -1488,9 +1488,10 @@ class WinBackend:
             out["category_colors"] = self._category_colors(out["categories"])
         if a.IsRecurring:
             rp = a.GetRecurrencePattern()
+            every, interval = self._how_often(rp)
             out["recurrence"] = {
-                "every": {0: "day", 1: "week", 2: "month", 3: "month", 5: "year", 6: "year"}.get(rp.RecurrenceType, str(rp.RecurrenceType)),
-                "interval": rp.Interval // 12 if rp.RecurrenceType in (5, 6) and rp.Interval % 12 == 0 else rp.Interval,
+                "every": every,
+                "interval": interval,
                 "from": iso(rp.PatternStartDate)[:10],
                 "until": None if rp.NoEndDate else iso(rp.PatternEndDate)[:10],
                 "count": None if rp.NoEndDate else rp.Occurrences,
@@ -1616,6 +1617,13 @@ class WinBackend:
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
         return out
+
+    @staticmethod
+    def _how_often(rp) -> tuple[str, int]:
+        every = {0: "day", 1: "week", 2: "month", 3: "month", 5: "year", 6: "year"}.get(rp.RecurrenceType, str(rp.RecurrenceType))
+        if every == "year":  # Outlook counts years in months
+            return ("month", rp.Interval) if rp.Interval % 12 else (every, rp.Interval // 12)
+        return every, rp.Interval
 
     @staticmethod
     def _recur(a, r, start) -> None:

@@ -207,7 +207,8 @@ def test_a_folder_with_many_messages_needs_a_yes(rec):
     look = call("outlook_delete_folder", {"folder": "Old", "dry_run": True})
     assert look["items"] == 13 and "confirmed_count 13" in look["to_go_ahead"]
     for more in ({}, {"confirmed_count": 6}):
-        with pytest.raises(OutlookError, match="holds 13 messages.*3 subfolder.*confirmed_count 13. Nothing was changed"):
+        with pytest.raises(OutlookError, match="holds 13 messages.*3 subfolder.*" + ("not the 6 of" if more else "more than 10")
+                           + ".*confirmed_count 13. Nothing was changed"):
             call("outlook_delete_folder", {"folder": "Old", **more})
     assert not rec.calls
     assert call("outlook_delete_folder", {"folder": "Old", "confirmed_count": 13})["items"] == 13 and rec.calls == ["Old"]
@@ -237,8 +238,10 @@ def test_a_rule_run_over_a_large_inbox_needs_a_yes(monkeypatch):
         with pytest.raises(RuntimeError):
             b.create_rule(CreateRule(**{**rule, **fine}))
     check_run_now(10, None, "move")
-    with pytest.raises(OutlookError):
-        check_run_now(500, 10, "move")
+    for inbox, said in ((500, 10), (25, 5), (15, 0), (12, 11), (25, None)):
+        with pytest.raises(OutlookError):
+            check_run_now(inbox, said, "move")
+    check_run_now(25, 24, "move")  # one came in since
 
 
 @pytest.mark.parametrize("steps, refused", [
