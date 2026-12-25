@@ -11,7 +11,7 @@ import datetime as dt
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .. import backend as be
 from .. import late
@@ -665,9 +665,17 @@ def get_event(p: GetEvent) -> dict[str, Any]:
 class Recurrence(Params):
     every: Literal["day", "week", "month", "year"]
     interval: int = Field(1, ge=1, le=99, description="Every N days/weeks/months/years.")
-    days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list, description="For weekly: which days (default: the start's day).")
-    count: int | None = Field(None, ge=1, le=999, description="How many times; or give `until`; neither = no end.")
-    until: dt.date | None = None
+    days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list, description="Only with every \"week\": which days (default: the start's day). Every weekday is every \"week\" with these five.")
+    count: int | None = Field(None, ge=1, le=999, description="How many times; or give `until`, not both; neither = no end.")
+    until: dt.date | None = Field(None, description="The last day it may fall on.")
+
+    @model_validator(mode="after")
+    def _together(self):
+        if self.days and self.every != "week":
+            raise ValueError("`days` goes with every \"week\" only; for certain days of the week, use every \"week\" with `days`")
+        if self.count and self.until:
+            raise ValueError("give `count` or `until`, not both")
+        return self
 
 
 ADDRESS_BOOK_ONLY = ("Refuse, before anything is saved, attendees the address book doesn't have: "
@@ -741,6 +749,8 @@ def create_event(p: CreateEvent) -> dict[str, Any]:
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
+    if p.recurrence and p.recurrence.until and p.recurrence.until < p.start.date():
+        raise OutlookError("The recurrence's `until` is before the first day.")
     _check_files(p.attachments)
     return be.backend().create_event(p)
 
@@ -1376,6 +1386,61 @@ def _check_count(ids: list[str], confirmed: int | None, action: str) -> None:
             f"if they agree call again with confirmed_count {len(ids)}. Nothing was changed.")
 
 
+def check_run_now(inbox: int, confirmed: int | None, action: str) -> None:
+    """A rule run over the Inbox may take any part of it. Mail that came or went
+    since the user was asked does not make it another question."""
+    from ..errors import OutlookError
+    if inbox > confirm_over() and (confirmed is None or abs(inbox - confirmed) > 20):
+        raise OutlookError(
+            f"With run_now this rule would {action} every message that matches, out of the {inbox} now in the Inbox, so it "
+            f"needs the user's agreement: tell them, and if they agree call again with confirmed_count {inbox}. Without "
+            "run_now the rule handles only new mail. Nothing was changed.")
+
+
+def _step(s: Any, *tools: str) -> Any:
+    """A step's arguments when it runs one of `tools` for real and they are
+    right; the step itself reports what is wrong."""
+    if not isinstance(s, dict) or s.get("tool") not in tools:
+        return None
+    try:
+        p = TOOLS[s["tool"]].params.model_validate(s.get("params") or {})
+    except ValueError:
+        return None
+    return None if p.dry_run else p
+
+
+def check_steps(steps: list[Any]) -> int:
+    """One run of steps is one change: the messages its steps move or delete are
+    counted together, less those the user has agreed to. How many there are."""
+    from ..errors import OutlookError
+    seen: set[str] = set()
+    for s in steps:
+        p = _step(s, "outlook_move_messages", "outlook_delete_messages")
+        if p and p.confirmed_count != len(_unique(p.ids)):
+            seen.update(p.ids)
+    if seen and len(seen) > confirm_over():
+        raise OutlookError(
+            f"These steps would move or delete {len(seen)} messages in all, more than {confirm_over()} at once, so they need the "
+            "user's agreement. Run them with dry_run true, show the user the list, and if they agree give each step its own "
+            "confirmed_count (the number of its ids). Nothing was run.")
+    return len(seen)
+
+
+def folder_step(s: Any) -> dict[str, Any] | None:
+    """The dry run that says how much a step deleting a folder takes with it;
+    None for another step, or when the user agreed (the tool checks the number)."""
+    p = _step(s, "outlook_delete_folder")
+    return {"folder": p.folder, "dry_run": True} if p and p.confirmed_count is None else None
+
+
+def check_folder_step(folder: str, items: int, others: int) -> None:
+    from ..errors import OutlookError
+    if items and others and items + others > confirm_over() >= items:
+        raise OutlookError(
+            f"{folder!r} holds {items} messages, and this run of steps moves or deletes {others} more: more than {confirm_over()} in "
+            f"all, so it needs the user's agreement. If they agree, give this step confirmed_count {items}. The folder was not deleted.")
+
+
 class MarkRead(Params):
     ids: list[str] = Ids
     read: bool = Field(True, description="False marks them unread.")
@@ -1541,15 +1606,35 @@ def rename_folder(p: RenameFolder) -> dict[str, Any]:
     return be.backend().rename_folder(p.folder, p.name)
 
 
-class FolderPath(Params):
+class DeleteFolder(Params):
     folder: str
+    dry_run: bool = Field(False, description="Say how many messages and subfolders it holds and change nothing.")
+    confirmed_count: int | None = Field(None, description="Needed when the folder and its subfolders hold more messages than the confirmation "
+                                        "threshold (10 unless the server sets another): how many, after the user has agreed.")
 
 
-@tool("outlook_delete_folder", FolderPath, read_only=False)
-def delete_folder(p: FolderPath) -> dict[str, Any]:
+@tool("outlook_delete_folder", DeleteFolder, read_only=False)
+def delete_folder(p: DeleteFolder) -> dict[str, Any]:
     """Move a mail folder you made, with what is in it, to Deleted Items. Outlook's
-    own folders and folders already in Deleted Items are refused."""
-    return be.backend().delete_folder(p.folder)
+    own folders and folders already in Deleted Items are refused. One with more
+    than 10 messages in it (unless the server sets another number), those in its
+    subfolders counted, needs the user's agreement: tell them how many, then
+    pass confirmed_count."""
+    from ..errors import OutlookError
+    holds = be.backend().folder_contents(p.folder)
+    n, limit = holds["items"], confirm_over()
+    if p.dry_run:
+        out = {**holds, "dry_run": True, "would": "move to Deleted Items"}
+        if n > limit:
+            out["to_go_ahead"] = f"Tell the user and ask; if they agree, call again without dry_run and with confirmed_count {n}."
+        return out
+    if (n > limit or p.confirmed_count is not None) and p.confirmed_count != n:
+        got = "" if p.confirmed_count is None else f" (confirmed_count is {p.confirmed_count})"
+        raise OutlookError(
+            f"{holds['folder']!r} holds {n} messages{got}, those in its {holds['subfolders']} subfolder(s) counted. Deleting "
+            f"more than {limit} at once needs the user's agreement: tell them how many, and if they agree call again "
+            f"with confirmed_count {n}. Nothing was changed.")
+    return {**be.backend().delete_folder(p.folder), "items": n, "subfolders": holds["subfolders"]}
 
 
 # -- mailbox settings ------------------------------------------------------------------
@@ -1613,6 +1698,8 @@ class CreateRule(StoreOnly):
     stop: bool = Field(False, description="Stop processing more rules.")
     enabled: bool = True
     run_now: bool = Field(False, description="Also run it once on the Inbox as it is now.")
+    confirmed_count: int | None = Field(None, description="With run_now and move_to or delete, when the Inbox holds more messages than the "
+                                        "confirmation threshold (10 unless the server sets another): how many it holds, after the user has agreed.")
 
 
 @tool("outlook_create_rule", CreateRule, read_only=False)

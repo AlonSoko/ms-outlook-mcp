@@ -95,3 +95,75 @@ def test_save_attachment_needs_an_existing_absolute_folder(rec, tmp_path):
         call("outlook_save_attachment", {"id": "1", "index": 1, "directory": str(tmp_path / "nope")})
     call("outlook_save_attachment", {"id": "1", "index": 2, "directory": str(tmp_path)})
     assert rec.calls[-1] == ("1", 2, str(tmp_path), False)
+
+
+def saver(save, subject="Plan"):
+    """A backend whose message writes with `save(path)`."""
+    from ms_outlook_mcp.backend import win
+    b = object.__new__(win.WinBackend)
+    b._item = lambda id: type("Message", (), {"Subject": subject, "SaveAs": lambda _s, path, kind: save(path)})()
+    return lambda fmt="msg": b.save_message("1", str(b.where), fmt, True), b
+
+
+def names(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+@pytest.mark.parametrize("wrote, error", [("half", RuntimeError), ("", RuntimeError), ("", None)])
+def test_the_old_file_stays_when_the_new_one_fails(tmp_path, wrote, error):
+    old = tmp_path / "Plan.msg"
+    old.write_text("old")
+
+    def write(path):
+        assert path == str(old) and not old.exists() and len(names(tmp_path)) == 1  # moved aside
+        if wrote:
+            old.write_text(wrote)
+        if error:
+            raise error("The disk is full.")
+    save, b = saver(write)
+    b.where = tmp_path
+    with pytest.raises(error or OutlookError, match="disk is full" if error else "was not written.*as it was"):
+        save()
+    assert old.read_text() == "old" and names(tmp_path) == ["Plan.msg"]
+
+
+def test_a_new_file_takes_the_old_ones_place(tmp_path):
+    """An HTML file's pictures are in a folder named after it."""
+    def write(path):
+        folder = tmp_path / "Plan_files"
+        folder.mkdir(exist_ok=True)
+        for p in (tmp_path / "Plan.html", folder / "image001.png"):
+            p.write_text(text)
+        assert path == str(tmp_path / "Plan.html")
+    save, b = saver(write)
+    b.where = tmp_path
+    for text in ("one", "two"):
+        assert save("html") == {"path": str(tmp_path / "Plan.html"), "size": 3, "format": "html"}
+        assert (tmp_path / "Plan.html").read_text() == text and names(tmp_path) == ["Plan.html", "Plan_files"]
+
+
+def test_a_file_that_cant_be_replaced_is_left_alone(tmp_path, monkeypatch):
+    import os
+    from ms_outlook_mcp.backend import replacing
+    old = tmp_path / "a.pdf"
+    old.write_text("old")
+
+    def locked(a, b):
+        raise PermissionError(13, "The process cannot access the file")
+    with monkeypatch.context() as m:
+        m.setattr(os, "rename", locked)
+        with pytest.raises(OutlookError, match="as it was. Is it open in another program"), replacing(str(old)):
+            raise AssertionError("not reached")
+    old.chmod(0o444)
+    with pytest.raises(OutlookError, match="read-only"), replacing(str(old)):
+        raise AssertionError("not reached")
+    old.chmod(0o644)
+    (tmp_path / "b.pdf").mkdir()
+    with pytest.raises(OutlookError, match="is a folder"), replacing(str(tmp_path / "b.pdf")):
+        raise AssertionError("not reached")
+    assert old.read_text() == "old" and names(tmp_path) == ["a.pdf", "b.pdf"]
+    # The half-written new file is held by something: the old one is not lost.
+    monkeypatch.setattr(os, "replace", locked)
+    with pytest.raises(OutlookError, match=r"boom.*The file that was there is now .*a \(old \w{6}\)\.pdf"), replacing(str(old)):
+        raise RuntimeError("boom")
+    assert [p.read_text() for p in tmp_path.glob("a (old*")] == ["old"]

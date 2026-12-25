@@ -37,7 +37,7 @@ from . import __version__
 from .errors import OutlookError, unexpected
 from .extract import Picture
 from .late import Caller
-from .tools import TOOLS, Params, call
+from .tools import TOOLS, Params, call, check_folder_step, check_steps, folder_step
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -78,7 +78,8 @@ them from Outlook.
 7. Moving or deleting many messages: run outlook_move_messages or
    outlook_delete_messages with dry_run first, show the user what would go,
    and only with their yes call again with confirmed_count. More than 10 at
-   once is refused without it.
+   once is refused without it, also split over the steps of one run, in a
+   folder you delete, or by a rule with run_now.
 
 ## Calendar, people, settings
 
@@ -173,6 +174,19 @@ def refuse_unknown(what: str, given: dict[str, Any], known: Any) -> None:
     raise ToolError(said)
 
 
+def inlined(node: Any, defs: dict[str, Any]) -> Any:
+    """A schema with what its "$ref"s name put in their place: `arguments` leaves
+    the definitions out, and a caller would have to guess them."""
+    if isinstance(node, list):
+        return [inlined(x, defs) for x in node]
+    if not isinstance(node, dict):
+        return node
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        node = {**defs[ref.rsplit("/", 1)[1]], **{k: v for k, v in node.items() if k != "$ref"}}
+    return {k: inlined(v, defs) for k, v in node.items()}
+
+
 def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
     chosen = sorted(TOOLS) if not names else names
     out = []
@@ -184,7 +198,7 @@ def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
                                  "description": " ".join(t.description.split())}
         if names:
             schema = t.params.model_json_schema()
-            entry["arguments"] = schema.get("properties", {})
+            entry["arguments"] = inlined(schema.get("properties", {}), schema.get("$defs", {}))
             if schema.get("required"):
                 entry["required"] = schema["required"]
         out.append(entry)
@@ -247,7 +261,12 @@ def build(mode: str | None = None) -> Server:
         """Run several Outlook tools in order: steps = [{"tool": name, "params": {...}}].
         Each step's result or error is returned; with stop_on_error the first
         error ends the run, and so does a step that could not do all its items
-        (`failed` in its result)."""
+        (`failed` in its result). Moves and deletes are counted together: more
+        than 10 messages in all need the user's agreement, as in one step."""
+        try:
+            counted = check_steps(steps)
+        except OutlookError as exc:
+            raise ToolError(str(exc)) from None
         results, caller = [], Caller()
         for i, step in enumerate(steps):
             name = step.get("tool") if isinstance(step, dict) else None
@@ -258,6 +277,14 @@ def build(mode: str | None = None) -> Server:
                 continue
             try:
                 refuse_unknown("a step", step, ("tool", "params"))
+                look = folder_step(step)
+                if look:
+                    holds = await run_tool(name, look, caller=caller)
+                    try:
+                        check_folder_step(holds["folder"], holds["items"], counted)
+                    except OutlookError as exc:
+                        raise ToolError(str(exc)) from None
+                    counted += holds["items"]
                 result = await run_tool(name, step.get("params"), pictures=False, caller=caller)
                 results.append({"step": i, "tool": name, "result": result})
                 if stop_on_error and isinstance(result, dict) and result.get("failed"):

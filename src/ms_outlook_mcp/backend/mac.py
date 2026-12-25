@@ -459,7 +459,7 @@ class MacBackend:
                         event: bool = False) -> dict[str, Any]:
         import os
         import mactypes
-        from . import target_path
+        from . import replacing, target_path
         m = self._event(id) if event else self._message(id)
         atts = m.attachments.get()
         if index > len(atts):
@@ -467,12 +467,11 @@ class MacBackend:
                                f"there is no number {index}.")
         a = atts[index - 1]
         path = target_path(directory, a.name.get(), overwrite)
-        if overwrite and os.path.exists(path):
-            os.remove(path)
-        a.save(in_=mactypes.File(path))
-        if not os.path.exists(path):
-            raise OutlookError(f"Outlook did not write {path}. If Outlook asked for access to the "
-                               "folder, allow it and try again.")
+        with replacing(path):
+            a.save(in_=mactypes.File(path))
+            if not os.path.exists(path):
+                raise OutlookError(f"Outlook did not write {path}. If Outlook asked for access to the "
+                                   "folder, allow it and try again.")
         return {"path": path, "size": os.path.getsize(path)}
 
     def message_file_text(self, path: str) -> str:
@@ -483,42 +482,43 @@ class MacBackend:
         import os
         import subprocess
         import tempfile
-        from . import printable_html, printable_text, target_path
+        from . import printable_html, printable_text, replacing, target_path
         if fmt == "msg":
             raise OutlookError(".msg is Outlook for Windows' format; on the Mac save as eml.")
         m = self._message(id)
         subject = m.subject.get()
         subject = subject if isinstance(subject, str) and subject.strip() else "message"
         path = target_path(directory, f"{subject}.{fmt}", overwrite)
-        if fmt == "eml":
-            source = m.source.get()
-            if not isinstance(source, str) or not source.strip():
-                raise OutlookError("Outlook has no source for this message (a draft not saved to "
-                                   "the server yet?); save it as html or pdf.")
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(source.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n"))
-        elif fmt == "txt":
-            info = self.get_message(id, "text", 10_000_000)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(printable_text(info, info.get("body")))
-        else:
-            info = self.get_message(id, "html", 10_000_000)
-            page = printable_html(info, info.get("body"))
-            if fmt == "html":
+        with replacing(path):
+            if fmt == "eml":
+                source = m.source.get()
+                if not isinstance(source, str) or not source.strip():
+                    raise OutlookError("Outlook has no source for this message (a draft not saved to "
+                                       "the server yet?); save it as html or pdf.")
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(source.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n"))
+            elif fmt == "txt":
+                info = self.get_message(id, "text", 10_000_000)
                 with open(path, "w", encoding="utf-8") as f:
-                    f.write(page)
+                    f.write(printable_text(info, info.get("body")))
             else:
-                with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as tmp:
-                    src, script = os.path.join(tmp, "message.html"), os.path.join(tmp, "pdf.js")
-                    with open(src, "w", encoding="utf-8") as f:
+                info = self.get_message(id, "html", 10_000_000)
+                page = printable_html(info, info.get("body"))
+                if fmt == "html":
+                    with open(path, "w", encoding="utf-8") as f:
                         f.write(page)
-                    with open(script, "w", encoding="utf-8") as f:
-                        f.write(HTML_TO_PDF)
-                    done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", script, src, path],
-                                          capture_output=True, timeout=60)
-                    if done.returncode != 0 or not os.path.exists(path):
-                        raise OutlookError("macOS could not make the PDF: "
-                                           + done.stderr.decode(errors="replace").strip()[-300:])
+                else:
+                    with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as tmp:
+                        src, script = os.path.join(tmp, "message.html"), os.path.join(tmp, "pdf.js")
+                        with open(src, "w", encoding="utf-8") as f:
+                            f.write(page)
+                        with open(script, "w", encoding="utf-8") as f:
+                            f.write(HTML_TO_PDF)
+                        done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", script, src, path],
+                                              capture_output=True, timeout=60)
+                        if done.returncode != 0 or not os.path.exists(path):
+                            raise OutlookError("macOS could not make the PDF: "
+                                               + done.stderr.decode(errors="replace").strip()[-300:])
         return {"path": path, "size": os.path.getsize(path), "format": fmt}
 
     # -- writing mail -----------------------------------------------------
@@ -1712,13 +1712,33 @@ class MacBackend:
         f.name.set(name)
         return {"renamed": old, "now": self._folder_path(f)}
 
-    def delete_folder(self, folder) -> dict[str, Any]:
-        import appscript
+    def _deletable(self, folder):
         acct, f = self._mail_folder(folder)
         self._check_not_special(acct, f, "deleted")
         if self._in_deleted(f):
             raise OutlookError("That folder is already in Deleted Items: deleting it again is "
                                "permanent, which is left to you in Outlook.")
+        return acct, f
+
+    def folder_contents(self, folder) -> dict[str, Any]:
+        """How much a folder that may be deleted holds, its subfolders included."""
+        import appscript
+        _, f = self._deletable(folder)
+        items, inside, left = 0, 0, [f]
+        while left:
+            x = left.pop()
+            try:
+                items += x.count(each=appscript.k.message)
+                more = list(x.mail_folders.get() or [])
+            except Exception as exc:  # noqa: BLE001
+                raise OutlookError(f"Outlook can't say how much is in {self._folder_path(x)!r}, so nothing was deleted: {exc}") from None
+            left += more
+            inside += len(more)
+        return {"folder": self._folder_path(f), "items": items, "subfolders": inside}
+
+    def delete_folder(self, folder) -> dict[str, Any]:
+        import appscript
+        acct, f = self._deletable(folder)
         path, count = self._folder_path(f), f.count(each=appscript.k.message)
         # A plain `delete` of a folder is permanent on the Mac (no undo);
         # moving it into Deleted Items keeps it recoverable, as on Windows.

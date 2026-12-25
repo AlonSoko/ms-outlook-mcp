@@ -358,3 +358,29 @@ def test_find_time_asks_from_the_quarter_hour_and_times_may_have_a_zone(monkeypa
         assert s.tzinfo is None and s == D(2027, 5, 3, 10, tzinfo=UTC).astimezone().replace(tzinfo=None) and e - s == dt.timedelta(hours=2)
     finally:
         be.worker().stop()
+
+
+@pytest.mark.parametrize("given, expected", [
+    ({"every": "year", "interval": 2}, {"RecurrenceType": 5, "Interval": 24, "DayOfMonth": 3, "MonthOfYear": 5, "NoEndDate": True}),
+    ({"every": "year"}, {"RecurrenceType": 5, "Interval": 12, "DayOfMonth": 3, "MonthOfYear": 5, "NoEndDate": True}),
+    ({"every": "week", "days": ["mon", "fri"], "interval": 2, "count": 4}, {"RecurrenceType": 1, "DayOfWeekMask": 34, "Interval": 2, "Occurrences": 4}),
+    ({"every": "week", "days": ["mon", "mon"]}, {"RecurrenceType": 1, "DayOfWeekMask": 2, "Interval": 1, "NoEndDate": True}),
+    ({"every": "day", "interval": 3}, {"RecurrenceType": 0, "Interval": 3, "NoEndDate": True}),
+])
+def test_a_series_repeats_as_asked(given, expected):
+    from ms_outlook_mcp.tools import Recurrence
+    pattern = type("P", (), {})()
+    WinBackend._recur(type("A", (), {"GetRecurrencePattern": lambda s: pattern})(), Recurrence(**given), D(2027, 5, 3, 9))
+    assert vars(pattern) == expected
+
+
+@pytest.mark.parametrize("given, words", [
+    ({"every": "day", "days": ["mon"]}, "every \"week\" only"),
+    ({"every": "month", "days": ["mon"]}, "every \"week\" only"),
+    ({"every": "week", "count": 3, "until": "2027-06-01"}, "not both"),
+])
+def test_repeats_outlook_would_drop_are_refused(given, words):
+    from pydantic import ValidationError
+    from ms_outlook_mcp.tools import Recurrence
+    with pytest.raises(ValidationError, match=words):
+        Recurrence(**given)
