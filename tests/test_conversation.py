@@ -32,7 +32,43 @@ def test_topic_drops_reply_and_forward_prefixes(subject, expected):
     ("Sure\rFrom: Ana Ruiz <ana@x.com>\rDate: Thursday, 17 December 2026 at 8:38\rTo: Ben\r", "Sure", True),
     ("תודה\n\nמאת: Ana <a@x.com>\nנשלח: יום חמישי 17 דצמבר 2026 08:38\nאל: Ben\nנושא: hi\n", "תודה", True),
     ("Note: this is fine.\nTime: 10:30\nok", "Note: this is fine.\nTime: 10:30\nok", False),
+    ("Yes.\n\n---------- Forwarded message ---------\nVon: Ana <ana@x.com>\nDate: x", "Yes.", True),
+    ("Ja\n\nVon: Ruiz, Ana\nGesendet: Donnerstag, 17. Dezember 2026 08:38\nAn: Ben\nBetreff: hi", "Ja", True),
+    ("Joo\n\nLähettäjä: Ana [mailto:ana@x.com]\nAika: 17.12.2026 8.38\nKenelle: Ben\nAihe: hi", "Joo", True),
+    ("תודה\n\n-----הודעה מקורית-----\n\u200fמאת: Ana\nx", "תודה", True),
+    ("תודה\n\n\u200fמאת:\u200f Ana Ruiz\n\u200fנשלח: יום חמישי 17 דצמבר 2026 08:38\n\u200fאל: Ben\n\u200fנושא: hi", "תודה", True),
+    ("好\n\n发件人： Ana\n发送时间： 2026年12月17日 8:38\n收件人： Ben\n主题： hi", "好", True),
+    ("Ок\n\n-----Непозната дума-----\nОт: Ана\nИзпратено: x", "Ок", True),  # Outlook's line, a word not in the list
+    ("OK\n\nFrom: Ana Ruiz\nSent: Thursday, December 17, 2026 8:38 AM\nTo: " + ";\n".join(f"Person {n}, A" for n in range(30))
+     + "\nCc: Dan <dan@x.com>;\n Eli Levi\nSubject: hi", "OK", True),
+    ("Thanks\n\nBegin forwarded message:\n\nFrom: Ana <a@x.com>\nSubject: hi\nDate: 17 December 2026 at 8:38\nTo: Ben", "Thanks", True),
+    ("OK\n\nFrom: Ana Ruiz\nSent: 12/17/26 8:38 AM\nTo: Ben\nSubject: hi", "OK", True),
+    ("OK\n\nFrom: Ana Ruiz\nTo: Ben\nDate: 17 December, 8:38\nSubject:", "OK", True),
+    ("OK\n\n**From:** Ana\n**Sent:** Thursday, December 17, 2026 8:38 AM\n**To:** Ben; Dan;\n Chen Wei; Eli\n**Subject:** hi", "OK", True),
+    ("D'accord\n\nDe\u00a0: Ana Ruiz\nEnvoyé\u00a0: 17 décembre 2026 8 h 38\nÀ\u00a0: Ben\nObjet\u00a0: hi", "D'accord", True),
+    ("Thanks\n\n-------- Original Message --------\nSubject: Re: plan\nDate: Thu, 17 Dec 2026 08:38:00 +0200\n"
+     "From: Ana <ana@x.com>\nTo: Ben\n\nx", "Thanks", True),  # Thunderbird
+    ("Da\n________________________________\nExpeditor: Ana Ruiz\nx", "Da", True),
+    ("ตกลง\n\nผู้ส่ง: Ana\nส่งเมื่อ: 17 ธันวาคม 2026 08:38\nถึง: Ben\nเรื่อง: hi", "ตกลง", True),
     ("", "", False),
+    # The message's own text, not a quote:
+    *((x, x, False) for x in (
+        "Let's meet.\nDate: 17 December 2026\nTime: 10:30\nPlace: Room 2\nSee you",
+        "Contact: ben@x.com\nPhone: 555 0100\nHours: 9:00 to 17:00\nBye",
+        "Hi\n--- Notes ---\nBuy milk",
+        "See you there.\nOrganizer: Ben <ben@x.com>\nWhen: 17 Dec 10:30\nWhere: Room 2",
+        "See you there.\nOrganizer: ben@x.com\nWhen: 17 Dec 2026 10:30\nWhere: Room 2\nAgenda: budget",
+        "See you.\n-----Agenda-----\nTime: 10:30\nRoom: 2\nHost: Ben\nTopic: budget 2026",
+        "Join us\n________________________________\nMeeting ID: 123 456\nPasscode: 2026",
+        "Flight\nFrom: Tel Aviv\nDate: 17 Dec 2026 10:30\nTo: Paris\nConfirmed",
+        "Rates\nFrom: 17 Dec\nTo: 24 Dec\nPrice: 1,200 for 2026",
+        "Flight details\nFrom: Tel Aviv\nTo: Paris\nDate: 17 Dec 2026 10:30\nConfirmed",
+        "Hi\n-- Route --\nFrom: A\nTo: B\nSeat: 12",
+        "Hi\n--- People ---\nHost: Ben <ben@x.com>\nRoom: 2",
+        "Hi\n-------- Agenda --------\nTime: 10:30\nRoom: 2\nHost: Ben",
+        "Join us\n________________________________\nMicrosoft Teams meeting\nMeeting ID: 123 456",
+        "From: the whole team\nThank you!",
+    )),
 ])
 def test_new_text_cuts_the_quoted_message(body, new, cut):
     assert new_text(body) == (new, cut)

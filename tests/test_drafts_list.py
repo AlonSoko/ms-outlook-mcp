@@ -81,6 +81,29 @@ def test_empty_values_and_failed_rows(box):
     assert out["made"] == 2 and out["failed"] == [{"row": 2, "error": "Outlook reported: RuntimeError: boom"}]
 
 
+def test_a_comma_in_a_name_does_not_make_two_recipients():
+    from ms_outlook_mcp.tools import _addresses
+    assert _addresses("Cohen, Ben <ben@x.com>") == ["Cohen, Ben <ben@x.com>"]
+    assert _addresses('"Cohen, Ben" <ben@x.com>, dan@x.com ,Ruiz, Ana <ana@x.com>;') == \
+        ['"Cohen, Ben" <ben@x.com>', "dan@x.com", "Ruiz, Ana <ana@x.com>"]
+    assert _addresses("a@x.com,b@x.com; c@x.com") == ["a@x.com", "b@x.com", "c@x.com"]
+    assert _addresses("Ana Ruiz; Ben Cohen") == ["Ana Ruiz", "Ben Cohen"]
+    assert _addresses("Garcia Lopez, Ana Maria <ana@x.com>, Dan Levi") == ["Garcia Lopez, Ana Maria <ana@x.com>", "Dan Levi"]
+    assert _addresses("Garcia Lopez, Ana Maria") == ["Garcia Lopez, Ana Maria"]
+    assert _addresses("Ana Ruiz, ben@x.com") == ["Ana Ruiz", "ben@x.com"]
+    assert _addresses('"Garcia Lopez, Ana Maria" <ana@x.com>') == ['"Garcia Lopez, Ana Maria" <ana@x.com>']
+    assert _addresses("Cohen, Ben") == ["Cohen, Ben"] and _addresses(" ; ") == []
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_names_with_a_comma_are_pointed_out(box, preview):
+    out = call("outlook_create_drafts", {"subject": "s", "body": "b", "preview": preview,
+                                          "rows": [{"to": "dan@x.com"}, {"to": "Ana, Ben; Cohen, Ben <ben@x.com>"}]})
+    assert out["taken_as_one_person"] == [{"row": 2, "to": "Ana, Ben"}] and "';'" in out["taken_as_one_person_note"]
+    out = call("outlook_create_drafts", {"subject": "s", "body": "b", "preview": preview, "rows": [{"to": "dan@x.com"}]})
+    assert "taken_as_one_person" not in out
+
+
 def test_csv_and_excel_lists(box, tmp_path):
     (tmp_path / "l.csv").write_text("Email;First name\nana@x.com;Ana\n;\nben@x.com;Ben\n", encoding="utf-8")
     out = call("outlook_create_drafts", {"subject": "s", "body": "Hi {{first name}}", "to_column": "Email",

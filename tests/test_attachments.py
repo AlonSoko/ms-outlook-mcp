@@ -149,6 +149,78 @@ def test_text_encodings(tmp_path):
     assert extract.read(str(tmp_path / "c.md"))["text"] == "# hi"
 
 
+def test_text_in_a_windows_code_page(tmp_path, monkeypatch):
+    from ms_outlook_mcp import extract as x
+    monkeypatch.setattr(x, "_own_page", lambda: 0)
+    for text, page in (("שם;סכום\nדנה כהן;1,200\n", "cp1255"), ("Total: 5 שקלים לפני 25/12 עם מע\"מ", "cp1255"),
+                       ("Müller,Straße,naïve,à côté", "cp1252"), ("Señor Peña, año", "cp1252"), ("“quote” – 5 €", "cp1252")):
+        (tmp_path / "a.csv").write_bytes(text.encode(page))
+        assert x.read(str(tmp_path / "a.csv"))["text"] == text
+    (tmp_path / "a.html").write_bytes('<meta charset="windows-1251"><p>Привет</p>'.encode("cp1251"))
+    assert x.read(str(tmp_path / "a.html"))["text"] == "Привет"
+    (tmp_path / "b.html").write_bytes('<meta charset="iso-8859-8-i"><p>שלום לכם</p>'.encode("iso8859_8"))
+    assert x.read(str(tmp_path / "b.html"))["text"] == "שלום לכם"
+    (tmp_path / "d.html").write_bytes('<meta charset="koi8-r"><p>Привет</p>'.encode("koi8_r"))
+    assert x.read(str(tmp_path / "d.html"))["text"] == "Привет"
+    for name, page, text in (("gb2312", "gb18030", "朱镕基 €5"), ("shift_jis", "cp932", "髙島屋 ①"), ("euc-kr", "cp949", "똠방각하"),
+                             ("latin-1", "cp1252", "“5 €”"), ("big5", "cp950", "€5 台北"), ("iso-8859-9", "cp1254", "“İş”")):
+        (tmp_path / "w.html").write_bytes(f'<meta charset="{name}"><p>{text}</p>'.encode(page))
+        assert x.read(str(tmp_path / "w.html"))["text"] == text
+    (tmp_path / "k.html").write_bytes('<meta charset="ks_c_5601-1987"><p>한국어</p>'.encode("cp949"))
+    assert x.read(str(tmp_path / "k.html"))["text"] == "한국어"
+    (tmp_path / "s.html").write_bytes('<meta charset="x-sjis"><p>日本</p>'.encode("cp932"))
+    assert x.read(str(tmp_path / "s.html"))["text"] == "日本"
+    (tmp_path / "e.html").write_bytes('<meta charset="iso-8859-1"><p>“5 €”</p>'.encode("cp1252"))
+    assert x.read(str(tmp_path / "e.html"))["text"] == "“5 €”"
+    (tmp_path / "f.html").write_bytes('<script>charset=unicode_escape</script><p>“5 €”</p>'.encode("cp1252"))
+    assert x.read(str(tmp_path / "f.html"))["text"].strip() == "“5 €”"
+    monkeypatch.setattr(x, "_own_page", lambda: 1251)
+    for text, page in (("Имя;Город\nАнна;Москва, Excel", "cp1251"), ("Müller,Straße", "cp1252"), ("Name,Año\nPeña,3", "cp1252")):
+        (tmp_path / "r.csv").write_bytes(text.encode(page))
+        assert x.read(str(tmp_path / "r.csv"))["text"] == text
+    for own, texts in {932: ["名前,東京 テスト", "Excelの名前,A社"], 936: ["姓名,城市\n王伟,北京 Excel"], 950: ["姓名,城市\n王偉,台北"],
+                       949: ["이름,도시\n김민수,서울"], 1253: ["Όνομα,Αθήνα"], 1256: ["الاسم,القاهرة"], 874: ["ชื่อ,กรุงเทพ"]}.items():
+        monkeypatch.setattr(x, "_own_page", lambda own=own: own)
+        for text, page in [(t, f"cp{own}") for t in texts] + [("Año,España", "cp1252"), ("Müller,Straße\nJosé,à côté", "cp1252")]:
+            (tmp_path / "j.csv").write_bytes(text.encode(page))
+            assert x.read(str(tmp_path / "j.csv"))["text"] == text, own
+    monkeypatch.setattr(x, "_own_page", lambda: 1250)
+    (tmp_path / "p.csv").write_bytes("Imię;Łódź".encode("cp1250"))
+    assert x.read(str(tmp_path / "p.csv"))["text"] == "Imię;Łódź"
+    monkeypatch.setattr(x, "_own_page", lambda: 0)
+    (tmp_path / "c.html").write_bytes('<meta charset="utf-8"><p>שלום לכם</p>'.encode("cp1255"))  # not what it says
+    assert x.read(str(tmp_path / "c.html"))["text"] == "שלום לכם"
+
+
+def test_excel_dates_times_and_percentages(tmp_path):
+    from ms_outlook_mcp.extract import _number, _shown_as
+    for code, shown in (("General", ""), ("#,##0.00", ""), ("0.0%", "percent"), ("dd/mm/yyyy", "date"), ("mmmm", "date"),
+                        ("[$-40D]d mmmm yyyy;@", "date"), ("h:mm AM/PM", "time"), ("dd/mm/yy hh:mm", "date time"),
+                        ("mm:ss", "minutes"), ("h:mm:ss", "time"), ("[h]:mm", "elapsed"), ("[mm]:ss", "elapsed minutes"), ("[ss]", "elapsed seconds"), ("#,##0 usd", ""), ("0.0 km", ""), ("mm:ss.0", "minutes"), ('0 "days"', ""), ("[Red]-0", ""), ('"a;b" dd/mm/yyyy', "date"), ('[<=0]"n/a";dd/mm/yyyy', "date"), ("#,##0\\ \\d", ""),
+                        ('_("$"* #,##0_)', "")):
+        assert _shown_as(code) == shown, code
+    for text, shown, out in (("46381", "date", "2026-12-25"), ("46381.604166666664", "date time", "2026-12-25 14:30"),
+                             ("0.60416666666666663", "time", "14:30"), ("46381.604166666664", "time", "14:30"),
+                             ("1.5", "elapsed", "36:00"), ("0.125", "percent", "12.5%"), ("0.07", "percent", "7%"),
+                             ("1", "date", "1900-01-01"), ("46381", "", "46381"), ("-3", "date", "-3"), ("9e9", "date", "9e9")):
+        assert _number(text, shown, False) == out
+    assert _number(str(200 / 86400), "minutes", False) == "03:20" and _number(str(3800 / 86400), "minutes", False) == "01:03:20"
+    assert _number("0.5", "date time", False) == "12:00" and _number("0.5", "date", False) == "0.5" and _number("0.5", "elapsed seconds", False) == "43200" and _number("0", "time", False) == "00:00"
+    assert _number("0.0625", "elapsed minutes", False) == "90:00" and _number("46381.999999", "date", False) == "2026-12-25"
+    assert _number("nan", "date", False) == "nan" and _number("inf", "percent", False) == "inf"
+    assert _number("44919", "date", True) == "2026-12-25"
+    path = xlsx(tmp_path / "d.xlsx")
+    styles = (f'<styleSheet {S}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>'
+              '<cellStyleXfs count="1"><xf numFmtId="9"/></cellStyleXfs>'
+              '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="10"/></cellXfs></styleSheet>')
+    sheet = (f'<worksheet {S}><sheetData><row r="1"><c r="A1" s="1"><v>46381</v></c><c r="B1" s="2"><v>46381.75</v></c>'
+             '<c r="C1" s="3"><v>0.5</v></c><c r="D1"><v>46381</v></c><c r="E1" s="0" t="str"><v>x</v></c></row></sheetData></worksheet>')
+    with zipfile.ZipFile(path) as z:
+        parts = {n: z.read(n).decode() for n in z.namelist()}
+    make_zip(path, {**parts, "xl/styles.xml": styles, "xl/worksheets/sheet1.xml": sheet})
+    assert "2026-12-25\t2026-12-25 18:00\t50%\t46381\tx" in extract.read(path)["text"]
+
+
 def test_html_and_rtf(tmp_path):
     (tmp_path / "a.html").write_text(
         "<html><head><style>p{}</style><title>t</title></head><body><p>One&nbsp;two</p>"
