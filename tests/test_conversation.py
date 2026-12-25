@@ -45,6 +45,7 @@ def test_topic_drops_reply_and_forward_prefixes(subject, expected):
     ("OK\n\nFrom: Ana Ruiz\nSent: 12/17/26 8:38 AM\nTo: Ben\nSubject: hi", "OK", True),
     ("OK\n\nFrom: Ana Ruiz\nTo: Ben\nDate: 17 December, 8:38\nSubject:", "OK", True),
     ("OK\n\n**From:** Ana\n**Sent:** Thursday, December 17, 2026 8:38 AM\n**To:** Ben; Dan;\n Chen Wei; Eli\n**Subject:** hi", "OK", True),
+    ("Oui\n\n-----Message d\u2019origine-----\nx", "Oui", True),
     ("D'accord\n\nDe\u00a0: Ana Ruiz\nEnvoyé\u00a0: 17 décembre 2026 8 h 38\nÀ\u00a0: Ben\nObjet\u00a0: hi", "D'accord", True),
     ("Thanks\n\n-------- Original Message --------\nSubject: Re: plan\nDate: Thu, 17 Dec 2026 08:38:00 +0200\n"
      "From: Ana <ana@x.com>\nTo: Ben\n\nx", "Thanks", True),  # Thunderbird

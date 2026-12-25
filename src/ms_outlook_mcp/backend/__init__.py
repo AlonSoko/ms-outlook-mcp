@@ -345,6 +345,7 @@ _LEAD_IN = {"begin forwarded message:", "anfang der weitergeleiteten nachricht:"
             "inicio del mensaje reenviado:", "inizio messaggio inoltrato:", "início da mensagem reencaminhada:",
             "begin doorgestuurd bericht:", "начало переадресованного сообщения:", "תחילת ההודעה שהועברה:"}
 _DIRECTION_MARKS = dict.fromkeys([0x200E, 0x200F, 0x061C, *range(0x202A, 0x202F), *range(0x2066, 0x206A)])
+_PLAIN = {**_DIRECTION_MARKS, 0x2019: "'", 0xA0: " ", 0xFF1A: ":"}  # as the lists above are written
 
 
 def _sender_line(line: str, words: set[str] = _FROM) -> bool:
@@ -394,7 +395,7 @@ def new_text(body: str | None) -> tuple[str, bool]:
     import re
     text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
     whole = text.split("\n")
-    lines = [x.translate(_DIRECTION_MARKS).replace("：", ":") for x in whole]  # Hebrew and Arabic mail has the marks
+    lines = [x.translate(_PLAIN) for x in whole]  # Hebrew and Arabic mail has the marks
     for i, line in enumerate(lines):
         st = line.strip()
         dashes = re.fullmatch(r"-{2,}\s*([^-]{3,40}?)\s*-{2,}", st)
@@ -406,7 +407,7 @@ def new_text(body: str | None) -> tuple[str, bool]:
             quote = _sender_line(next((x for x in lines[i + 1:i + 14] if x.strip()), ""))
         if quote:
             above = [k for k in range(i) if lines[k].strip()][-1:]
-            if above and lines[above[0]].strip().casefold().replace("\u00a0", " ") in _LEAD_IN:
+            if above and lines[above[0]].strip().casefold() in _LEAD_IN:
                 i = above[0]
             return "\n".join(whole[:i]).rstrip(), True
     return text.rstrip(), False
