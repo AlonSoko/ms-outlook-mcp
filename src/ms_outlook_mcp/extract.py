@@ -299,11 +299,42 @@ def _xlsx(path: str) -> dict[str, Any]:
     return {"kind": "excel", "sheets": [n for n, _ in sheets], "text": "\n\n".join(parts)}
 
 
+def _csv_rows(text: str, delimiter: str):
+    """The rows of a CSV text. Only " quotes a value: an apostrophe is a letter
+    of a name (O'Brien, ג'ורג') and must not join the rows between two of them."""
+    import csv
+    import io
+    return csv.reader(io.StringIO(text), delimiter=delimiter, quotechar='"', skipinitialspace=True)
+
+
+def _delimiter(text: str) -> str:
+    """What separates the columns: of tab, ";" and ",", the one that leaves
+    addresses whole ("Hans;hans@example.com" is two values), then the one that
+    gives the rows as many values as there are column names; then one with no
+    space after it in the names ("Note; Remark"); then tab before ";" before ",":
+    a ";" file with a "1,50" in each row is common, the other way round is not. For one column, a character no list has:
+    "Cohen, Ben" is one value there."""
+    import csv
+    from itertools import islice
+    best: tuple = ()
+    for order, d in enumerate((",", ";", "\t")):
+        try:
+            rows = [r for r in islice(_csv_rows(text, d), 50) if any(c.strip() for c in r)]
+        except csv.Error:  # another one's quoted text, cut in the middle
+            continue
+        if not rows or len(rows[0]) < 2:
+            continue
+        mails = [c for r in rows[1:] for c in r if "@" in c]
+        whole = sum("<" in c or all("@" in x for x in re.split("[;,\t]", c) if x.strip()) for c in mails) / len(mails) if mails else 1
+        tight = d + " " not in text.lstrip().split("\n", 1)[0]
+        best = max(best, (whole, sum(len(r) == len(rows[0]) for r in rows) / len(rows), tight, order, d))
+    return best[-1] if best else "\x1f"
+
+
 def table(path: str) -> list[dict[str, str]]:
     """Rows of a CSV file or of an Excel workbook's first sheet, as
     {column: value}, the first row giving the column names."""
     import csv
-    import io
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
         sheets = _sheets(path)
@@ -311,10 +342,13 @@ def table(path: str) -> list[dict[str, str]]:
     elif ext in (".csv", ".tsv", ".txt"):
         text = _decode(_bytes(path))
         try:
-            dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel_tab if ext == ".tsv" else csv.excel
-        rows = [r for r in csv.reader(io.StringIO(text), dialect) if any(c.strip() for c in r)]
+            rows = [r for r in _csv_rows(text, _delimiter(text)) if any(c.strip() for c in r)]
+        except csv.Error as exc:
+            raise OutlookError(f"The list could not be read as a CSV file: {exc}.") from None
+        for r in rows:
+            if any(c.strip() for c in r[len(rows[0]):]):
+                raise OutlookError(f"A row of the list has more values than the first row has column names: {r[:6]}. A value with "
+                                   "the separator in it needs double quotes (\"Cohen, Ben\"), and the column names must be the first row.")
     else:
         raise OutlookError("The list must be a CSV file or an Excel workbook (.xlsx), with the "
                            "column names in the first row.")

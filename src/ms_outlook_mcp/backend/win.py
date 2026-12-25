@@ -2251,13 +2251,28 @@ class WinBackend:
         except Exception:  # noqa: BLE001
             return ""
 
+    @staticmethod
+    def _other_name(entry, q: str) -> str | None:
+        """What Outlook found an entry by, when its name and address don't say: an
+        older address or the alias. It also looks at the office, which is no name."""
+        if "@" in q:
+            return "by another address"
+        for kind in ("GetExchangeUser", "GetExchangeDistributionList"):
+            try:
+                if q and str(getattr(entry, kind)().Alias).casefold().startswith(q):
+                    return "by the alias"
+            except Exception:  # noqa: BLE001 - not of that kind, or not on Exchange
+                continue
+        return None
+
     def find_people(self, query: str, limit: int, account: str | None = None,
                     match: str = "auto") -> dict[str, Any]:
         import time
+        from . import Matches, how_well
         ns = self.session()
         q = query.strip().casefold()
         by_address = q.isascii() and not any(c.isspace() for c in q)
-        found: list[dict[str, Any]] = []
+        found = Matches(query, limit, any_match=match == "anywhere")
         seen: set[str] = set()
         searched: list[str] = []
         incomplete = False
@@ -2273,11 +2288,9 @@ class WinBackend:
                 except Exception:  # noqa: BLE001
                     k = ""
                 k = k or "|".join(str(person.get(f) or "") for f in ("name", "kind", "contact_id")).casefold()
-            if k in seen or len(found) >= limit:
-                return
-            seen.add(k)
             person["source"] = source
-            found.append(person)
+            if k not in seen and found.add(person):
+                seen.add(k)
 
         def hit(*texts) -> bool:
             return any(isinstance(t, str) and q in t.casefold() for t in texts)
@@ -2287,7 +2300,7 @@ class WinBackend:
         searched.append(what)
         if recent is not None:
             for r in recent:
-                if len(found) >= limit:
+                if found.full:
                     break
                 if hit(r["name"], r.get("email")):
                     add(self._recent_summary(ns, r), "recent recipients")
@@ -2295,7 +2308,11 @@ class WinBackend:
         try:
             r = ns.CreateRecipient(query)
             if r.Resolve():  # an address, an alias, or a name only one entry matches
-                add(self._entry_summary(r.AddressEntry), "address book", r.AddressEntry)
+                person = self._entry_summary(r.AddressEntry)
+                how = self._other_name(r.AddressEntry, q) if how_well(query, person) > 2 else None
+                if how:
+                    person["matched"] = how
+                add(person, "address book", r.AddressEntry)
         except Exception:  # noqa: BLE001 - not resolved: the searches below still run
             pass
 
@@ -2315,9 +2332,9 @@ class WinBackend:
             ran = []
             for which in passes:
                 ran.append(which)
-                before = len(found)
+                matched, before = False, found.good
                 for i in range(1, n + 1):
-                    if len(found) >= limit:
+                    if found.full:
                         break
                     if time.monotonic() - t0 > GAL_SCAN_SECONDS:
                         incomplete = True
@@ -2327,13 +2344,14 @@ class WinBackend:
                     try:
                         e = gal.Item(i)
                         if hit(e.Name if which == "name" else self._book_address(e)):
+                            matched = True
                             add(self._entry_summary(e), "address book", e)
                     except Exception as ex:  # noqa: BLE001 - keep what was found so far
                         incomplete = True
                         searched.append(f"address book ({n:,} entries): any part of the {which}, stopped "
                                         f"at entry {i:,} by an error from Outlook: {ex}")
                         return
-                if len(found) > before:
+                if found.good > before or (matched and match == "anywhere"):
                     break  # names matched: no need for the addresses
             searched.append(f"address book ({n:,} entries): any part of the " + " or ".join(ran)
                             + (" (names matched, so addresses were not read)" if len(ran) < len(passes) else ""))
@@ -2355,7 +2373,7 @@ class WinBackend:
                         hi = mid
                 for i in range(lo, min(n, lo + 500) + 1):
                     e = gal.Item(i)
-                    if not e.Name.casefold().startswith(q) or len(found) >= limit:
+                    if not e.Name.casefold().startswith(q) or found.full:
                         break
                     add(self._entry_summary(e), "address book", e)
             except Exception as ex:  # noqa: BLE001 - keep what was found so far
@@ -2373,7 +2391,7 @@ class WinBackend:
                 "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1)))
             searched.append("contacts: any part of the name, company or address")
             for c in f.Items.Restrict(flt):
-                if len(found) >= limit:
+                if found.full:
                     break
                 if str(c.MessageClass).startswith("IPM.DistList"):
                     add({"name": c.DLName, "kind": "contact group", "contact_id": c.EntryID}, "contacts")
@@ -2384,11 +2402,12 @@ class WinBackend:
             pass
 
         if prefix_only:
-            if match == "auto" and not found:
+            if match == "auto" and not found.good:
                 scan()  # nothing starts with it: read the whole book after all
             else:
                 searched.append(f"address book ({n:,} entries): names from their start")
-        out = {"query": query, "count": len(found), "people": found, "searched": searched}
+        people = found.people()
+        out = {"query": query, "count": len(people), "people": people, "searched": searched}
         if incomplete:
             out["incomplete"] = True
         return out

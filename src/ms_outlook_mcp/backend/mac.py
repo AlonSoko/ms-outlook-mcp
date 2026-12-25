@@ -1173,23 +1173,30 @@ class MacBackend:
     def find_people(self, query: str, limit: int, account: str | None = None,
                     match: str = "auto") -> dict[str, Any]:
         import appscript
-        from . import clean
+        from . import BY_LOOKUP, Matches, clean, how_well
         k = appscript.k
         acct = self._account(account)
-        found, seen = [], set()
+        found, seen = Matches(query, limit, any_match=match == "anywhere"), set()
         try:  # the organization's directory (EWS ResolveNames)
             records = self.app().resolve_names(acct, for_name=query) or []
         except Exception:  # noqa: BLE001 - not an Exchange account
             records = []
         for r in records:
-            if not isinstance(r, dict) or len(found) >= limit:
+            if not isinstance(r, dict) or found.full:
                 continue
             key = (r.get(k.address) or "").casefold()
             if key in seen:
                 continue
             seen.add(key)
-            found.append(clean({"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r),
-                                "source": "address book"}))
+            person = clean({"name": r.get(k.name), "email": r.get(k.address), "kind": self._kind(r),
+                            "source": "address book"})
+            fit = how_well(query, person)
+            if len(records) == 1 and fit > 2:
+                if "@" in query:
+                    person["matched"] = "by another address"
+                elif fit == 4 and len(query.split()) == 1:
+                    person["matched"] = BY_LOOKUP
+            found.add(person)
         # The account's own contacts.
         book = self._book(None, acct)
         q = query.casefold()
@@ -1199,7 +1206,7 @@ class MacBackend:
             if ids:
                 names, companies, mails = ref.display_name.get(), ref.company.get(), ref.email_addresses.get()
                 for i, cid in enumerate(ids):
-                    if len(found) >= limit:
+                    if found.full:
                         break
                     addrs = [m.get(k.address) for m in (mails[i] or []) if isinstance(m, dict)]
                     texts = [names[i], companies[i], *addrs]
@@ -1207,14 +1214,15 @@ class MacBackend:
                         continue
                     if addrs and addrs[0].casefold() in seen:
                         continue
-                    found.append(clean({"name": names[i], "email": addrs[0] if addrs else None, "kind": "contact",
+                    found.add(clean({"name": names[i], "email": addrs[0] if addrs else None, "kind": "contact",
                                         "company": companies[i] if isinstance(companies[i], str) else None,
                                         "contact_id": str(cid), "source": "contacts"}))
         searched = ["address book: Exchange's name lookup, which matches names, aliases and "
                     "addresses from the start of a word",
                     "contacts: any part of the name, company or address",
                     "recent recipients: not readable in Outlook for Mac"]
-        return {"query": query, "account": acct.name.get(), "count": len(found), "people": found,
+        people = found.people()
+        return {"query": query, "account": acct.name.get(), "count": len(people), "people": people,
                 "searched": searched}
 
     def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:

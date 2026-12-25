@@ -114,8 +114,8 @@ from ms_outlook_mcp.backend import edit_html_text  # noqa: E402
 from ms_outlook_mcp.tools import TextEdit  # noqa: E402
 
 
-def E(find, replace, every=False):
-    return TextEdit(find=find, replace=replace, every=every)
+def E(find, replace, every=False, **kw):
+    return TextEdit(find=find, replace=replace, every=every, **kw)
 
 
 DOC = ("<html><head><style>p.Mso {font: Calibri} Thanks</style></head>"
@@ -151,6 +151,69 @@ def test_text_inside_tags_or_the_head_is_never_changed():
         edit_html_text(DOC, [E("solid", "dashed")])          # only in an attribute
     with pytest.raises(OutlookError, match="not in the draft"):
         edit_html_text(DOC, [E("From: Ana", "From: Ben")])   # runs across </b>
+
+
+QUOTES = {
+    "outlook": "<div><div style='border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in'><p class=MsoNormal><b>From:</b> Ana<o:p></o:p></p></div></div><p>{}</p>",
+    "outlook, no element known": "<div style='border-top:1px'><p><b>From:</b> Ana &lt;ana@example.com&gt;<br><b>Sent:</b> Thursday, December 17, 2026 8:38 AM<br>"
+                                 "<b>To:</b> Ben<br><b>Subject:</b> Plan</p></div><p>{}</p>",
+    "hebrew": "<div><p dir=RTL><b>מאת:</b> דנה<br><b>נשלח:</b> יום חמישי 17 דצמבר 2026 08:38<br><b>אל:</b> בן<br><b>נושא:</b> תוכנית</p></div><p>{}</p>",
+    "web": '<div id="appendonsend"></div><hr><div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Ana</div><div>{}</div>',
+    "gmail": '<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Thu, Dec 17, 2026 at 8:38\u202fAM Ana &lt;<a href="mailto:a">a</a>&gt; wrote:<br></div>'
+             "<blockquote>{}</blockquote></div>",
+    "apple": '<div><br><blockquote type="cite"><div>On 17 Dec 2026, at 8:38, Ana wrote:</div>{}</blockquote></div>',
+    "plain text": "<p>-----Original Message-----<br>From: Ana<br>Sent: x</p><p>{}</p>",
+}
+
+
+@pytest.mark.parametrize("kind", QUOTES)
+def test_edits_leave_the_quoted_message_as_it_was(kind):
+    doc = "<html><body><p>The price is 500.</p>" + QUOTES[kind].replace("{}", "The price is 400, not 500.") + "</body></html>"
+    out, counts = edit_html_text(doc, [E("500", "600")])
+    assert counts == [1] and out == doc.replace("500", "600", 1)
+    assert edit_html_text(doc, [E("500", "600", every=True)]) == (out, [1])
+    with pytest.raises(OutlookError, match=r"only in the quoted earlier message.*it starts at '\S"):
+        edit_html_text(doc, [E("400", "300")])
+    assert edit_html_text(doc, [E("400", "300", quoted=True)])[0] == doc.replace("400", "300")
+
+
+LINE = "<div style='border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in'><p>{}</p></div>"
+
+
+@pytest.mark.parametrize("before, after", [
+    ('<blockquote type="cite"><p>They wrote 400.</p><blockquote type="cite">400</blockquote></blockquote>', ""),     # a reply below the quote
+    ('<div>On 17/12/2026 8:38, Ana wrote:</div><blockquote type="cite">400</blockquote>', '<blockquote type="cite">400</blockquote><p>Ben</p>'),
+    (LINE.format("&nbsp;"), ""),                                     # the headers of a forwarded message, deleted
+    ('<p>Hi</p><div id="appendonsend"></div>', ""),                  # Outlook on the web leaves it in new messages
+    ('<div id="divRplyFwdMsg"></div>', ""),
+])
+def test_text_after_a_quote_is_the_users_own(before, after):
+    doc = f"<html><body>{before}<p>The price is 500.</p>{after}</body></html>"
+    assert edit_html_text(doc, [E("500", "600")]) == (doc.replace("500", "600"), [1])
+    if "400" in before:
+        with pytest.raises(OutlookError, match="only in the quoted earlier message"):
+            edit_html_text(doc, [E("400", "300", every=True)])
+
+
+@pytest.mark.parametrize("line", [
+    "<div style=\"font-family:'Calibri';border:none;border-top:solid #E1E1E1 1.0pt\">",
+    "<div style='font-family:\"Calibri\";border:none;border-top:solid #B5C4DF 1.0pt'>",
+    '<div id="mail-editor-reference-message-container">',      # Outlook for Mac
+])
+def test_outlooks_line_is_found_after_a_font_and_markers(line):
+    head = "L\u00e4hett\u00e4j\u00e4: Ana<br>L\u00e4hetetty: torstai<br>Aihe: x"
+    doc = f"<!DOCTYPE html><body><p>500</p>{line}<![if !supportLists]><p>{head}</p><![endif]></div><p>500</p></body>"
+    assert edit_html_text(doc, [E("500", "600")])[0] == doc.replace("500", "600", 1)
+
+
+def test_the_headers_below_outlooks_line_may_be_in_any_language():
+    doc = "<p>500</p>" + LINE.format("Lähettäjä: Ana<br>Lähetetty: torstai<br>Aihe: x") + "<p>500</p>"
+    assert edit_html_text(doc, [E("500", "600")])[0] == doc.replace("500", "600", 1)
+
+
+def test_edits_reach_all_of_a_message_with_no_quote():
+    doc = "<body><p>Hi</p><!-- From: x --><p>From: 10:00<br>To: 11:00<br>Subject: Maths<br>Room: 5</p><div style='border-top:solid red 1pt'>See you</div></body>"
+    assert edit_html_text(doc, [E("See you", "Bye")])[1] == [1]
 
 
 def test_edits_are_all_or_none(rec):
