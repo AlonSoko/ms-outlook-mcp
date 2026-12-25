@@ -241,8 +241,9 @@ def test_one_of_many_without_an_answer_is_not_called_a_failure():
         if id == "2":
             raise CommandError()
     out = each(["1", "2", "3"], work)
-    assert out["done"] == 2 and out["failed"][0]["id"] == "2"
+    assert out["done"] == 1 and [x["id"] for x in out["failed"]] == ["2", "3"]
     assert "this one may have gone through" in out["failed"][0]["error"]
+    assert out["failed"][1]["error"].startswith("Not tried")  # it would only wait as long again
 
 
 def test_an_apple_event_that_gave_up_after_the_time_limit(outlook):
