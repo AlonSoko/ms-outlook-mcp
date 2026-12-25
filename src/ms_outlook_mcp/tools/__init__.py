@@ -420,11 +420,9 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
             r = be.backend().create_draft(params)
             made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
                          **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
-        except OutlookError as exc:
-            failed.append({"row": d["row"], "error": str(exc)})
-        except Exception as exc:  # noqa: BLE001 - one row's COM/AppleScript error; go on
-            from ..errors import unexpected
-            failed.append({"row": d["row"], "error": unexpected(exc)})
+        except Exception as exc:  # noqa: BLE001 - one row's error, Outlook's own too; go on
+            from ..errors import item_error
+            failed.append({"row": d["row"], "error": item_error(exc)})
     out["made"] = len(made)
     out["drafts"] = made
     if failed:

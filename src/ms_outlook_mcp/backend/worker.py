@@ -35,7 +35,7 @@ class _Job:
     args: tuple
     future: Future = field(default_factory=Future)
     started: threading.Event = field(default_factory=threading.Event)
-    queue: queue.Queue | None = None  # the one it started from
+    home: queue.Queue | None = None  # the queue it started from
 
 
 class Worker:
@@ -69,7 +69,7 @@ class Worker:
                     return
                 if not job.future.set_running_or_notify_cancel():
                     continue  # the caller gave up before it started
-                job.queue = q
+                job.home = q
                 job.started.set()
                 try:
                     job.future.set_result(job.func(*job.args))
@@ -111,7 +111,7 @@ class Worker:
             return job.future.result(timeout=limit)
         except FutureTimeout:
             with self._lock:
-                if self._queue is job.queue:  # its thread was not replaced already
+                if self._queue is job.home:  # its thread was not replaced already
                     # Move what is still queued to a fresh thread; the stuck one
                     # is abandoned and exits when (if) Outlook lets it go.
                     rest = []
