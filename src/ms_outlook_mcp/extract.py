@@ -370,12 +370,11 @@ def _number(text: str, shown: str, from1904: bool) -> str:
     14:30, minutes and seconds as 03:20, percentages as 12.5%; other numbers
     as stored."""
     import datetime as dt
-    import math
     try:
         n = float(text)
     except ValueError:
         return text
-    if not math.isfinite(n):
+    if not abs(n) < 1e10:  # no date or time, and not a number at all if "nan"
         return text
     if shown == "percent":
         return f"{round(n * 100, 10):.10g}%"

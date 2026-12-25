@@ -208,6 +208,8 @@ def test_excel_dates_times_and_percentages(tmp_path):
     assert _number("0.5", "date time", False) == "12:00" and _number("0.5", "date", False) == "0.5" and _number("0.5", "elapsed seconds", False) == "43200" and _number("0", "time", False) == "00:00"
     assert _number("0.0625", "elapsed minutes", False) == "90:00" and _number("46381.999999", "date", False) == "2026-12-25"
     assert _number("nan", "date", False) == "nan" and _number("inf", "percent", False) == "inf"
+    assert all(_number("1e308", k, False) == "1e308" for k in ("date", "time", "elapsed", "minutes", "percent", ""))
+    assert _number("250000000000", "", False) == "250000000000"
     assert _number("44919", "date", True) == "2026-12-25"
     path = xlsx(tmp_path / "d.xlsx")
     styles = (f'<styleSheet {S}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>'
