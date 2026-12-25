@@ -4,7 +4,9 @@ name: Code review
 # own branches (a fork's: claude-code-review-fork.yml). A newer push cancels
 # the review of the one before. The check, "review", fails when the review
 # finds an Important issue (a bug the change adds); nits only comment. If a
-# finding is wrong, the label review-override lets it pass. Adding or removing
+# finding is wrong, the label review-override lets it pass. The check also
+# fails when the review was cut off (its heading counts more findings than it
+# lists) or has no text; then the review has to run again. Adding or removing
 # a label reviews nothing: the review of the head commit is counted again.
 #
 # Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN (from `claude
@@ -38,9 +40,10 @@ jobs:
       issues: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: The commit under review
         id: commit
@@ -51,7 +54,7 @@ jobs:
       - name: Review
         id: review
         if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The prompt is not the bare /code-review command: run that way,
@@ -69,7 +72,8 @@ jobs:
             --allowedTools "Bash(gh pr comment ${{ github.event.pull_request.number }} --body-file -:*)"
 
       # The script checks the review Claude posted, posts the session's text
-      # itself if Claude did not, and fails on an Important finding.
+      # itself if Claude did not, and fails on an Important finding or a review
+      # that is not whole.
       - name: Post the review and check its findings
         env:
           GH_TOKEN: ${{ github.token }}
