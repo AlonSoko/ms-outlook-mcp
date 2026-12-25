@@ -173,7 +173,7 @@ class FakeAttachments:
 
 class FakeAppointment:
     def __init__(self, status, attachments=()):
-        self.MeetingStatus, self.saved = status, False
+        self.MeetingStatus, self.RecurrenceState, self.saved = status, 0, False
         self.Recipients = type("Recipients", (), {"Count": 0})()
         self.Attachments = FakeAttachments(attachments)
 

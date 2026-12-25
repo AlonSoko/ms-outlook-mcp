@@ -238,6 +238,92 @@ def test_html_and_rtf(tmp_path):
     assert extract.read(str(tmp_path / "a.rtf"))["text"] == "Hello world\ncafé של\nend{}"
 
 
+@pytest.mark.parametrize("charset, page", [("iso-8859-8-i", "cp1255"), ("ISO-8859-8-E", "cp1255"), ("windows-1255", "cp1255"),
+                                           ("utf-8", "utf-8"), ("x-made-up", "cp1255"), ("utf-8", "cp1255"), ("us-ascii", "cp1255")])
+@pytest.mark.parametrize("kind", ["plain", "html"])
+def test_eml_in_the_charsets_hebrew_mail_uses(tmp_path, charset, page, kind):
+    from base64 import b64encode
+    word = lambda t: b"=?iso-8859-8-i?B?" + b64encode(t.encode("cp1255")) + b"?="  # noqa: E731
+    text = "שלום דנה, הדוח מצורף – מחר ב-10:00"
+    (tmp_path / "m.eml").write_bytes(
+        b"From: " + word("דנה לוי") + b" <dana@x.com>\r\nSubject: " + word("דוח שבועי") + b"\r\nMIME-Version: 1.0\r\n"
+        b"Content-Type: text/" + kind.encode() + b"; charset=\"" + charset.encode() + b"\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        + b64encode((text if kind == "plain" else f"<p>{text}</p>").encode(page)))
+    read = extract.read(str(tmp_path / "m.eml"))["text"]
+    assert read == f"From: דנה לוי <dana@x.com>\nSubject: דוח שבועי\n\n{text}"
+
+
+def mail(charset, body, head=b""):
+    from base64 import encodebytes
+    return (head + b"MIME-Version: 1.0\nContent-Type: text/plain" + (b"; charset=" + charset.encode() if charset else b"")
+            + b"\nContent-Transfer-Encoding: base64\n\n" + encodebytes(body))
+
+
+@pytest.mark.parametrize("charset, body, text", [
+    ("utf-8", "שלום דנה, הדוח".encode() + b"\x92 ok", "שלום דנה, הדוח\ufffd ok"),                 # one damaged byte
+    ("utf-8", "東京の会議".encode()[:-1], "東京の会\ufffd"),
+    ("utf-8", "a real \ufffd here".encode(), "a real \ufffd here"),
+    ("utf-16le", "a real \ufffd here".encode("utf-16-le"), "a real \ufffd here"),
+    ("utf-8", "André Müller".encode("cp1252"), "André Müller"),                                  # all damaged: another charset
+    ("gb2312", "朱镕基先生".encode("gbk"), "朱镕基先生"), ("shift_jis", "会議①".encode("cp932"), "会議①"),  # the wider page
+    ("x-sjis", "会議①".encode("cp932"), "会議①"), ("ks_c_5601-1987", "회의 뷁".encode("cp949"), "회의 뷁"),
+    ("windows-874", "ประชุม".encode("cp874"), "ประชุม"), ("big5", "會議".encode("big5") + b"\xff", "會議\ufffd"),
+    ("iso-2022-jp", "会議です".encode("iso-2022-jp"), "会議です"), ("iso-8859-1", "5 € – “x”".encode("cp1252"), "5 € – “x”"),
+    ("iso-8859-8", "מחר \u2013 כן".encode("cp1255"), "מחר \u2013 כן"),
+    ("", "שלום לכולם".encode("cp1255"), "שלום לכולם"), ("", b"plain", "plain"), ("utf-8", b"", ""), ("x-made-up", b"", ""),
+])
+def test_eml_text_is_damaged_no_further(tmp_path, charset, body, text):
+    (tmp_path / "m.eml").write_bytes(mail(charset, body))
+    assert extract.read(str(tmp_path / "m.eml"))["text"] == "\n\n" + text
+
+
+@pytest.mark.parametrize("subject, text", [
+    ("=?iso-8859-8-i?Q?=E3=E5=E7_=96_1?=", "דוח \u2013 1"), ("=?ISO-8859-8?q?=E3=E5=E7?=", "דוח"), ("=?x-made-up?B?4+Xn?=", "דוח"),
+    ("=?gb2312?B?" + "1uzpRrv5" + "?=", "朱镕基"), ("=?utf-8?B?15PXldeX?= x", "דוח x"), ("Re: x*=ISO-8859-1''y", "Re: x*=ISO-8859-1''y"), ("=?x-made-up?B?!?=", None), ("=?hex?B?4+Xn?=", "דוח"), ("plain =?", "plain =?"),
+])
+def test_eml_headers_in_charsets_python_may_not_know(tmp_path, subject, text):
+    (tmp_path / "m.eml").write_bytes(mail("utf-8", b"x", b"Subject: " + subject.encode() + b"\n"))
+    read = extract.read(str(tmp_path / "m.eml"))["text"]
+    assert text is None or read == f"Subject: {text}\n\nx"
+
+
+def test_eml_only_headers_are_read_for_charsets(tmp_path):
+    text = "A subject looks so: =?iso-8859-8-i?B?4+Xn?=, a name so: filename*=iso-8859-8-i''%E3.pdf"
+    (tmp_path / "m.eml").write_bytes(b"Subject: =?iso-8859-8-i?B?4+Xn?=\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\n" + text.encode())
+    assert extract.read(str(tmp_path / "m.eml"))["text"] == "Subject: דוח\n\n" + text
+
+
+@pytest.mark.parametrize("name", ["hex", "rot13", "undefined", "idna", "no-such", "unicode-escape", "raw_unicode_escape", "punycode"])
+def test_eml_in_a_charset_that_is_none(tmp_path, name):
+    (tmp_path / "m.eml").write_bytes(mail(name, "שלום לכולם".encode("cp1255")))
+    assert extract.read(str(tmp_path / "m.eml"))["text"] == "\n\nשלום לכולם"
+
+
+def test_eml_attachment_names_in_hebrew(tmp_path):
+    part = "--b\nContent-Type: application/pdf\nContent-Disposition: attachment; {}\n\nx\n"
+    (tmp_path / "m.eml").write_bytes(("Subject: x\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=b\n\n"
+                                      "--b\nContent-Type: text/plain\n\nhi\n" + part.format("filename*=iso-8859-8-i''%E3%E5%E7.pdf")
+                                      + part.format("\n filename*0*=iso-8859-8-i''%E3%E5;\n filename*1*=%E7.pdf") + part.format("filename=\"=?iso-8859-8-i?B?4+Xn?=.pdf\"") + "--b--\n").encode())
+    assert "Attachments: דוח.pdf, דוח.pdf, דוח.pdf" in extract.read(str(tmp_path / "m.eml"))["text"]
+
+
+@pytest.mark.parametrize("text", ["Regards, Dana", "בברכה, דנה", "よろしく お願いします。\r\n", "山田太郎 東京都千代田区丸の内 一丁目", "Grüße, Jörg"])
+@pytest.mark.parametrize("way", ["utf-16-le", "utf-16-be"])
+def test_utf16_without_its_mark(text, way):
+    assert extract.decode(text.encode(way)) == text
+
+
+@pytest.mark.parametrize("data, text", [(b"", ""), (b"a\0b, then much more plain text", "a\0b, then much more plain text"), (b"\xff\xfe", ""),
+                                        # a stray zero does not make a file UTF-16
+                                        (b"Caf\xe9\0 menu list\0", "Café\0 menu list\0"), (b"a\0\0\0b\0\0\0", "a\0\0\0b\0\0\0"),
+                                        # nor do fields filled up with zeros
+                                        ("André".encode("cp1252").ljust(20, b"\0") + "Zoë".encode("cp1252").ljust(21, b"\0"), "André".ljust(20, "\0") + "Zoë".ljust(21, "\0")),
+                                        (b"Soup of the day\0\0 and Cr\xe8me br\xfbl\xe9e", "Soup of the day\0\0 and Crème brûlée"),
+                                        ("שלום\0 לכולם".encode("cp1255"), "שלום\0 לכולם"), ("Hi, Dana\0".encode("utf-16-le"), "Hi, Dana\0"), ("Hi, Dana!".encode("utf-16-le")[:-1], "Hi, Dana")])
+def test_decode_odd_files(data, text):
+    assert extract.decode(data) == text
+
+
 def test_eml(tmp_path):
     (tmp_path / "m.eml").write_bytes(
         b"From: Ana <ana@example.com>\r\nTo: ben@example.com\r\nSubject: =?utf-8?b?16nXnNeV150=?=\r\n"

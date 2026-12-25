@@ -694,7 +694,7 @@ class EventFields(Params):
     body: str | None = Field(None, description="The description (plain text).")
     show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = None
     reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder. Left out of a new event: Outlook's own default, which the result gives.")
-    categories: list[str] | None = Field(None, description="Names from outlook_list_categories; one Outlook doesn't have is refused (outlook_create_category adds it).")
+    categories: list[str] | None = Field(None, description="Names from outlook_list_categories; one Outlook doesn't have is refused (outlook_create_category adds it). On Windows a series has one set for all its occurrences: a call that sets others on one occurrence is refused whole.")
     private: bool | None = None
 
 
@@ -1323,13 +1323,17 @@ def create_task(p: CreateTask) -> dict[str, Any]:
 class UpdateTask(TaskFields):
     id: str
     completed: bool | None = Field(None, description="True marks it done, false opens it again.")
-    percent_complete: int | None = Field(None, ge=0, le=100, description="Windows only.")
+    percent_complete: int | None = Field(None, ge=0, le=100, description="Windows only. 100 marks it done; another number together with `completed` true is refused, as is 100 with false.")
 
 
 @tool("outlook_update_task", UpdateTask, read_only=False)
 def update_task(p: UpdateTask) -> dict[str, Any]:
-    """Change a task, or mark it done (`completed`)."""
+    """Change a task, or mark it done (`completed`). On Windows, a repeating
+    task marked done moves on to its next turn under the same id."""
     from ..errors import OutlookError
+    if p.completed is not None and p.percent_complete is not None and p.completed != (p.percent_complete == 100):
+        raise OutlookError(f"`completed` {str(p.completed).lower()} and `percent_complete` {p.percent_complete} say "
+                           "different things; give one of them.")
     if p.start and p.due and p.start > p.due:
         raise OutlookError("`start` must not be after `due`.")
     return be.backend().update_task(p)
