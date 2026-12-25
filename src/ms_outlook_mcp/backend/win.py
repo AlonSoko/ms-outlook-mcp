@@ -2759,8 +2759,8 @@ class WinBackend:
     def _not_deleted(self, item) -> None:
         try:
             gone = self._in_deleted(item.Parent)
-        except Exception:  # noqa: BLE001 - a folder Outlook can't read, in someone else's mailbox: not your Deleted Items
-            gone = False
+        except Exception as exc:  # noqa: BLE001 - (a mailbox with no Deleted Items of its own does not come here)
+            raise OutlookError(f"Outlook can't say which folder that is in, so it was not deleted: {exc}") from None
         if gone:
             raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
                                "which is left to you in Outlook.")

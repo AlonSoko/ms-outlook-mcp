@@ -178,10 +178,13 @@ def test_text_in_a_windows_code_page(tmp_path, monkeypatch):
     for text, page in (("Имя;Город\nАнна;Москва, Excel", "cp1251"), ("Müller,Straße", "cp1252"), ("Name,Año\nPeña,3", "cp1252")):
         (tmp_path / "r.csv").write_bytes(text.encode(page))
         assert x.read(str(tmp_path / "r.csv"))["text"] == text
-    for own, texts in {932: ["名前,東京 テスト", "Excelの名前,A社"], 936: ["姓名,城市\n王伟,北京 Excel"], 950: ["姓名,城市\n王偉,台北"],
-                       949: ["이름,도시\n김민수,서울"], 1253: ["Όνομα,Αθήνα"], 1256: ["الاسم,القاهرة"], 874: ["ชื่อ,กรุงเทพ"]}.items():
+    for own, texts in {932: ["名前,東京 テスト", "Excelの名前,A社", "A社,B社,C社", "Name,テスト\nA,データ", "ﾃｽﾄ,A"],
+                       936: ["姓名,城市\n王伟,北京 Excel", "A组,B组,C组"], 950: ["姓名,城市\n王偉,台北", "A組,B組", "a台,b名,c一"],
+                       949: ["이름,도시\n김민수,서울", "A팀,B팀"], 1253: ["Όνομα,Αθήνα"], 1256: ["الاسم,القاهرة"], 874: ["ชื่อ,กรุงเทพ"]}.items():
         monkeypatch.setattr(x, "_own_page", lambda own=own: own)
-        for text, page in [(t, f"cp{own}") for t in texts] + [("Año,España", "cp1252"), ("Müller,Straße\nJosé,à côté", "cp1252")]:
+        for text, page in [(t, f"cp{own}") for t in texts] + [("Año,España", "cp1252"), ("Müller,Straße\nJosé,à côté", "cp1252"), ("São Paulo,João,ação", "cp1252"), ("coração,créée", "cp1252"),
+                    ("Pen;5 €\nInk;£7", "cp1252"), ("Müller;5 €\nSchmidt;10 €\nMeier;7 €", "cp1252"), ("08:00;21.5 °C\n09:00;22 °C", "cp1252"),
+                    ("Room;20 m²\nHall;35 m²", "cp1252")]:
             (tmp_path / "j.csv").write_bytes(text.encode(page))
             assert x.read(str(tmp_path / "j.csv"))["text"] == text, own
     monkeypatch.setattr(x, "_own_page", lambda: 1250)
@@ -214,7 +217,8 @@ def test_excel_dates_times_and_percentages(tmp_path):
     path = xlsx(tmp_path / "d.xlsx")
     styles = (f'<styleSheet {S}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>'
               '<cellStyleXfs count="1"><xf numFmtId="9"/></cellStyleXfs>'
-              '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="10"/></cellXfs></styleSheet>')
+              '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="10"/></cellXfs>'
+              '<dxfs count="1"><dxf><numFmt numFmtId="14" formatCode="0.00%"/></dxf></dxfs></styleSheet>')
     sheet = (f'<worksheet {S}><sheetData><row r="1"><c r="A1" s="1"><v>46381</v></c><c r="B1" s="2"><v>46381.75</v></c>'
              '<c r="C1" s="3"><v>0.5</v></c><c r="D1"><v>46381</v></c><c r="E1" s="0" t="str"><v>x</v></c></row></sheetData></worksheet>')
     with zipfile.ZipFile(path) as z:
