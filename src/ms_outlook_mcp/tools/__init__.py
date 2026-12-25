@@ -347,6 +347,15 @@ def _addresses(cell: str) -> list[str]:
     return [a.strip() for a in re.sub(r",\s*(?=[^\s<>,;\"]+@)", ";", cell).split(";") if a.strip()]
 
 
+def _maybe_several(one: str) -> bool:
+    """Whether a recipient may be several people with commas between them:
+    any names with no address, or whole names before one ("Dana Levi, Ben
+    Cohen <ben@example.com>", unlike "Cohen, Ben <ben@example.com>")."""
+    name = one.split("<")[0].strip()
+    parts = name.split(",")
+    return len(parts) > 1 and not name.startswith('"') and ("@" not in one or len(parts) > 2 or all(len(x.split()) > 1 for x in parts))
+
+
 @tool("outlook_create_drafts", CreateDrafts, read_only=False)
 def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     """Mail merge: one draft per row of a list (given as rows, or a CSV or
@@ -414,7 +423,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     out: dict[str, Any] = {"rows": len(drafts)}
     if empty:
         out["empty_values"] = empty
-    commas = [{"row": d["row"], "to": x} for d in drafts for x in d["to"] if "," in x and "@" not in x]
+    commas = [{"row": d["row"], "to": x} for d in drafts for x in d["to"] if _maybe_several(x)]
     if commas:
         out["taken_as_one_person"] = commas
         out["taken_as_one_person_note"] = "A comma in a name does not separate people. If these are several, use ';'."

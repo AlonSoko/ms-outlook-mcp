@@ -357,11 +357,11 @@ def _sender_line(line: str, words: set[str] = _FROM) -> bool:
 
 def _quote_headers(lines: list[str], divided: bool = False) -> bool:
     """Whether the lines start with the headers of a quoted message: three or
-    more "Name: value" lines, among them the sender and the subject; or, for
-    a subject not in a known language, the whole date and time it was sent and
-    an address of the sender. The sender comes first; below a line of dashes
-    it may come later (Thunderbird starts with the subject). "From: Tel Aviv,
-    To: Paris, Date: ..." and "Organizer: ..., When: ..., Where: ..." are a
+    more "Name: value" lines, among them the sender, the date and time it
+    was sent, and the subject or, where that is not in a known language, an
+    address of the sender. The sender comes first; below a line of dashes it
+    may come later (Thunderbird starts with the subject). A memo, a letter to
+    check, a website's form and "From: Tel Aviv, To: Paris, Date: ..." are a
     message's own text. When in doubt it is not a quote: one left in does less
     harm than lines lost."""
     import re
@@ -377,16 +377,17 @@ def _quote_headers(lines: list[str], divided: bool = False) -> bool:
         before = x
     if len(heads) < 3:
         return False
-    if any(_sender_line(x, _SUBJECT) for x in heads) and any(map(_sender_line, heads[:4])):
-        return True
-    dated = [bool(re.search(r"(?<!\d)\d{4}(?!\d)", x) and re.search(r"\d\s?[:.h]\s?\d{2}(?!\d)", x)) for x in heads[:4]]
-    return any(dated) and any("@" in x and _sender_line(x) for x in heads[:4])
+    date = r"(?<!\d)\d{4}(?!\d)|\d[/.-]\d{1,2}[/.-]\d{2}(?!\d)|(?<![\d:.])\d{1,2}\.?\s[^\W\d]{3}|[^\W\d]{3}\.?\s\d{1,2}(?![\d:.])"
+    if not any(re.search(date, x.split(":", 1)[1]) and re.search(r"\d\s?[:.h]\s?\d{2}(?!\d)", x) for x in heads[:5]):
+        return False
+    known = any(_sender_line(x, _SUBJECT) for x in heads)
+    return any((known or "@" in x) and _sender_line(x) for x in heads[:4])
 
 
 def new_text(body: str | None) -> tuple[str, bool]:
     """The part of a plain-text body above the quoted earlier message, and
     whether a quoted part was cut off. The quote starts at an "On ... wrote:"
-    line, at "-----Original Message-----" in the languages of _ORIGINAL, at
+    line with a date, at "-----Original Message-----" in the languages of _ORIGINAL, at
     another line of that shape or Outlook's underline with the sender right
     below it, or at the headers of the earlier message (_quote_headers), below
     other dashes or by themselves."""
@@ -400,7 +401,7 @@ def new_text(body: str | None) -> tuple[str, bool]:
         if dashes:
             quote = dashes.group(1).casefold() in _ORIGINAL or _quote_headers(lines[i + 1:i + 80], divided=True)
         else:
-            quote = re.match(r"^On .{4,200} wrote:$", st) or _quote_headers(lines[i:i + 80])
+            quote = re.match(r"^On (?=.*\d).{4,200} wrote:$", st) or _quote_headers(lines[i:i + 80])
         if not quote and re.fullmatch(r"_{10,}|-----[^\s-][^-]*[^\s-]-----", st):  # as Outlook draws them
             quote = _sender_line(next((x for x in lines[i + 1:i + 14] if x.strip()), ""))
         if quote:

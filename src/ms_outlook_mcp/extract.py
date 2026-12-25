@@ -97,15 +97,30 @@ def _code_page(data: bytes) -> str:
         return f"cp{own}"
     if own not in (0, 1252, 1255, 65001):
         try:
-            text = data.decode(f"cp{own}")
+            data.decode(f"cp{own}")
         except (UnicodeDecodeError, LookupError):  # from another computer
             return "cp1252"
-        # In this page's own text the letters outside a-z stand together; in a
-        # Western file read with it, each stands next to a-z, for an accent.
-        letter = "[\u00c0-\u1fff\u2c00-\uffff]"  # vowel marks too
-        own_letters = re.findall(letter, text)
-        accents = re.findall(f"(?<=[A-Za-z]){letter}|{letter}(?=[A-Za-z])", text)
-        return "cp1252" if len(accents) > len(own_letters) / 2 or re.search("[\ue000-\uf8ff]", text) else f"cp{own}"
+        # A Western accent is one byte from C0 up, next to a-z. In this page's
+        # own text those bytes come together, or (the first of two in Chinese,
+        # Japanese and Korean) lie below C0, where Western text has only signs:
+        # "5 \u20ac", "21 \u00b0C", "20 m\u00b2".
+        accents = others = 0
+        for m in re.finditer(rb"[\x80-\xff]+", data):
+            run, before, after = m[0], data[max(m.start() - 1, 0):m.start()], data[m.end():m.end() + 1]
+            if len(run) == 2 and min(run) >= 0xC0 and before.isalpha() and after.isalpha():  # "ação", "créée"
+                accents += 1
+            elif len(run) > 1:
+                others += len(run) // 2
+            elif run.decode(f"cp{own}", "replace") == run.decode("cp1252", "replace"):
+                continue
+            elif run >= b"\xc0":
+                accents += before.isalpha() or after.isalpha()
+            elif (re.search(rb"\d ?$", data[max(m.start() - 2, 0):m.start()]) and re.match(rb"[\x80\xa3](?![A-Za-z])|\xb0(?:[CF]\b|[^\w]|$)", data[m.start():m.end() + 2])
+                  or run in b"\x80\xa3" and after.isdigit() or run in b"\xb2\xb3" and before.isalpha() and not after.isalnum()):
+                accents += 1
+            elif not b"\x91" <= run <= b"\x97" and after.isalpha():  # quotes and dashes are in both
+                others += 1
+        return "cp1252" if accents > others else f"cp{own}"
     # Hebrew words are whole runs of E0-FA; in Western text those bytes are
     # accented letters, one here and there among plain ones.
     words = re.findall(rb"[A-Za-z\xc0-\xff]{2,}", data)
@@ -336,7 +351,7 @@ def _number_formats(styles: ET.Element | None) -> list[str]:
     if styles is None:
         return []
     codes = dict(BUILT_IN)
-    for f in styles.iter(S + "numFmt"):
+    for f in styles.iterfind(f"{S}numFmts/{S}numFmt"):  # those in dxfs, of tables, have numbers of their own
         codes[int(f.get("numFmtId", "0"))] = f.get("formatCode", "")
     xfs = styles.find(S + "cellXfs")
     return [_shown_as(codes.get(int(x.get("numFmtId", "0")), "")) for x in (xfs if xfs is not None else [])]

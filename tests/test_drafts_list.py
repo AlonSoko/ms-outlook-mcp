@@ -124,3 +124,10 @@ def test_csv_and_excel_lists(box, tmp_path):
     (tmp_path / "l.pdf").write_text("x")
     with pytest.raises(OutlookError, match="CSV file or an Excel"):
         call("outlook_create_drafts", {"subject": "s", "body": "x", "list_file": str(tmp_path / "l.pdf")})
+
+
+def test_whole_names_before_an_address_are_pointed_out():
+    from ms_outlook_mcp.tools import _maybe_several
+    assert _maybe_several("Dana Levi, Ben Cohen <ben@example.com>") and _maybe_several("Ana, Dana, Ben <ben@example.com>")
+    assert not any(map(_maybe_several, ["Cohen, Ben <ben@example.com>", "Ben Cohen <ben@example.com>", "ben@example.com", "Ben",
+                                        '"Dana Levi, Ben Cohen" <ben@example.com>']))
