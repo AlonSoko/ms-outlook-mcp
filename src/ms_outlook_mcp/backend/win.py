@@ -739,7 +739,7 @@ class WinBackend:
                 table.Columns.Add(name)
             table.Sort("[ReceivedTime]", True)
             n = 0
-            while not table.EndOfTable and n < limit:
+            while not table.EndOfTable and n <= limit:  # one past it, to know whether there are more
                 row = table.GetNextRow()
                 n += 1
                 found.append({
@@ -1020,15 +1020,27 @@ class WinBackend:
         m.GetInspector  # noqa: B018
         return m.HTMLBody or ""
 
+    @staticmethod
+    def _send_from(m, acct) -> None:
+        """Set the account a new message goes out from, and check that it took:
+        a plain property put is ignored without an error."""
+        same, why = False, ""
+        try:
+            set_ref(m, "SendUsingAccount", acct)
+            now = m.SendUsingAccount
+            same = now is not None and all(str(getattr(now, x)).casefold() == str(getattr(acct, x)).casefold()
+                                           for x in ("SmtpAddress", "DisplayName"))  # two can share an address
+        except Exception as exc:  # noqa: BLE001 - Outlook's own words, below
+            why = f" ({exc})"
+        if not same:
+            raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}; "
+                               "no draft was made.")
+
     def create_draft(self, p) -> dict[str, Any]:
         from . import add_below, body_of, insert_html_on_top, text_to_html, with_body
         m = self.app().CreateItem(0)
         if p.account:
-            acct = self._account(p.account)
-            try:
-                m.SendUsingAccount = acct
-            except Exception:  # noqa: BLE001 - pywin32 can need the raw property put
-                m._oleobj_.Invoke(*(64209, 0, 8, 0, acct))  # SendUsingAccount
+            self._send_from(m, self._account(p.account))
         m.Subject = p.subject
         body = p.body if p.body_format == "html" else text_to_html(p.body)
         whole = p.body_format == "html" and "<body" in body.lower()  # a document of the caller's own
@@ -1170,6 +1182,7 @@ class WinBackend:
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
+        self._not_deleted(m)
         subject = m.Subject
         m.Delete()
         return {"discarded": True, "subject": subject, "where": "Deleted Items"}
@@ -2519,6 +2532,7 @@ class WinBackend:
         c = self._item(id)
         if not str(c.MessageClass).startswith(("IPM.Contact", "IPM.DistList")):
             raise OutlookError(f"That item is not a contact ({c.MessageClass}).")
+        self._not_deleted(c)
         name = c.FullName if str(c.MessageClass).startswith("IPM.Contact") else c.DLName
         c.Delete()
         return {"deleted": True, "name": name, "where": "Deleted Items"}
@@ -2608,6 +2622,7 @@ class WinBackend:
 
     def delete_task(self, id: str) -> dict[str, Any]:
         t = self._typed_item(id, "IPM.Task", "task")
+        self._not_deleted(t)
         subject = t.Subject
         t.Delete()
         return {"deleted": True, "subject": subject, "where": "Deleted Items"}
@@ -2741,14 +2756,17 @@ class WinBackend:
                 return False
         return False
 
+    def _not_deleted(self, item) -> None:
+        if self._in_deleted(item.Parent):
+            raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
+                               "which is left to you in Outlook.")
+
     def delete_messages(self, ids) -> dict[str, Any]:
         from . import each
 
         def work(i):
             m = self._mail(i)
-            if self._in_deleted(m.Parent):
-                raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
-                                   "which is left to you in Outlook.")
+            self._not_deleted(m)
             m.Delete()
             return {"where": "Deleted Items"}
         return each(ids, work)

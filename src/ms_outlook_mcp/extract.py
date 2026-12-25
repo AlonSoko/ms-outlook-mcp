@@ -61,7 +61,7 @@ def read(path: str) -> dict[str, Any] | Picture:
     if ext == ".eml":
         return {"kind": "mail", "text": _eml(path)}
     if ext in (".html", ".htm"):
-        return {"kind": "html", "text": html_text(_decode(_bytes(path)))}
+        return {"kind": "html", "text": html_text(_decode(_bytes(path), html=True))}
     if ext == ".rtf":
         return {"kind": "rtf", "text": rtf_text(_decode(_bytes(path)))}
     if ext in TEXT:
@@ -81,7 +81,47 @@ def _bytes(path: str) -> bytes:
         return f.read()
 
 
-def _decode(data: bytes) -> str:
+def _own_page() -> int:
+    """This computer's Windows code page, 0 on other systems."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    return ctypes.windll.kernel32.GetACP()
+
+
+def _code_page(data: bytes) -> str:
+    """The Windows code page of a text file that is not Unicode: this
+    computer's own, where that says something, or Hebrew if the text looks it."""
+    own = _own_page()
+    if own in (1250, 1254, 1257, 1258):  # Latin letters too, so nothing in the text tells
+        return f"cp{own}"
+    if own not in (0, 1252, 1255, 65001):
+        try:
+            text = data.decode(f"cp{own}")
+        except (UnicodeDecodeError, LookupError):  # from another computer
+            return "cp1252"
+        # In this page's own text the letters outside a-z stand together; in a
+        # Western file read with it, each stands next to a-z, for an accent.
+        letter = "[\u00c0-\u1fff\u2c00-\uffff]"  # vowel marks too
+        own_letters = re.findall(letter, text)
+        accents = re.findall(f"(?<=[A-Za-z]){letter}|{letter}(?=[A-Za-z])", text)
+        return "cp1252" if len(accents) > len(own_letters) / 2 or re.search("[\ue000-\uf8ff]", text) else f"cp{own}"
+    # Hebrew words are whole runs of E0-FA; in Western text those bytes are
+    # accented letters, one here and there among plain ones.
+    words = re.findall(rb"[A-Za-z\xc0-\xff]{2,}", data)
+    hebrew = sum(1 for w in words if re.fullmatch(rb"[\xe0-\xfa]+", w))
+    other = sum(1 for w in words if re.search(rb"[\xc0-\xff]", w)) - hebrew
+    return "cp1255" if hebrew > other else "cp1252"
+
+
+# A name in an HTML file stands for the wider page that holds it.
+AS_BROWSERS_READ = {
+    **dict.fromkeys(("iso-8859-1", "latin1", "latin-1", "us-ascii"), "cp1252"), **dict.fromkeys(("gb2312", "gbk"), "gb18030"),
+    **dict.fromkeys(("shift-jis", "sjis", "windows-31j"), "cp932"), **dict.fromkeys(("euc-kr", "ks-c-5601-1987"), "cp949"),
+    "big5": "cp950", "iso-8859-9": "cp1254", **dict.fromkeys(("tis-620", "iso-8859-11"), "cp874")}
+
+
+def _decode(data: bytes, html: bool = False) -> str:
     if data.startswith(b"\xef\xbb\xbf"):
         return data[3:].decode("utf-8", "replace")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -89,7 +129,16 @@ def _decode(data: bytes) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
-        return data.decode("cp1252", "replace")
+        pass
+    # What an HTML file says it is, unless that is Unicode, which it is not.
+    said = re.search(rb"charset\s*=\s*[\"']?\s*(?:x-)?((?:windows|cp|ms\d|iso|koi8|euc|gb|big5|ks_c|shift|sjis|latin|us-ascii|mac|tis)[\w-]*)",
+                     data[:4096], re.I) if html else None
+    page = re.sub(r"^(iso-8859-8)-[ie]$", r"\1", said.group(1).decode("ascii", "replace").lower()) if said else ""
+    page = AS_BROWSERS_READ.get(page.replace("_", "-"), page)
+    try:
+        return data.decode(page or _code_page(data), "replace")
+    except LookupError:  # a name Python does not know
+        return data.decode(_code_page(data), "replace")
 
 
 # -- PDF ----------------------------------------------------------------------
@@ -209,6 +258,9 @@ def _sheets(path: str) -> list[tuple[str, list[list[str]]]]:
         for si in (ss if ss is not None else []):
             shared.append("".join(t.text or "" for t in si.iter(S + "t")))
         rels = _rels(z, "xl/workbook.xml")
+        formats = _number_formats(_xml(z, "xl/styles.xml"))
+        pr = wb.find(S + "workbookPr")
+        from1904 = pr is not None and pr.get("date1904") in ("1", "true")
         out = []
         for sheet in wb.iter(S + "sheet"):
             target = rels.get(sheet.get(R + "id"))
@@ -218,7 +270,7 @@ def _sheets(path: str) -> list[tuple[str, list[list[str]]]]:
                 cells: dict[int, str] = {}
                 for c in row.findall(S + "c"):
                     col = _column(c.get("r", ""))
-                    cells[col if col is not None else len(cells)] = _cell(c, shared)
+                    cells[col if col is not None else len(cells)] = _cell(c, shared, formats, from1904)
                 if any(cells.values()):
                     rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
             out.append((sheet.get("name"), rows))
@@ -270,7 +322,89 @@ def _column(ref: str) -> int | None:
     return n - 1
 
 
-def _cell(c: ET.Element, shared: list[str]) -> str:
+# Excel's built-in formats that show a date, a time or a percentage, by their
+# number; 27-36 and 50-58 are the East Asian dates.
+BUILT_IN = {9: "0%", 10: "0.00%", **dict.fromkeys((14, 15, 16, 17, *range(27, 32), 36, *range(50, 59)), "yyyy-mm-dd"),
+            **dict.fromkeys((18, 19, 20, 21, 32, 33, 34, 35), "h:mm"), 22: "yyyy-mm-dd h:mm", 45: "mm:ss",
+            46: "[h]:mm:ss", 47: "mm:ss"}
+
+
+def _number_formats(styles: ET.Element | None) -> list[str]:
+    """What each cell style shows its number as: "" (a number), "percent",
+    "elapsed", "elapsed minutes", "elapsed seconds", "minutes" (and seconds),
+    or "date", "time" or "date time"."""
+    if styles is None:
+        return []
+    codes = dict(BUILT_IN)
+    for f in styles.iter(S + "numFmt"):
+        codes[int(f.get("numFmtId", "0"))] = f.get("formatCode", "")
+    xfs = styles.find(S + "cellXfs")
+    return [_shown_as(codes.get(int(x.get("numFmtId", "0")), "")) for x in (xfs if xfs is not None else [])]
+
+
+def _shown_as(code: str) -> str:
+    code = re.sub(r'"[^"]*"|\\.|[_*].', "", code.lower())  # text shown as it is
+    parts = map(_part_shown_as, code.split(";")[:2])  # positive and negative, or by a condition
+    return next(filter(None, parts), "")
+
+
+def _part_shown_as(code: str) -> str:
+    if re.search(r"\[(h+|m+|s+)\]", code):
+        return "elapsed" + (" minutes" if re.search(r"\[m+\]", code) else " seconds" if re.search(r"\[s+\]", code) else "")
+    code = re.sub(r"\[[^\]]*\]", "", code)  # a color, a language, a condition
+    if "general" in code:
+        return ""
+    if "%" in code:
+        return "percent"
+    if re.search(r"[0#?]", re.sub(r"s\.0+", "s", code)):  # digits: a number, whatever letters follow
+        return ""
+    time = bool(re.search(r"[hs]", code))
+    date = bool(re.search(r"[yd]", code)) or ("m" in code and not time)
+    if time and not date and "h" not in code:
+        return "minutes"
+    return " ".join(["date"] * date + ["time"] * time)
+
+
+def _number(text: str, shown: str, from1904: bool) -> str:
+    """A stored number as its cell shows it: dates as 2026-12-25, times as
+    14:30, minutes and seconds as 03:20, percentages as 12.5%; other numbers
+    as stored."""
+    import datetime as dt
+    import math
+    try:
+        n = float(text)
+    except ValueError:
+        return text
+    if not math.isfinite(n):
+        return text
+    if shown == "percent":
+        return f"{round(n * 100, 10):.10g}%"
+    if not shown or n < 0:
+        return text
+    seconds = int(n) * 86400 if shown == "date" and n >= 1 else round(n * 86400)
+    if shown == "elapsed seconds":
+        return str(seconds)
+    if shown == "elapsed minutes" or (shown == "minutes" and seconds < 3600):
+        return f"{seconds // 60:02d}:{seconds % 60:02d}"
+    shown = "time" if shown == "minutes" else shown
+    if shown == "elapsed" or (shown == "time" and seconds < 86400):
+        clock = f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}"
+        return clock + (f":{seconds % 60:02d}" if seconds % 60 else "")
+    if n < 1 and shown != "time" and not from1904:  # no day: Excel shows "00/01/1900"
+        if shown == "date" or not seconds:
+            return text
+        shown = "time"
+    # Excel counts a 29 February 1900 that never was, so its first days are one off.
+    first = dt.datetime(1904, 1, 1) if from1904 else dt.datetime(1899, 12, 30 if n >= 60 else 31)
+    try:
+        t = first + dt.timedelta(seconds=seconds)
+    except OverflowError:
+        return text
+    clock = t.strftime("%H:%M:%S" if t.second else "%H:%M")
+    return {"date": f"{t:%Y-%m-%d}", "time": clock}.get(shown, f"{t:%Y-%m-%d} {clock}")
+
+
+def _cell(c: ET.Element, shared: list[str], formats: list[str], from1904: bool) -> str:
     kind = c.get("t")
     if kind == "inlineStr":
         return "".join(t.text or "" for t in c.iter(S + "t"))
@@ -283,7 +417,10 @@ def _cell(c: ET.Element, shared: list[str]) -> str:
         return shared[i] if i < len(shared) else ""
     if kind == "b":
         return "TRUE" if v.text == "1" else "FALSE"
-    return v.text  # numbers as stored; dates are day numbers, as Excel keeps them
+    if kind in (None, "n"):
+        style = int(c.get("s") or 0)
+        return _number(v.text, formats[style] if style < len(formats) else "", from1904)
+    return v.text
 
 
 def _pptx(path: str) -> dict[str, Any]:

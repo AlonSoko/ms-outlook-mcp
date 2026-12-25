@@ -325,8 +325,8 @@ class CreateDrafts(SendOptions):
     body: str = Field(description="The text, with {{column}} placeholders (column names as in the list, any case).")
     body_format: BodyFormat = "text"
     rows: list[dict[str, str]] = Field(default_factory=list, max_length=100, description="One draft per row: {\"to\": address, column: value...}. Or give `list_file`.")
-    list_file: str | None = Field(None, description="Absolute path of a CSV file or an Excel workbook (first sheet), column names in the first row, one draft per row; up to 100 rows.")
-    to_column: str = Field("to", description="The column holding each draft's recipient (addresses, several separated by ';').")
+    list_file: str | None = Field(None, description="Absolute path of a CSV file or an Excel workbook (first sheet), column names in the first row, one draft per row; up to 100 rows. Dates in a workbook come out as 2026-12-25.")
+    to_column: str = Field("to", description="The column holding each draft's recipient (addresses or names). Separate several with ';': a comma separates addresses but not names, since \"Cohen, Ben\" is one person.")
     cc: list[str] = Field(default_factory=list, description="Copied on every draft.")
     attachments: list[str] = Field(default_factory=list, description="Files on every draft (absolute paths). A column named \"attachments\" adds files per row (';' between paths).")
     importance: Literal["low", "normal", "high"] = "normal"
@@ -336,6 +336,15 @@ class CreateDrafts(SendOptions):
 
 
 PLACEHOLDER = __import__("re").compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+def _addresses(cell: str) -> list[str]:
+    """The recipients in a cell, apart by ";", or by a comma next to an
+    address. Any other comma is part of a name, as in "Cohen, Ben" and
+    "Cohen, Ben <ben@example.com>": half a name can find someone else."""
+    import re
+    cell = re.sub(r"(@[^\s<>,;\"]+>?)\s*,", r"\1;", cell)
+    return [a.strip() for a in re.sub(r",\s*(?=[^\s<>,;\"]+@)", ";", cell).split(";") if a.strip()]
 
 
 @tool("outlook_create_drafts", CreateDrafts, read_only=False)
@@ -386,7 +395,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
 
     drafts, problems, empty = [], [], []
     for n, row in enumerate(rows, 1):
-        to = [a.strip() for a in value(row, to_key).replace(",", ";").split(";") if a.strip()]
+        to = _addresses(value(row, to_key))
         files = [f.strip() for f in value(row, "attachments").split(";") if f.strip()]
         if not to:
             problems.append(f"row {n}: no recipient")
@@ -405,6 +414,10 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     out: dict[str, Any] = {"rows": len(drafts)}
     if empty:
         out["empty_values"] = empty
+    commas = [{"row": d["row"], "to": x} for d in drafts for x in d["to"] if "," in x and "@" not in x]
+    if commas:
+        out["taken_as_one_person"] = commas
+        out["taken_as_one_person_note"] = "A comma in a name does not separate people. If these are several, use ';'."
     if p.preview:
         out["preview"] = [{k: d[k] for k in ("row", "to", "subject", "body")} for d in drafts[:3]]
         out["note"] = "Nothing was made. Call again without preview to make the drafts."

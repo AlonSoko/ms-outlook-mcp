@@ -53,6 +53,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 Requisitos
 
 - Windows 10 ou 11 com o **Outlook clássico** ("Outlook (classic)"), ou macOS com o **Outlook legado** (Outlook > Legacy Outlook). O novo app do Outlook, em qualquer das plataformas, não aceita scripts
+- **No Mac, não com uma caixa de correio do Microsoft 365:** desde outubro de 2026, o Outlook legado para Mac não se conecta mais ao Exchange Online. Com um servidor Exchange da própria organização, funciona até 9 de outubro de 2029 ([página da Microsoft](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac))
 - O Outlook aberto e conectado: o servidor se conecta a ele e nunca o inicia
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (ou Python 3.10 ou posterior)
 

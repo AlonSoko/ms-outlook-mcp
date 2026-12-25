@@ -53,6 +53,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 必要なもの
 
 - Windows 10 / 11 と **クラシック Outlook**（「Outlook (classic)」）、または macOS と **レガシー Outlook**（Outlook > レガシー Outlook）。どちらのプラットフォームでも、新しい Outlook アプリはスクリプトで操作できません
+- **Mac では Microsoft 365 のメールボックスは使えません：** 2026 年 10 月以降、レガシー Outlook for Mac は Exchange Online に接続できません。組織が自前で運用する Exchange サーバーでは、2029 年 10 月 9 日まで使えます（[Microsoft のページ](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)）
 - Outlook が起動してサインインしていること。サーバーは起動中の Outlook に接続するだけで、起動はしません
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（または Python 3.10 以降）
 

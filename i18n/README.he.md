@@ -55,6 +55,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 דרישות
 
 - ‏Windows 10 או 11 עם **Outlook הקלאסי** ("Outlook (classic)"), או macOS עם **Outlook מדור קודם** (Outlook > Legacy Outlook). את אפליקציית Outlook החדשה אי אפשר להפעיל מסקריפט באף אחת מהפלטפורמות
+- **ב־Mac, לא עם תיבת דואר של Microsoft 365:** מאז אוקטובר 2026, ‏Outlook מדור קודם ל־Mac כבר לא מתחבר ל־Exchange Online. עם שרת Exchange של הארגון עצמו הוא עובד עד 9 באוקטובר 2029 ([הדף של Microsoft](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac))
 - ‏Outlook פתוח ומחובר: השרת מתחבר אליו ואף פעם לא מפעיל אותו
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (או Python 3.10 ואילך)
 

@@ -249,6 +249,8 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   since 0.9.0 (below). A Windows folder's
   `Delete` moves it to Deleted Items; on the Mac the server moves the folder
   there instead of using `delete`.
+- On the Mac a deleted contact or task can no longer be reached by its id;
+  a deleted draft can (2026-12-25).
 - **Mac moves between an Exchange account's folders keep the id**; the server
   still finds the new id by comparing the folder before and after, since moves
   out of "Temporary Items" do change it.

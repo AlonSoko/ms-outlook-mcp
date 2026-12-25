@@ -314,28 +314,101 @@ def topic(subject: str | None) -> str:
         s = t
 
 
-_HEADER_LINE = r"^\s*[*]?[^\W\d][\w .'-]{0,25}[*]?\s*:"
+# With the vowel and other marks of Hebrew, Arabic, Indian scripts and Thai,
+# which are not \w.
+_HEADER_LINE = r"^\s*[*]{0,2}([^\W\d][\w .'\u0591-\u05c7\u064b-\u065f\u0900-\u0dff\u0e31-\u0e4e-]{0,25}?)[*]{0,2}\s*:"
+# "From" as Outlook and other mail programs write it above a quoted message.
+_FROM = {"from", "von", "de", "da", "van", "från", "fra", "od", "от", "от кого", "від", "kimden", "lähettäjä",
+         "feladó", "expéditeur", "remitente", "mittente", "afzender", "από", "מאת", "من", "发件人", "寄件者",
+         "寄件人", "差出人", "送信者", "보낸 사람", "보낸사람", "ผู้ส่ง", "จาก", "người gửi", "từ", "dari", "daripada", "de la", "از", "frá", "saatja", "nuo", "šalje",
+         "pošiljatelj", "nga", "प्रेषक", "से", "pengirim", "avsändare", "afsender", "avsender", "expeditor", "gönderen",
+         "од", "кімнен", "sendandi", "nork", "oddi wrth", "فرستنده", "від кого"}
+
+
+_SUBJECT = {"subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "ämne", "emne", "aihe", "temat",
+            "předmět", "predmet", "zadeva", "tárgy", "subiect", "тема", "предмет", "относно", "konu", "θέμα", "נושא",
+            "الموضوع", "موضوع", "主题", "主旨", "件名", "제목", "เรื่อง", "chủ đề", "subjek", "perihal", "assumpte", "gaia",
+            "efni", "teema", "temats", "tema", "विषय"}
+# The words between the dashes above it.
+_ORIGINAL = {"original message", "original appointment", "forwarded message", "ursprüngliche nachricht", "originalnachricht",
+             "weitergeleitete nachricht", "message d'origine", "message original", "message transféré", "mensaje original",
+             "mensaje reenviado", "messaggio originale", "messaggio inoltrato", "mensagem original", "mensagem encaminhada",
+             "oorspronkelijk bericht", "doorgestuurd bericht", "ursprungligt meddelande", "opprinnelig melding",
+             "oprindelig meddelelse", "alkuperäinen viesti", "wiadomość oryginalna", "původní zpráva", "pôvodná správa",
+             "eredeti üzenet", "mesaj original", "исходное сообщение", "пересылаемое сообщение", "оригінальне повідомлення",
+             "orijinal ileti", "orijinal mesaj", "özgün ileti", "αρχικό μήνυμα", "הודעה מקורית", "הודעה שהועברה",
+             "الرسالة الأصلية", "رسالة أصلية", "پیام اصلی", "原始邮件", "原始郵件", "邮件原件", "元のメッセージ", "원본 메시지",
+             "ข้อความต้นฉบับ", "thư gốc", "pesan asli", "оригинално съобщение", "missatge original", "izvorna poruka",
+             "originalna poruka", "izvirno sporočilo", "algne kiri", "sākotnējais ziņojums"}
+# The line Apple Mail puts above the headers instead.
+_LEAD_IN = {"begin forwarded message:", "anfang der weitergeleiteten nachricht:", "début du message réexpédié :",
+            "inicio del mensaje reenviado:", "inizio messaggio inoltrato:", "início da mensagem reencaminhada:",
+            "begin doorgestuurd bericht:", "начало переадресованного сообщения:", "תחילת ההודעה שהועברה:"}
+_DIRECTION_MARKS = dict.fromkeys([0x200E, 0x200F, 0x061C, *range(0x202A, 0x202F), *range(0x2066, 0x206A)])
+
+
+def _sender_line(line: str, words: set[str] = _FROM) -> bool:
+    """Whether a line says who a quoted message is from: "From: ..." """
+    import re
+    m = re.match(_HEADER_LINE, line)
+    return bool(m) and m.group(1).strip().casefold() in words
+
+
+def _quote_headers(lines: list[str], divided: bool = False) -> bool:
+    """Whether the lines start with the headers of a quoted message: three or
+    more "Name: value" lines, among them the sender and the subject; or, for
+    a subject not in a known language, the whole date and time it was sent and
+    an address of the sender. The sender comes first; below a line of dashes
+    it may come later (Thunderbird starts with the subject) and needs no
+    address. "From: Tel Aviv, To: Paris, Date: ..." and "Organizer: ...,
+    When: ..., Where: ..." are a message's own text. When in doubt it is not
+    a quote: one left in does less harm than lines lost."""
+    import re
+    if not divided and not _sender_line(lines[0]):
+        return False
+    heads: list[str] = []
+    before = ""
+    for x in filter(str.strip, lines):
+        if re.match(_HEADER_LINE, x):
+            heads.append(x)
+        elif not heads or not (re.search("[;@]", x) or before.rstrip().endswith((";", ","))):
+            break  # else a long To or Cc that goes on below
+        before = x
+    if len(heads) < 3:
+        return False
+    if any(_sender_line(x, _SUBJECT) for x in heads) and any(map(_sender_line, heads[:4])):
+        return True
+    dated = [bool(re.search(r"(?<!\d)\d{4}(?!\d)", x) and re.search(r"\d\s?[:.h]\s?\d{2}(?!\d)", x)) for x in heads[:4]]
+    if divided:
+        return any(dated) and any(map(_sender_line, heads[:4]))
+    return any(dated) and "@" in heads[0]
 
 
 def new_text(body: str | None) -> tuple[str, bool]:
     """The part of a plain-text body above the quoted earlier message, and
-    whether a quoted part was cut off. The quote starts at Outlook's
-    "-----Original Message-----" or underline separator, an "On ... wrote:"
-    line, or a block of three or more "Name: value" header lines (any
-    language) one of which holds an address or a date."""
+    whether a quoted part was cut off. The quote starts at an "On ... wrote:"
+    line, at "-----Original Message-----" in the languages of _ORIGINAL, at
+    another line of that shape or Outlook's underline with the sender right
+    below it, or at the headers of the earlier message (_quote_headers), below
+    other dashes or by themselves."""
     import re
     text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
-    lines = text.split("\n")
+    whole = text.split("\n")
+    lines = [x.translate(_DIRECTION_MARKS).replace("：", ":") for x in whole]  # Hebrew and Arabic mail has the marks
     for i, line in enumerate(lines):
         st = line.strip()
-        if re.fullmatch(r"-{2,}\s*[^-]{3,40}\s*-{2,}", st) or re.fullmatch(r"_{10,}", st) \
-                or re.match(r"^On .{4,200} wrote:$", st):
-            return "\n".join(lines[:i]).rstrip(), True
-        if re.match(_HEADER_LINE, line):
-            block = [x for x in lines[i:i + 6] if x.strip()]
-            heads = [x for x in block[:4] if re.match(_HEADER_LINE, x)]
-            if len(heads) >= 3 and any(re.search(r"@|\d{1,2}:\d{2}|\b\d{4}\b", x) for x in heads):
-                return "\n".join(lines[:i]).rstrip(), True
+        dashes = re.fullmatch(r"-{2,}\s*([^-]{3,40}?)\s*-{2,}", st)
+        if dashes:
+            quote = dashes.group(1).casefold() in _ORIGINAL or _quote_headers(lines[i + 1:i + 80], divided=True)
+        else:
+            quote = re.match(r"^On .{4,200} wrote:$", st) or _quote_headers(lines[i:i + 80])
+        if not quote and re.fullmatch(r"_{10,}|-----[^\s-][^-]*[^\s-]-----", st):  # as Outlook draws them
+            quote = _sender_line(next((x for x in lines[i + 1:i + 14] if x.strip()), ""))
+        if quote:
+            above = [k for k in range(i) if lines[k].strip()][-1:]
+            if above and lines[above[0]].strip().casefold().replace("\u00a0", " ") in _LEAD_IN:
+                i = above[0]
+            return "\n".join(whole[:i]).rstrip(), True
     return text.rstrip(), False
 
 

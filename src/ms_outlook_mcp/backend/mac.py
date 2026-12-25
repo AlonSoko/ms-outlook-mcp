@@ -166,6 +166,10 @@ class MacBackend:
             folder = match
         return acct, folder
 
+    NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to Microsoft 365 mailboxes. If an "
+              "exchange account here is one, it shows only what was here before, and nothing new arrives or leaves. "
+              "An account on an organization's own Exchange server works until October 2029.")
+
     def status(self) -> dict[str, Any]:
         ol = self.app()
         accounts = []
@@ -180,6 +184,7 @@ class MacBackend:
         return {
             "platform": self.platform,
             "outlook": "legacy Outlook " + str(ol.version.get()),
+            **({"note": self.NO_365} if any(a["kind"] == "exchange" for a in accounts) else {}),
             "accounts": accounts,
             # On the Mac each account is its own store.
             "stores": [{"name": a["name"], "kind": a["kind"] + " account"} for a in accounts],
@@ -715,6 +720,7 @@ class MacBackend:
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
+        self._not_deleted(m)
         subject = m.subject.get()
         m.delete()
         return {"discarded": True, "subject": subject, "where": "Deleted Items"}
@@ -1598,14 +1604,19 @@ class MacBackend:
                 return False
         return False
 
+    def _not_deleted(self, m) -> None:
+        """Refuse to delete for good a message that is in Deleted Items. Contacts and
+        tasks need no such check here: once deleted, scripts can't reach them."""
+        if self._in_deleted(m.folder.get()):
+            raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
+                               "which is left to you in Outlook.")
+
     def delete_messages(self, ids) -> dict[str, Any]:
         from . import each
 
         def work(i):
             m = self._message(i)
-            if self._in_deleted(m.folder.get()):
-                raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
-                                   "which is left to you in Outlook.")
+            self._not_deleted(m)
             m.delete()
             return {"where": "Deleted Items"}
         return each(ids, work)
