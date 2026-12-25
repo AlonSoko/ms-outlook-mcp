@@ -9,7 +9,10 @@ name: Code review (fork)
 # its secrets. It follows the action's guidance for that: the workspace is the
 # base branch (so the script below is this repository's, not the fork's), the
 # action pins the pull request's head, nothing from the fork is run, and the
-# review may only read the pull request.
+# review may only read the pull request. The checkout keeps no token, which the
+# review could otherwise read and post, and every action is pinned to a commit.
+# Text from the pull request (its title, branch, body) must never stand in a
+# "run" through ${{ }}: the shell would run it. Pass it in "env".
 #
 # The review reads the fork's code, and text in it could talk the model out of
 # a finding. So for a fork this check helps, but it is not a guarantee: a
@@ -38,16 +41,17 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write  # to post the review, as a comment
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Review
         id: review
         if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The author has no write access, which the action requires unless
