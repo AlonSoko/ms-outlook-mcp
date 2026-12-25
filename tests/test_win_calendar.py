@@ -9,7 +9,7 @@ import weakref
 
 import pytest
 
-from ms_outlook_mcp.backend.win import PROP_FINVITED, PROP_REMOVED, WinBackend
+from ms_outlook_mcp.backend.win import PROP_FINVITED, PROP_LAST_SENT, PROP_REMOVED, WinBackend
 from ms_outlook_mcp.errors import OutlookError
 from ms_outlook_mcp.tools import UpdateEvent
 
@@ -179,7 +179,7 @@ class Outlook:
     them, but only on a copy that was opened after it; else everyone in it."""
 
     def __init__(self, *people):
-        self.saved, self.props, self.sent = list(people), {PROP_FINVITED: True}, []
+        self.saved, self.props, self.sent = list(people), {PROP_FINVITED: True, PROP_LAST_SENT: 0}, []
         self.open, self.fail = None, None
 
     def item(self, id):
@@ -225,6 +225,7 @@ class Meeting:
             self.box.sent.append(("cancelled", off))
         else:
             self.box.sent.append(("invited", list(self.people)))
+        self.props[PROP_LAST_SENT] += 1
         self.Save()
 
     def Delete(self):
@@ -258,6 +259,34 @@ def test_one_removed_and_invited_again_is_not_cancelled():
     out = b.send_meeting("1")
     assert box.sent == [("invited", ["ben", "chen"])] and "told_removed" not in out
     assert not box.props[PROP_REMOVED]
+
+
+def test_one_added_and_removed_between_two_sends_hears_nothing():
+    box, b = meeting("ben")
+    b.update_event(UpdateEvent(id="1", add_attendees=["chen", "dan"]))
+    out = b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    assert "tells" not in out["note"]
+    out = b.send_meeting("1")
+    assert box.sent == [("invited", ["ben", "dan"])] and "told_removed" not in out
+    b.update_event(UpdateEvent(id="1", remove_attendees=["dan"]))  # invited by now, so told
+    assert b.send_meeting("1")["told_removed"] == ["dan"]
+
+
+def test_one_added_then_sent_from_outlooks_window_is_told_when_removed():
+    box, b = meeting("ben")
+    b.update_event(UpdateEvent(id="1", add_attendees=["chen"]))
+    b._afresh("1").Send()  # not through send_meeting
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    assert b.send_meeting("1")["told_removed"] == ["chen"]
+
+
+def test_a_failed_cancellation_leaves_those_invited_again_in_the_meeting():
+    box, b = meeting("ben", "chen", "dan")
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen", "dan"]))
+    b.update_event(UpdateEvent(id="1", add_attendees=["chen"]))
+    box.fail = "Outlook is offline"
+    out = b.send_meeting("1")
+    assert out["removed_not_told"] == ["dan"] and box.saved == ["ben", "chen"] and box.props[PROP_REMOVED] == "dan"
 
 
 def test_when_the_cancellation_fails_they_stay_removed_and_the_answer_says_so():

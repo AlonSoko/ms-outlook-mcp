@@ -749,8 +749,9 @@ class UpdateEvent(EventFields):
 def update_event(p: UpdateEvent) -> dict[str, Any]:
     """Change an event (the fields given; the rest stay). An occurrence's id
     changes that occurrence only (Windows); the series_id changes every one
-    (give `start` and `end` on the date of its first event: only the time of
-    day changes, and the occurrences then have new ids).
+    (give `start` and `end` on the date outlook_get_event gives for the
+    series_id: only the time of day changes, and the occurrences then have
+    new ids).
     For a meeting already sent, the change is saved but attendees hear of it
     only after outlook_send_meeting. On a meeting you were invited to, only
     your own copy's categories, reminder_minutes, show_as and private can
@@ -959,6 +960,7 @@ def find_time(p: FindTime) -> dict[str, Any]:
     fb = be.backend().get_free_busy(everyone, grid, end, 15)
     found = {who: entry for who, entry in zip(everyone, fb["people"])}
     # "working elsewhere" is working time, just not at the office: free to meet.
+    # Outlook for Windows can't tell it from a meeting inside it: "unknown".
     blocking = {"busy", "out_of_office", "unknown"} | (set() if p.tentative_is_free else {"tentative"})
 
     def busy(who: str) -> list[tuple[dt.datetime, dt.datetime]] | None:
