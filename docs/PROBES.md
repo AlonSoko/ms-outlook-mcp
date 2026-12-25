@@ -466,3 +466,27 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   before.
 - **Mac**: a deleted event is out of scripts' reach: in no calendar, and
   Deleted Items lists only messages to scripts.
+
+## Found while fixing the calendar (2026-12-25)
+
+- `Recipient.FreeBusy` answers for 29 days from the midnight it is given,
+  whatever the month and the minutes per character (1 to 1440 tried); 42 days
+  of one person take 0.6 s in two questions.
+- Its characters count real time: after the clocks change, a 09:00 meeting is
+  at the place of 08:00. Python's and Outlook's local time agree on every day
+  from 2026-12 to 2029-12 (Jerusalem).
+- "Working elsewhere" comes back as 5, not the 4 of the documentation, and it
+  wins over everything in the same time: an all-day one hides the meetings of
+  that day. So 5 is "unknown", not free.
+- A whole series refuses `Start`, `End` and `AllDayEvent` ("The object does not
+  support this method"). Its pattern takes `StartTime` and `Duration`, also
+  past midnight. Saving a new time puts every changed occurrence back as
+  planned, and the deleted ones too.
+- An attendee taken off with `Recipients.Remove` gets a cancellation only when
+  `Send` comes before `Save`, on an item opened after the last save. That
+  `Send` goes to no one else, so a change to the meeting needs its own first.
+  Once the removal is saved, Outlook tells them nothing; putting them back,
+  saving, opening the item afresh, and removing and sending does. When the
+  only attendee is removed, no one is told.
+- A named property set on a meeting stays on the organizer's copy: it is not
+  on the requests in Sent Items.

@@ -42,6 +42,9 @@ SHOW_AS = {0: "free", 1: "tentative", 2: "busy", 3: "out_of_office", 4: "working
 DAY_MASK = {"sun": 1, "mon": 2, "tue": 4, "wed": 8, "thu": 16, "fri": 32, "sat": 64}
 # PidLidFInvited: set once a meeting's invitations have gone out.
 PROP_FINVITED = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-000000000046}/8229000B"
+# Ours, on a meeting: who was taken off it since it was last sent, so that
+# send_meeting can tell them. It stays on the organizer's copy.
+PROP_REMOVED = "http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C000-000000000046}/ms-outlook-mcp-removed"
 ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal", 5: "notes", 6: "mail"}
 STORE_KINDS = {0: "mailbox", 1: "shared mailbox", 2: "public folders", 3: "local file", 4: "additional mailbox"}
 CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offline"}
@@ -1507,6 +1510,37 @@ class WinBackend:
         if p.private is not None:
             a.Sensitivity = 2 if p.private else 0
 
+    @staticmethod
+    def _series_times(a, p) -> tuple[dt.datetime, int] | None:
+        """The new first start and length in minutes of a whole series, or None
+        when they stay as they are. Everything Outlook would refuse, or do
+        besides, is refused here, before anything changes."""
+        rp = a.GetRecurrencePattern()
+        day, clock = rp.PatternStartDate, rp.StartTime
+        first, length = dt.datetime(day.year, day.month, day.day, clock.hour, clock.minute), int(rp.Duration)
+        if p.all_day is not None and p.all_day != bool(a.AllDayEvent):
+            raise OutlookError("Outlook doesn't let a program turn a whole series into all-day events or back; "
+                               "nothing was changed. Delete the series and create it anew.")
+        start = com_time(p.start).replace(tzinfo=None) if p.start else first
+        if start.date() != first.date():
+            raise OutlookError(f"For a whole series only the time of day can change, so `start` keeps the date of its "
+                               f"first event, {first:%Y-%m-%d}; nothing was changed. To move one occurrence, use its own id.")
+        end = com_time(p.end).replace(tzinfo=None) if p.end else start + dt.timedelta(minutes=length)
+        minutes = int((end - start).total_seconds() // 60)
+        if not 0 < minutes <= max(1440, length):
+            raise OutlookError(f"`end` must be after `start` and within a day of it. The first event of the series starts "
+                               f"{start:%Y-%m-%dT%H:%M}; nothing was changed.")
+        if (start, minutes) == (first, length):
+            return None
+        if a.AllDayEvent:
+            raise OutlookError("This is a series of all-day events: its time can't be changed; nothing was changed.")
+        changed = rp.Exceptions.Count
+        if changed and not p.reset_changed_occurrences:
+            raise OutlookError(f"{changed} occurrence(s) of this series were moved, changed or deleted. With a new time for "
+                               "the series Outlook puts them all back as planned, the deleted ones too, so nothing was "
+                               "changed. If the user agrees, make the call again with reset_changed_occurrences true.")
+        return start, minutes
+
     def _add_attendees(self, a, people, kind) -> None:
         from . import parse_recipient
         for text in people:
@@ -1615,6 +1649,10 @@ class WinBackend:
             a.Save()
             return self._event_result(a, INVITED_NOTE)
         self._own(p.id, a)  # yours (0, 1); anything else is refused
+        times = None
+        if (p.start or p.end or p.all_day is not None) and a.RecurrenceState == 1:  # a whole series
+            times = self._series_times(a, p)
+            p = p.model_copy(update={"start": None, "end": None, "all_day": None})
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
@@ -1632,6 +1670,11 @@ class WinBackend:
             if not idx:
                 raise OutlookError(f"{who!r} is not an attendee; nothing was changed.")
             gone.append(idx[0])
+        gone = sorted(set(gone), reverse=True)  # from the end, so the others keep their place
+        sent = bool(gone) and self._was_sent(a)
+        if sent and len(gone) == a.Recipients.Count and not adding:
+            raise OutlookError("That leaves no one in a meeting whose invitations were sent, and Outlook would tell "
+                               "no one; nothing was changed. outlook_cancel_meeting cancels it and tells them.")
         if p.address_book_only:
             self._check_in_address_book(adding)
         detach = self._attachment_indexes(a, p.remove_attachments)
@@ -1643,19 +1686,98 @@ class WinBackend:
         # above, so only an unexpected Outlook error can stop what follows.
         for i in reversed(detach):  # from the end, so the others keep their place
             a.Attachments.Remove(i)
+        if times:  # the pattern holds a series' times: Outlook refuses them on the event itself
+            rp = a.GetRecurrencePattern()
+            rp.StartTime = com_time(times[0])
+            rp.Duration = times[1]
         self._apply_fields(a, p)
         if adding:
             a.MeetingStatus = 1
             self._add_attendees(a, adding, 1)
-        for i in sorted(set(gone), reverse=True):  # from the end, so the others keep their place
+        untold = [self._person(a.Recipients.Item(i)) for i in gone] if sent else []
+        for i in gone:
             a.Recipients.Remove(i)
+        if untold:
+            self._set_removed(a, [*self._removed(a), *(x["email"] or x["name"] for x in untold)])
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
+        if untold:
+            note += (" It also tells " + ", ".join(x["name"] for x in untold) + " that the meeting is off for them; "
+                     "sending it from Outlook's own window would not.")
+        if times:
+            note = " ".join(filter(None, [note, "The occurrences have new ids: list the events again."]))
         out = self._event_result(a, note, invited=bool(adding))
         if detached:
             out["removed_attachments"] = detached
         return out
+
+    @staticmethod
+    def _removed(a) -> list[str]:
+        """Who was taken off this meeting and not told yet."""
+        try:
+            kept = str(a.PropertyAccessor.GetProperty(PROP_REMOVED))
+        except Exception:  # noqa: BLE001 - not there: no one
+            return []
+        return [x for x in kept.split("\n") if x]
+
+    @staticmethod
+    def _set_removed(a, who: list[str]) -> None:
+        a.PropertyAccessor.SetProperty(PROP_REMOVED, "\n".join(dict.fromkeys(who)))
+
+    def _at(self, a, who: str) -> list[int]:
+        """The places of an attendee in a meeting, the last one first."""
+        return [i for i in range(a.Recipients.Count, 0, -1)
+                if who.casefold() in (str(self._person(a.Recipients.Item(i))["email"]).casefold(),
+                                      str(a.Recipients.Item(i).Name).casefold())]
+
+    def _afresh(self, id: str):
+        """Your event, opened anew: Outlook keeps one copy while anything here
+        refers to it, and only on a new one does Send see who was taken off. So
+        callers drop theirs first; an error's traceback may still hold one."""
+        import gc
+        gc.collect()
+        return self._own(id)
+
+    def _put_back(self, id: str, removed: list[str]) -> list[str]:
+        """Make those removed attendees again, and save."""
+        a = self._afresh(id)
+        who = [x for x in removed if not self._at(a, x)]  # not those invited again since
+        for x in who:
+            r = a.Recipients.Add(x)
+            r.Type = 1
+            r.Resolve()
+        self._set_removed(a, [])
+        a.Save()
+        return who
+
+    def _take_off(self, id: str, who: list[str], send: bool) -> None:
+        a = self._afresh(id)
+        for x in who:
+            for i in self._at(a, x):
+                a.Recipients.Remove(i)
+        if send:
+            a.Send()  # only to those just taken off, as a cancellation
+        else:
+            self._set_removed(a, who)
+            a.Save()
+
+    def _tell_removed(self, id: str, removed: list[str]) -> dict[str, Any]:
+        """Send a cancellation to those update_event took off the meeting. Once
+        that was saved, Outlook sends them nothing by itself, so they are put
+        back, saved, and taken off again in the same step as the sending."""
+        try:
+            who = self._put_back(id, removed)
+            if who:
+                self._take_off(id, who, send=True)
+            return {"told_removed": who} if who else {}
+        except Exception as exc:  # noqa: BLE001 - the meeting itself is sent: say what was not
+            why = str(exc)
+        try:
+            self._take_off(id, removed, send=False)
+        except Exception:  # noqa: BLE001 - said below
+            why += " They may be attendees again: check the meeting."
+        return {"removed_not_told": removed, "removed_not_told_reason": why}
 
     def send_meeting(self, id: str) -> dict[str, Any]:
         a = self._own(id)
@@ -1670,14 +1792,23 @@ class WinBackend:
             out["reach"] = reach([self._attendee(r) for r in a.Recipients])
         except Exception:  # noqa: BLE001
             pass
+        removed = self._removed(a)
         a.Send()
+        if removed:
+            del a  # see _afresh
+            out.update(self._tell_removed(id, removed))
         return out
 
     def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
         a = self._own(id)
         if a.MeetingStatus != 1 or a.Recipients.Count == 0:
             raise OutlookError("That event has no attendees: delete it with outlook_delete_event.")
-        out = {"cancelled": True, "subject": a.Subject, "start": iso(a.Start), "told": [r.Name for r in a.Recipients]}
+        removed, told = self._removed(a), {}
+        if removed:
+            del a  # see _afresh
+            told = self._tell_removed(id, removed)
+            a = self._own(id)
+        out = {"cancelled": True, "subject": a.Subject, "start": iso(a.Start), "told": [r.Name for r in a.Recipients], **told}
         a.MeetingStatus = 5  # olMeetingCanceled
         if message:
             a.Body = message
@@ -1922,11 +2053,8 @@ class WinBackend:
         return {"response": response, "subject": subject, "start": start, "organizer_told": send}
 
     def get_free_busy(self, people, start, end, interval) -> dict[str, Any]:
-        from . import busy_blocks, common_free
+        from . import busy_blocks, common_free, slot_codes
         ns = self.session()
-        day0 = dt.datetime.combine(start.date(), dt.time())
-        first = int((start - day0).total_seconds() // 60 // interval)
-        slots = int(-(-(end - start).total_seconds() // 60 // interval))
         out, codes = [], []
         for who in people:
             r = ns.CreateRecipient(who)
@@ -1934,7 +2062,7 @@ class WinBackend:
                 out.append({"who": who, "error": "not found in the address book"})
                 continue
             try:
-                s = r.FreeBusy(com_time(day0), interval, True)[first:first + slots]
+                s = slot_codes(self._busy_spans(r, start, end), start, end, interval)
             except Exception as exc:  # noqa: BLE001
                 out.append({"who": r.Name, "error": f"no free/busy information ({exc})"})
                 continue
@@ -1943,6 +2071,25 @@ class WinBackend:
         return {"start": start.isoformat(timespec="minutes"), "end": end.isoformat(timespec="minutes"),
                 "interval_minutes": interval, "people": out,
                 "all_free": common_free(codes, start, interval) if codes else []}
+
+    @staticmethod
+    def _busy_spans(r, start, end) -> list[tuple]:
+        """When a person is not free from `start` to `end`. Outlook answers for
+        29 days from the midnight it is given, so a longer time takes several
+        questions; what it gives no answer for is unknown, not free."""
+        from . import busy_spans, clock_after
+        # Fine enough to show where a meeting starts. In a longer step Outlook
+        # gives one digit for all that is in it.
+        step = 1 if (start.minute % 5 or end.minute % 5) else 5
+        day, spans = dt.datetime.combine(start.date(), dt.time()), []
+        while day < end:
+            codes = r.FreeBusy(com_time(day), step, True)
+            spans += busy_spans(codes, day, step)
+            until = dt.datetime.combine(clock_after(day, len(codes) * step).date(), dt.time())
+            if until <= day:
+                return [*spans, (max(day, start), end, "?")]
+            day = until
+        return spans
 
     def list_rooms(self) -> dict[str, Any]:
         ns = self.session()

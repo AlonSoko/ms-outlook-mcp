@@ -726,9 +726,10 @@ def create_event(p: CreateEvent) -> dict[str, Any]:
 class UpdateEvent(EventFields):
     id: str
     add_attendees: list[str] = Field(default_factory=list, description="Windows only.")
-    remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off. Windows only.")
+    remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
+    reset_changed_occurrences: bool = Field(False, description="Windows, only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first.")
     remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first). A name of digits only is read as an index.")
 
     @field_validator("remove_attachments", mode="before")
@@ -748,7 +749,9 @@ class UpdateEvent(EventFields):
 @tool("outlook_update_event", UpdateEvent, read_only=False)
 def update_event(p: UpdateEvent) -> dict[str, Any]:
     """Change an event (the fields given; the rest stay). An occurrence's id
-    changes that occurrence only (Windows); the series_id changes every one.
+    changes that occurrence only (Windows); the series_id changes every one
+    (give `start` and `end` on the date of its first event: only the time of
+    day changes, and the occurrences then have new ids).
     For a meeting already sent, the change is saved but attendees hear of it
     only after outlook_send_meeting. On a meeting you were invited to, only
     your own copy's categories, reminder_minutes, show_as and private can
@@ -765,7 +768,8 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
 @tool("outlook_send_meeting", EventId, read_only=False)
 def send_meeting(p: EventId) -> dict[str, Any]:
     """Send a meeting's invitations, or its update after outlook_update_event.
-    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). The result's
+    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). Attendees taken
+    off since the last send get a cancellation (`told_removed`). The result's
     `reach` counts the people and rooms, gives each group with its number of
     members, and lists the outside addresses."""
     _need_send("the invitation")
@@ -893,11 +897,12 @@ def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     """When each person (or room) is busy between two times, as Outlook sees it,
     with the times everyone is free."""
     from ..errors import OutlookError
-    if p.start >= p.end:
+    start, end = _local(p.start), _local(p.end)
+    if start >= end:
         raise OutlookError("`start` must be before `end`.")
-    if (p.end - p.start).days > 42:
+    if (end - start).days > 42:
         raise OutlookError("Ask for at most six weeks at a time.")
-    return be.backend().get_free_busy(p.people, p.start, p.end, p.interval_minutes)
+    return be.backend().get_free_busy(p.people, start, end, p.interval_minutes)
 
 
 Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -950,7 +955,9 @@ def find_time(p: FindTime) -> dict[str, Any]:
     if start >= end:
         raise OutlookError("The time to look in is already over.")
     everyone = list(dict.fromkeys(p.people + p.optional + p.rooms))
-    fb = be.backend().get_free_busy(everyone, start, end, 15)
+    # On the quarter hour: with "now" as the start, the slots would be cut at odd minutes.
+    grid = start.replace(minute=start.minute // 15 * 15, second=0, microsecond=0)
+    fb = be.backend().get_free_busy(everyone, grid, end, 15)
     found = {who: entry for who, entry in zip(everyone, fb["people"])}
     # "working elsewhere" is working time, just not at the office: free to meet.
     blocking = {"busy", "out_of_office", "unknown"} | (set() if p.tentative_is_free else {"tentative"})
