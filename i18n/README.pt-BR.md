@@ -214,7 +214,7 @@ Basta descrever o que você quer em linguagem comum.
 
 ### 🗓️ Calendário e agendamento
 
-Eventos num intervalo (no Windows, cada ocorrência separadamente), o calendário de uma caixa de correio compartilhada ou de um colega, as respostas dos participantes. `outlook_find_time` sugere horários em que todos estão livres, com pessoas obrigatórias e opcionais, uma seleção de salas, horários e dias de trabalho, e o tempo provisório contado como ocupado ou livre. No Windows, as reuniões são criadas, enviadas, atualizadas e canceladas, e uma ocorrência de uma série pode ser alterada sozinha.
+Eventos num intervalo (cada ocorrência separadamente), o calendário de uma caixa de correio compartilhada ou de um colega, as respostas dos participantes. `outlook_find_time` sugere horários em que todos estão livres, com pessoas obrigatórias e opcionais, uma seleção de salas, horários e dias de trabalho, e o tempo provisório contado como ocupado ou livre. No Windows, as reuniões são criadas, enviadas, atualizadas e canceladas, e uma ocorrência de uma série pode ser alterada sozinha.
 
 ### 🧹 Mudanças em massa, com segurança
 
@@ -271,7 +271,7 @@ O Outlook protege a sua automação contra programas em que não confia. Um avis
 As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas. O Outlook legado para Mac dá aos scripts menos do que o Outlook clássico no Windows, então isto é só para Windows, e no Mac a ferramenta avisa:
 
 - Criar, alterar ou cancelar reuniões com participantes (o Mac responde a convites, mantém os próprios compromissos e lê a disponibilidade)
-- Uma ocorrência de uma série sozinha (o Mac altera a série inteira)
+- Alterar ou excluir uma única ocorrência de uma série (o Mac lista e lê cada uma, e altera a série inteira)
 - Regras, a lista de salas, e o cargo, os telefones, o gerente e os subordinados de uma pessoa
 - Entrega atrasada, confirmações e confidencialidade nos rascunhos
 
@@ -298,7 +298,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_discard_draft`: exclui um rascunho não enviado (para Itens Excluídos)
 - `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
 - `outlook_list_calendars`, `outlook_search_events`: todos os calendários das caixas de correio abertas, e eventos buscados por palavras, assunto, local ou categoria em todos eles, cada um com seu calendário
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. No Windows cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém. No Windows cada participante diz o que há por trás dele: uma pessoa, sala ou grupo do catálogo de endereços (um grupo com o número de membros) ou um endereço externo; `address_book_only` recusa participantes que o catálogo de endereços não tem. Eventos também levam arquivos: `attachments` ao criar, `add_attachments` e `remove_attachments` ao alterar, e `event` em `outlook_read_attachment` e `outlook_save_attachment`. Uma reunião para a qual você foi convidado sai do seu calendário com `outlook_delete_event` e `send_response`: false a remove sem enviar nada ao organizador (o Exchange ainda pode mostrar a ele a recusa), true a recusa e avisa.
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. Cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém. No Windows cada participante diz o que há por trás dele: uma pessoa, sala ou grupo do catálogo de endereços (um grupo com o número de membros) ou um endereço externo; `address_book_only` recusa participantes que o catálogo de endereços não tem. Eventos também levam arquivos: `attachments` ao criar, `add_attachments` e `remove_attachments` ao alterar, e `event` em `outlook_read_attachment` e `outlook_save_attachment`. Uma reunião para a qual você foi convidado sai do seu calendário com `outlook_delete_event` e `send_response`: false a remove sem enviar nada ao organizador (o Exchange ainda pode mostrar a ele a recusa), true a recusa e avisa.
 - `outlook_list_deleted_events`, `outlook_restore_event` (Windows): os eventos em Itens Excluídos, cada um com a pasta em que está, e um deles devolvido a um calendário. Com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` com `permanent` remove um evento de Itens Excluídos, e só um que já está lá
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): enviam os convites ou uma atualização, ou cancelam; exigem `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceitar, provisório ou recusar; avisar o organizador exige `OUTLOOK_MCP_ALLOW_SEND=1`

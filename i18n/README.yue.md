@@ -214,7 +214,7 @@ uv sync
 
 ### 🗓️ 日曆同排期
 
-某段時間入面嘅事件（喺 Windows 每次重複會逐次列出）、共用郵箱或者同事嘅日曆、與會者嘅回覆。`outlook_find_time` 會建議個個都得閒嘅時間，可以分必要同選擇性與會者、揀會議室、設定辦公時間同工作日，暫定嘅時間可以當忙或者當得閒。喺 Windows，會議可以新增、寄出、更新同取消，一個系列入面嘅其中一次都可以單獨改。
+某段時間入面嘅事件（每次重複會逐次列出）、共用郵箱或者同事嘅日曆、與會者嘅回覆。`outlook_find_time` 會建議個個都得閒嘅時間，可以分必要同選擇性與會者、揀會議室、設定辦公時間同工作日，暫定嘅時間可以當忙或者當得閒。喺 Windows，會議可以新增、寄出、更新同取消，一個系列入面嘅其中一次都可以單獨改。
 
 ### 🧹 安全咁批量修改
 
@@ -271,7 +271,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 工具、參數同傳返嚟嘅結果，兩個平台都一樣。Mac 嘅舊版 Outlook 開放俾 script 嘅功能比 Windows 嘅傳統版 Outlook 少，所以以下呢啲只限 Windows，喺 Mac 工具會直接話你知：
 
 - 新增、修改或者取消有與會者嘅會議（Mac 可以回覆邀請、管理自己嘅約會同讀取忙閒狀態）
-- 單獨改一個系列入面嘅其中一次（Mac 會改成個系列）
+- 單獨改或者刪一個系列入面嘅其中一次（Mac 可以逐次列出同讀取，但會改成個系列）
 - 規則、會議室清單，同埋某人嘅職銜、電話、上司同下屬
 - 草稿嘅延遲傳送、回條同敏感度
 
@@ -298,7 +298,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_discard_draft`：刪除未寄出嘅草稿（搬去「刪除的郵件」）
 - `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆
 - `outlook_list_calendars`、`outlook_search_events`：開咗嘅郵箱入面所有日曆，同埋按文字、主題、地點或者類別喺所有日曆搵到嘅事件（每個附所在日曆）
-- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。喺 Windows 每次重複都有自己嘅 id（`<series_id>@<time>`）。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
+- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。每次重複都有自己嘅 id（`<series_id>@<time>`）。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：「刪除的郵件」入面嘅事件（每個都附埋所在嘅資料夾），同埋將其中一個放返入日曆。設定咗 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 之後，`outlook_delete_event` 加 `permanent` 會將事件由「刪除的郵件」移除，但只限已經喺嗰度嘅事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：寄出邀請或者更新，或者取消會議；要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暫定或者拒絕；要通知召集人就要 `OUTLOOK_MCP_ALLOW_SEND=1`

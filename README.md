@@ -214,7 +214,7 @@ Just describe what you want in plain language.
 
 ### 🗓️ Calendar and scheduling
 
-Events in a range (each occurrence on its own on Windows), a shared mailbox's calendar or a colleague's, attendees' answers. `outlook_find_time` suggests times when everyone is free, with required and optional people, a choice of rooms, working hours and days, and tentative time counted as busy or free. On Windows, meetings are created, sent, updated and cancelled, and one occurrence of a series can be changed on its own.
+Events in a range (each occurrence on its own), a shared mailbox's calendar or a colleague's, attendees' answers. `outlook_find_time` suggests times when everyone is free, with required and optional people, a choice of rooms, working hours and days, and tentative time counted as busy or free. On Windows, meetings are created, sent, updated and cancelled, and one occurrence of a series can be changed on its own.
 
 ### 🧹 Bulk changes, safely
 
@@ -271,7 +271,7 @@ Outlook guards its scripting against programs it doesn't trust. A prompt it show
 The tools, their arguments and their answers are the same on both platforms. Legacy Outlook for Mac gives scripts less than classic Outlook on Windows, so these are Windows only, and the tool says so on the Mac:
 
 - Making, changing or cancelling meetings with attendees (the Mac answers invitations, keeps its own appointments and reads free/busy)
-- One occurrence of a series on its own (the Mac changes the whole series)
+- Changing or deleting one occurrence of a series (the Mac lists and reads each one, and changes the whole series)
 - Rules, the room list, and a person's job title, phones, manager and reports
 - Delayed delivery, receipts and sensitivity on drafts
 
@@ -298,7 +298,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
 - `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
 - `outlook_list_calendars`, `outlook_search_events`: every calendar in the open mailboxes, and events found by words, subject, location or category across all of them, each with the calendar it is in
-- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. On Windows each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have. Events carry files too: `attachments` on create, `add_attachments` and `remove_attachments` on update, and `event` on `outlook_read_attachment` and `outlook_save_attachment`. A meeting you were invited to leaves your calendar through `outlook_delete_event` with `send_response`: false removes it without sending the organizer anything (Exchange may still show them you declined), true declines it and tells them.
+- `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. Each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have. Events carry files too: `attachments` on create, `add_attachments` and `remove_attachments` on update, and `event` on `outlook_read_attachment` and `outlook_save_attachment`. A meeting you were invited to leaves your calendar through `outlook_delete_event` with `send_response`: false removes it without sending the organizer anything (Exchange may still show them you declined), true declines it and tells them.
 - `outlook_list_deleted_events`, `outlook_restore_event` (Windows): the events in Deleted Items, each with the folder it is in, and one of them put back in a calendar. With `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` with `permanent` removes an event from Deleted Items, and only one already there
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`

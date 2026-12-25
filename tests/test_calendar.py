@@ -131,7 +131,7 @@ def test_windows_times_go_in_as_wall_clock():
 @pytest.mark.skipif(sys.platform != "darwin", reason="the Mac backend needs appscript")
 def test_mac_refuses_one_occurrence():
     from ms_outlook_mcp.backend.mac import MacBackend
-    with pytest.raises(OutlookError, match="only be reached on Windows"):
+    with pytest.raises(OutlookError, match="can be read, not changed"):
         MacBackend()._event("31@2026-12-21T10:00")
 
 
