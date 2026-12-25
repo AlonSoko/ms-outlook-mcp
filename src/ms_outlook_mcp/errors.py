@@ -25,6 +25,9 @@ def no_answer(exc: BaseException) -> bool:
     return type(exc).__name__ == "CommandError" and getattr(exc, "errornumber", None) == -1712
 
 
+NOT_TRIED = "Not tried: Outlook had stopped answering."
+
+
 def item_error(exc: Exception) -> str:
     """Why one item of a change to many was not done, in words; or that no one
     knows, when Outlook gave no answer for it."""

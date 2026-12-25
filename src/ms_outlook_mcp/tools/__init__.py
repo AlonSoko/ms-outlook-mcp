@@ -421,8 +421,11 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
             made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
                          **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
         except Exception as exc:  # noqa: BLE001 - one row's error, Outlook's own too; go on
-            from ..errors import item_error
+            from ..errors import NOT_TRIED, item_error, no_answer
             failed.append({"row": d["row"], "error": item_error(exc)})
+            if no_answer(exc):  # each of the rest would wait as long
+                failed += [{"row": x["row"], "error": NOT_TRIED} for x in drafts if x["row"] > d["row"]]
+                break
     out["made"] = len(made)
     out["drafts"] = made
     if failed:
