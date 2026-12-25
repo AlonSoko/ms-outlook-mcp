@@ -9,9 +9,12 @@ Everything else is refused with a reason, never guessed at.
 from __future__ import annotations
 
 import codecs
+import io
 import os
 import re
 import zipfile
+import zlib
+from collections.abc import Iterable, Iterator
 from html.parser import HTMLParser
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -22,15 +25,20 @@ TEXT = {".txt", ".csv", ".tsv", ".md", ".log", ".json", ".xml", ".yaml", ".yml",
         ".cfg", ".conf", ".ics", ".vcf", ".py", ".js", ".ts", ".sql", ".ps1", ".sh", ".bat",
         ".cmd", ".c", ".h", ".cpp", ".cs", ".java", ".go", ".rs", ".toml", ".srt", ".diff",
         ".patch"}
-PICTURES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif", ".webp": "webp"}
+PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 PICTURE_LIMIT = 3_750_000      # bytes: about 5 MB once base64-encoded, what models accept
 PART_LIMIT = 50_000_000        # bytes: the most one XML part of an Office file may unpack to
+FILE_LIMIT = 4 * PART_LIMIT    # bytes: the most all the parts read may unpack to, each time they are
+TEXT_LIMIT = 20_000_000        # characters: the most text of an Office file, a hundred of the longest answers
+HELD_LIMIT = 2_000_000         # elements and attributes: the most of a part to be in memory at a time
+LIST_LIMIT = 2_000_000         # cells: the most of an Excel list, rows times columns
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 
 
 class Picture:
@@ -50,11 +58,12 @@ def read(path: str) -> dict[str, Any] | Picture:
                                f"(the limit is {PICTURE_LIMIT // 1_000_000} MB). Save it with "
                                "outlook_save_attachment instead.")
         with open(path, "rb") as f:
-            return Picture(f.read(), PICTURES[ext], {"kind": "picture"})
+            data = f.read()
+        return Picture(data, _picture_type(data), {"kind": "picture"})
     if ext == ".pdf":
         return _pdf(path)
     if ext in (".docx", ".docm", ".dotx"):
-        return {"kind": "word", "text": _docx(path)}
+        return _docx(path)
     if ext in (".xlsx", ".xlsm", ".xltx"):
         return _xlsx(path)
     if ext in (".pptx", ".pptm", ".potx"):
@@ -73,6 +82,16 @@ def read(path: str) -> dict[str, Any] | Picture:
     raise OutlookError(f"This tool cannot read {ext or 'files without an extension'}. It reads "
                        "PDF, Word, Excel, PowerPoint, mail (.eml, .msg), HTML, RTF, text and "
                        "pictures. Save it with outlook_save_attachment instead.")
+
+
+def _picture_type(data: bytes) -> str:
+    """The type of a picture by its first bytes: a JPEG is often named .png, and
+    a model refuses a picture that is not what it is said to be."""
+    for start, kind in ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp")):
+        if data.startswith(start) and (kind != "webp" or data[8:12] == b"WEBP"):
+            return kind
+    raise OutlookError("The file is not a PNG, JPEG, GIF or WebP picture, whatever its name says. "
+                       "Save it with outlook_save_attachment instead.")
 
 
 def _bytes(path: str) -> bytes:
@@ -214,124 +233,284 @@ def _pdf(path: str) -> dict[str, Any]:
 
 
 # -- Office files -------------------------------------------------------------
-def _xml(z: zipfile.ZipFile, name: str) -> ET.Element | None:
-    try:
-        info = z.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > PART_LIMIT:
-        raise OutlookError(f"{name} in the file unpacks to more than 50 MB; not read.")
-    return ET.fromstring(z.read(info))
+class _Office(zipfile.ZipFile):
+    """An Office file, read within limits: 50 KB can unpack to gigabytes, and a
+    few cells can stand for as much."""
+    left = FILE_LIMIT
+    cut = False  # whether something was left out
+
+    def __exit__(self, kind, exc, trace) -> None:
+        super().__exit__(kind, exc, trace)
+        if isinstance(exc, (ET.ParseError, zlib.error, zipfile.BadZipFile, EOFError, ValueError, LookupError, RuntimeError)) \
+                and not isinstance(exc, (KeyError, IndexError, RecursionError)):  # these would be mistakes here
+            raise OutlookError("The file is damaged, or not written as Office writes it, so its text can't be read. "
+                               "Save it with outlook_save_attachment and open it in Office.") from None
 
 
-def _open_zip(path: str) -> zipfile.ZipFile:
+def _open_zip(path: str) -> _Office:
     try:
-        return zipfile.ZipFile(path)
+        return _Office(path)
     except zipfile.BadZipFile:
         raise OutlookError("The file is not a valid Office file (it may be protected by a "
                            "password, which encrypts it).") from None
 
 
-def _rels(z: zipfile.ZipFile, part: str) -> dict[str, str]:
-    """Relationship id -> target path inside the zip, for one part."""
-    folder, name = part.rsplit("/", 1)
-    root = _xml(z, f"{folder}/_rels/{name}.rels")
+def _odd(name: str) -> OutlookError:
+    return OutlookError(f"{name} in the file is built as no Office program does; not read.")
+
+
+def _part(z: _Office, name: str) -> bytes | None:
+    """One XML part unpacked; None if there is none, or no room for it."""
+    try:
+        info = z.getinfo(name)
+    except KeyError:
+        return None
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):  # the others unpack without a limit
+        raise _odd(name)
+    with z.open(info) as f:
+        data = f.read(PART_LIMIT + 1)  # not info.file_size, which may be false
+    if len(data) > PART_LIMIT:
+        raise OutlookError(f"{name} in the file unpacks to more than 50 MB; not read.")
+    z.left -= max(len(data), 10_000)  # opening a part takes its time too
+    if z.left < 0:
+        z.cut = True
+        return None
+    # What takes far more memory than bytes, and is in no Office program's file: a
+    # document type (its entities stand for longer text) and a tag of megabytes.
+    if any(d in data for d in (b"<!DOCTYPE", "<!DOCTYPE".encode("utf-16-le")[:-1])) or re.search(rb"<[^<]{10000000}", data):
+        raise _odd(name)
+    if b"http://purl.oclc.org/ooxml/" in data[:10_000]:  # saved as "Strict Open XML": the same under other names
+        data = re.sub(rb"http://purl\.oclc\.org/ooxml/(\w+)/(main|relationships)\b",
+                      rb"http://schemas.openxmlformats.org/\1/2006/\2", data)
+    return data
+
+
+def _each(z: _Office, name: str, *tags: str) -> Iterator[ET.Element]:
+    """The elements of these kinds in a part, one by one, those inside another
+    of them left in it. The rest is dropped as it is read: whole, a part of
+    50 MB would take gigabytes of memory."""
+    data = _part(z, name)
+    wanted = {*tags, FALLBACK}
+    path: list[ET.Element] = []  # the elements that are open
+    names: set[str] = set()      # the parser keeps each name it meets
+    inside = held = 0
+    for event, el in ET.iterparse(io.BytesIO(data), ("start", "end")) if data else ():
+        if event == "start":
+            path.append(el)
+            keys = el.keys()
+            names.add(el.tag)
+            names.update(keys)
+            held += 1 + len(keys)
+            if held > HELD_LIMIT or len(names) > 10_000 or len(path) > 400:
+                raise _odd(name)
+            if inside or el.tag in wanted:
+                inside += 1
+            continue
+        path.pop()
+        if inside:
+            inside -= 1
+            if inside:
+                continue
+            if el.tag != FALLBACK:  # what it holds came before it, for newer programs
+                yield el
+        if path:
+            path[-1].clear()
+        held = 0
+
+
+def _rels(z: _Office, part: str) -> dict[str, tuple[str, str]]:
+    """Relationship id -> target path inside the zip and type, for one part
+    ("" for the file itself)."""
+    folder, _, name = part.rpartition("/")
     out = {}
-    for r in (root if root is not None else []):
+    for r in _each(z, f"{folder}/_rels/{name}.rels".lstrip("/"), PR + "Relationship"):
         target = r.get("Target", "")
         if r.get("TargetMode") == "External":
             continue
         path = target.lstrip("/") if target.startswith("/") else os.path.normpath(
-            f"{folder}/{target}").replace("\\", "/")
-        out[r.get("Id")] = path
+            f"{folder}/{target}".lstrip("/")).replace("\\", "/")
+        out[r.get("Id")] = path, r.get("Type", "")
     return out
 
 
-def _word_paragraphs(body: ET.Element) -> list[str]:
-    lines = []
-    for el in body:
+def _of_type(rels: dict[str, tuple[str, str]], kind: str, usual: str) -> str:
+    """The part related as `kind`. Other programs than Office name it as they
+    like; `usual` is Office's name."""
+    return next((path for path, of in rels.values() if of.endswith("/" + kind)), usual)
+
+
+def _main(z: _Office, usual: str, what: str) -> str:
+    """The part with the document itself: Word for the web has "document2.xml"."""
+    names = z.namelist()
+    main = usual if usual in names else _of_type(_rels(z, ""), "officeDocument", usual)
+    if main not in names or main.split("/")[0] != usual.split("/")[0]:
+        raise OutlookError(f"The file has no {what} inside.")
+    return main
+
+
+def _answer(z: _Office, kind: str, lines: Iterable[str], **more: Any) -> dict[str, Any]:
+    """The answer with these lines, as far as they fit."""
+    kept, left = [], TEXT_LIMIT
+    for line in lines:
+        if z.left < 0:  # no more parts are read
+            break
+        if len(line) > left:
+            kept.append(line[:max(left, 0)])
+            z.cut = True
+            break
+        kept.append(line)
+        left -= len(line) + 1
+    out = {"kind": kind, **more, "text": "\n".join(kept)}
+    if z.cut:
+        out["note"] = ("The file holds more than this tool reads, so its text here is not complete. "
+                       "Save it with outlook_save_attachment to see the rest.")
+    return out
+
+
+def _blocks(el: ET.Element) -> Iterator[ET.Element]:
+    """The paragraphs and tables (or the rows, or the cells) in an element of a
+    Word file. Forms and Google Docs wrap any of them, in w:sdt or w:customXml."""
+    for child in el:
+        if child.tag in (W + "p", W + "tbl", W + "tr", W + "tc"):
+            yield child
+        elif child.tag != FALLBACK:
+            yield from _blocks(child)
+
+
+def _word_lines(blocks: Iterable[ET.Element]) -> Iterator[str]:
+    for el in blocks:
         if el.tag == W + "p":
-            lines.append(_word_runs(el))
-        elif el.tag == W + "tbl":
-            for row in el.iter(W + "tr"):
-                cells = [" ".join(filter(None, (_word_runs(p) for p in tc.iter(W + "p"))))
-                         for tc in row.findall(W + "tc")]
-                lines.append(" | ".join(cells))
-            lines.append("")
-        elif el.tag == W + "sdt":
-            content = el.find(W + "sdtContent")
-            if content is not None:
-                lines.extend(_word_paragraphs(content))
-    return lines
+            yield from _word_paragraph(el)
+        elif el.tag == W + "tr":
+            yield from _word_row(el)
+        else:
+            yield from _word_lines(_blocks(el))
+            yield ""
 
 
-def _word_runs(p: ET.Element) -> str:
-    parts = []
-    for el in p.iter():
-        if el.tag == W + "t":
-            parts.append(el.text or "")
-        elif el.tag == W + "tab":
-            parts.append("\t")
-        elif el.tag in (W + "br", W + "cr"):
-            parts.append("\n")
-        elif el.tag == W + "delText":
-            continue
-    return "".join(parts)
+def _word_row(row: ET.Element) -> Iterator[str]:
+    """A table's row, then the rows of the tables in its cells."""
+    if row.find(f"{W}trPr/{W}del") is not None:
+        return
+    cells, tables = [], []
+    for tc in _blocks(row):
+        blocks = list(_blocks(tc))
+        cells.append(" ".join(t for p in blocks if p.tag == W + "p" for t in _word_paragraph(p) if t))
+        tables += [t for t in blocks if t.tag == W + "tbl"]
+    if any(cells) or not tables:
+        yield " | ".join(cells)
+    yield from _word_lines(tables)
 
 
-def _docx(path: str) -> str:
+SIGNS = {W + "tab": "\t", W + "ptab": "\t", W + "br": "\n", W + "cr": "\n", W + "noBreakHyphen": "-"}
+# Not a paragraph's text: its formatting (tab stops are w:tab too), what was
+# deleted or moved away, how a word is read (over it), and what Fallback repeats.
+NOT_TEXT = {W + "pPr", W + "rPr", W + "del", W + "moveFrom", W + "rt", FALLBACK}
+
+
+def _word_paragraph(p: ET.Element) -> list[str]:
+    """A paragraph's text, then the lines of its text boxes."""
+    parts, boxes = [], []
+
+    def walk(el: ET.Element) -> None:
+        for child in el:
+            if child.tag == W + "t":
+                parts.append(child.text or "")
+            elif child.tag in SIGNS:
+                parts.append(SIGNS[child.tag])
+            elif child.tag == W + "txbxContent":
+                boxes.extend(_word_lines(_blocks(child)))
+            elif child.tag in (W + "ddList", W + "checkBox"):
+                parts.append(_form_field(child))
+            elif child.tag not in NOT_TEXT:
+                walk(child)
+    walk(p)
+    return ["".join(parts), *boxes]
+
+
+def _form_field(field: ET.Element) -> str:
+    """What an old form's list or check box shows, which is nowhere as text."""
+    def value(*names: str) -> str | None:
+        found = next((x for x in (field.find(W + n) for n in names) if x is not None), None)
+        return None if found is None else found.get(W + "val", "1")
+    if field.tag == W + "checkBox":
+        return "\u2610" if value("checked", "default") in (None, "0", "false", "off") else "\u2612"
+    entries = [e.get(W + "val", "") for e in field.findall(W + "listEntry")]
+    chosen = int(value("result", "default") or 0)
+    return entries[chosen] if chosen < len(entries) else ""
+
+
+def _docx(path: str) -> dict[str, Any]:
+    def lines() -> Iterator[str]:
+        table = False
+        for el in _each(z, main, W + "p", W + "tr", W + "tblPr"):
+            if table and el.tag != W + "tr":
+                yield ""
+            table = el.tag == W + "tr"
+            if el.tag != W + "tblPr":
+                yield from _word_lines([el])
+        for part, title in (("footnotes", "Footnotes"), ("endnotes", "Endnotes")):
+            found = [" ".join(filter(None, _word_lines(_blocks(n)))) for n in _each(
+                         z, _of_type(rels, part, f"word/{part}.xml"), W + part[:-1])
+                     # the lines above the notes are notes too; Google Docs counts its own from 0
+                     if int(n.get(W + "id", "0")) >= 0 and n.get(W + "type", "normal") == "normal"]
+            if any(found):
+                yield from ("", f"--- {title} ---", *filter(None, found))
     with _open_zip(path) as z:
-        doc = _xml(z, "word/document.xml")
-        if doc is None:
-            raise OutlookError("The file has no Word document inside.")
-        body = doc.find(W + "body")
-        text = "\n".join(_word_paragraphs(body if body is not None else doc))
-        for part, title in (("word/footnotes.xml", "Footnotes"), ("word/endnotes.xml", "Endnotes")):
-            notes = _xml(z, part)
-            if notes is None:
-                continue
-            found = [t for n in notes if int(n.get(W + "id", "0")) > 0
-                     for t in [" ".join(filter(None, _word_paragraphs(n)))] if t]
-            if found:
-                text += f"\n\n--- {title} ---\n" + "\n".join(found)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
-
-
-def _sheets(path: str) -> list[tuple[str, list[list[str]]]]:
-    """Each sheet's name and its rows of cells (columns kept in place)."""
-    with _open_zip(path) as z:
-        wb = _xml(z, "xl/workbook.xml")
-        if wb is None:
-            raise OutlookError("The file has no Excel workbook inside.")
-        shared = []
-        ss = _xml(z, "xl/sharedStrings.xml")
-        for si in (ss if ss is not None else []):
-            shared.append("".join(t.text or "" for t in si.iter(S + "t")))
-        rels = _rels(z, "xl/workbook.xml")
-        formats = _number_formats(_xml(z, "xl/styles.xml"))
-        pr = wb.find(S + "workbookPr")
-        from1904 = pr is not None and pr.get("date1904") in ("1", "true")
-        out = []
-        for sheet in wb.iter(S + "sheet"):
-            target = rels.get(sheet.get(R + "id"))
-            root = _xml(z, target) if target else None
-            rows = []
-            for row in (root.iter(S + "row") if root is not None else []):
-                cells: dict[int, str] = {}
-                for c in row.findall(S + "c"):
-                    col = _column(c.get("r", ""))
-                    cells[col if col is not None else len(cells)] = _cell(c, shared, formats, from1904)
-                if any(cells.values()):
-                    rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
-            out.append((sheet.get("name"), rows))
+        main = _main(z, "word/document.xml", "Word document")
+        rels = _rels(z, main)
+        out = _answer(z, "word", lines())
+    out["text"] = re.sub(r"\n{3,}", "\n\n", out["text"]).strip()
     return out
+
+
+def _sheets(z: _Office) -> list[tuple[str, Iterator[list[str]]]]:
+    """Each sheet's name and its rows of cells (columns kept in place), which
+    are read as they are asked for."""
+    main = _main(z, "xl/workbook.xml", "Excel workbook")
+    rels = _rels(z, main)
+    shared = [_string(si) for si in _each(z, _of_type(rels, "sharedStrings", "xl/sharedStrings.xml"), S + "si")]
+    formats = _number_formats(z, _of_type(rels, "styles", "xl/styles.xml"))
+    from1904, sheets = False, []
+    for el in _each(z, main, S + "workbookPr", S + "sheet"):
+        if el.tag == S + "workbookPr":
+            from1904 = el.get("date1904") in ("1", "true")
+        elif len(sheets) == 1000:
+            z.cut = True
+            break
+        else:
+            sheets.append(((el.get("name") or "")[:255], rels.get(el.get(R + "id"), ("",))[0]))
+    return [(name, _rows(z, part, shared, formats, from1904)) for name, part in sheets]
+
+
+def _rows(z: _Office, part: str, shared: list[str], formats: list[str], from1904: bool) -> Iterator[list[str]]:
+    for row in _each(z, part, S + "row"):
+        cells: dict[int, str] = {}
+        size, col = 0, -1
+        for c in row.iterfind(S + "c"):
+            at = _column(c.get("r", ""))
+            col = col + 1 if at is None else at
+            value = _cell(c, shared, formats, from1904)
+            if col >= 16384:  # there is no such column: Excel ends at XFD
+                z.cut = True
+            elif value:
+                cells[col] = value
+                size += len(value)
+                if size > TEXT_LIMIT:  # the answer ends in this row
+                    break
+        if cells:
+            yield [cells.get(i, "") for i in range(max(cells) + 1)]
 
 
 def _xlsx(path: str) -> dict[str, Any]:
-    sheets = _sheets(path)
-    parts = [f"--- sheet {name} ---\n" + "\n".join("\t".join(r).rstrip("\t") for r in rows)
-             for name, rows in sheets]
-    return {"kind": "excel", "sheets": [n for n, _ in sheets], "text": "\n\n".join(parts)}
+    def lines() -> Iterator[str]:
+        for i, (name, rows) in enumerate(sheets):
+            yield "\n" * (i > 0) + f"--- sheet {name} ---"
+            yield "\t".join(next(rows, [])).rstrip("\t")
+            yield from ("\t".join(r).rstrip("\t") for r in rows)
+    with _open_zip(path) as z:
+        sheets = _sheets(z)
+        return _answer(z, "excel", lines(), sheets=[n for n, _ in sheets])
 
 
 def _csv_rows(text: str, delimiter: str):
@@ -372,8 +551,15 @@ def table(path: str) -> list[dict[str, str]]:
     import csv
     ext = os.path.splitext(path)[1].lower()
     if ext in (".xlsx", ".xlsm"):
-        sheets = _sheets(path)
-        rows = sheets[0][1] if sheets else []
+        rows, cells = [], 0
+        with _open_zip(path) as z:
+            for r in next((rows for _, rows in _sheets(z)), ()):
+                rows.append(r)
+                cells += max(len(r), len(rows[0]))
+                if cells > LIST_LIMIT:
+                    raise OutlookError(f"The list is too large: {len(rows[0])} columns and more than {len(rows) - 1} rows. Split it.")
+            if z.cut:  # some values were left out, and drafts would be made without them
+                raise OutlookError("The workbook holds more than this tool reads. Save the list alone as a workbook of its own, or as a CSV file.")
     elif ext in (".csv", ".tsv", ".txt"):
         text = decode(_bytes(path))
         try:
@@ -397,7 +583,7 @@ def table(path: str) -> list[dict[str, str]]:
 
 
 def _column(ref: str) -> int | None:
-    m = re.match(r"([A-Z]+)", ref)
+    m = re.match(r"([A-Z]{1,4})", ref)  # Excel's last column is XFD
     if not m:
         return None
     n = 0
@@ -413,17 +599,18 @@ BUILT_IN = {9: "0%", 10: "0.00%", **dict.fromkeys((14, 15, 16, 17, *range(27, 32
             46: "[h]:mm:ss", 47: "mm:ss"}
 
 
-def _number_formats(styles: ET.Element | None) -> list[str]:
+def _number_formats(z: _Office, part: str) -> list[str]:
     """What each cell style shows its number as: "" (a number), "percent",
     "elapsed", "elapsed minutes", "elapsed seconds", "minutes" (and seconds),
     or "date", "time" or "date time"."""
-    if styles is None:
-        return []
-    codes = dict(BUILT_IN)
-    for f in styles.iterfind(f"{S}numFmts/{S}numFmt"):  # those in dxfs, of tables, have numbers of their own
-        codes[int(f.get("numFmtId", "0"))] = f.get("formatCode", "")
-    xfs = styles.find(S + "cellXfs")
-    return [_shown_as(codes.get(int(x.get("numFmtId", "0")), "")) for x in (xfs if xfs is not None else [])]
+    codes = {i: _shown_as(code) for i, code in BUILT_IN.items()}
+    styles: list[int] = []
+    for el in _each(z, part, S + "numFmts", S + "cellXfs"):  # a numFmt in dxfs, of tables, has a number of its own
+        if el.tag == S + "numFmts":
+            codes.update((int(f.get("numFmtId", "0")), _shown_as(f.get("formatCode", ""))) for f in el)
+        else:
+            styles = [int(x.get("numFmtId", "0")) for x in el]
+    return [codes.get(i, "") for i in styles]
 
 
 def _shown_as(code: str) -> str:
@@ -487,10 +674,20 @@ def _number(text: str, shown: str, from1904: bool) -> str:
     return {"date": f"{t:%Y-%m-%d}", "time": clock}.get(shown, f"{t:%Y-%m-%d} {clock}")
 
 
+def _string(el: ET.Element) -> str:
+    """The text of a string, whole or in runs, without how it is read (rPh),
+    which Excel keeps with each Japanese name typed. A control character is
+    written as _x000D_, and such a name itself with _x005F_ for its first _."""
+    for reading in el.findall(S + "rPh"):
+        el.remove(reading)
+    text = "".join([t.text or "" for t in el.iter(S + "t")])
+    return re.sub(r"_x(00[01][0-9A-Fa-f]|005[Ff])_", lambda m: chr(int(m[1], 16)), text) if "_x00" in text else text
+
+
 def _cell(c: ET.Element, shared: list[str], formats: list[str], from1904: bool) -> str:
     kind = c.get("t")
     if kind == "inlineStr":
-        return "".join(t.text or "" for t in c.iter(S + "t"))
+        return "".join(map(_string, c.iterfind(S + "is")))
     v = c.find(S + "v")
     if v is None or v.text is None:
         f = c.find(S + "f")  # a formula never calculated (made by a program, not Excel)
@@ -508,44 +705,26 @@ def _cell(c: ET.Element, shared: list[str], formats: list[str], from1904: bool) 
 
 def _pptx(path: str) -> dict[str, Any]:
     P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
-    with _open_zip(path) as z:
-        pres = _xml(z, "ppt/presentation.xml")
-        if pres is None:
-            raise OutlookError("The file has no PowerPoint presentation inside.")
-        rels = _rels(z, "ppt/presentation.xml")
-        slides = [rels.get(s.get(R + "id")) for s in pres.iter(P + "sldId")]
-        parts = []
+
+    def texts() -> Iterator[str]:
         for i, part in enumerate(slides, 1):
-            root = _xml(z, part) if part else None
-            lines = [_drawing_text(p) for p in root.iter(A + "p")] if root is not None else []
-            text = f"--- slide {i} ---\n" + "\n".join(x for x in lines if x.strip())
-            notes = [t for t, kind in _rels_typed(z, part) if kind.endswith("/notesSlide")]
-            if notes:
-                nroot = _xml(z, notes[0])
-                body = []
-                for sp in (nroot.iter(P + "sp") if nroot is not None else []):
-                    ph = sp.find(f".//{P}ph")
-                    if ph is not None and ph.get("type") == "body":
-                        body += [_drawing_text(p) for p in sp.iter(A + "p")]
-                body = [x for x in body if x.strip()]
-                if body:
-                    text += "\nNotes: " + "\n".join(body)
-            parts.append(text)
-    return {"kind": "powerpoint", "slides": len(slides), "text": "\n\n".join(parts)}
-
-
-def _rels_typed(z: zipfile.ZipFile, part: str | None) -> list[tuple[str, str]]:
-    if not part:
-        return []
-    folder, name = part.rsplit("/", 1)
-    root = _xml(z, f"{folder}/_rels/{name}.rels")
-    out = []
-    for r in (root if root is not None else []):
-        if r.get("TargetMode") == "External":
-            continue
-        target = os.path.normpath(f"{folder}/{r.get('Target', '')}").replace("\\", "/")
-        out.append((target, r.get("Type", "")))
-    return out
+            text = "\n" * (i > 1) + f"--- slide {i} ---\n" + "\n".join(
+                x for x in map(_drawing_text, _each(z, part, A + "p")) if x.strip())
+            notes = _of_type(_rels(z, part), "notesSlide", "") if part else ""
+            body = []
+            for sp in _each(z, notes, P + "sp"):
+                ph = sp.find(f".//{P}ph")
+                if ph is not None and ph.get("type") == "body":
+                    body += [_drawing_text(p) for p in sp.iter(A + "p")]
+            body = [x for x in body if x.strip()]
+            if body:
+                text += "\nNotes: " + "\n".join(body)
+            yield text
+    with _open_zip(path) as z:
+        main = _main(z, "ppt/presentation.xml", "PowerPoint presentation")
+        rels = _rels(z, main)
+        slides = [rels.get(s.get(R + "id"), ("",))[0] for s in _each(z, main, P + "sldId")]
+        return _answer(z, "powerpoint", texts(), slides=len(slides))
 
 
 def _drawing_text(p: ET.Element) -> str:
@@ -621,6 +800,7 @@ def _eml(path: str) -> str:
 class _HTML(HTMLParser):
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "table",
              "ul", "ol", "blockquote", "pre", "hr"}
+    HIDDEN = {"script", "style", "title", "noscript", "template", "xml"}  # not head: its end may be left out
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -628,7 +808,9 @@ class _HTML(HTMLParser):
         self.skip = 0
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "head", "title"):
+        if tag == "body":
+            self.skip = 0
+        elif tag in self.HIDDEN:
             self.skip += 1
         elif tag in self.BLOCK:
             self._newline()
@@ -636,7 +818,7 @@ class _HTML(HTMLParser):
             self.out.append("\t")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style", "head", "title"):
+        if tag in self.HIDDEN:
             self.skip = max(0, self.skip - 1)
         elif tag in self.BLOCK:
             self._newline()
@@ -659,61 +841,97 @@ def html_text(html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+# The code page of a font's \'xx signs, by its \fcharset; 1 is the document's.
+RTF_CHARSETS = {0: "cp1252", 2: "cp1252", 77: "mac_roman", 128: "cp932", 129: "cp949", 130: "johab", 134: "cp936", 136: "cp950",
+                161: "cp1253", 162: "cp1254", 163: "cp1258", 177: "cp1255", 178: "cp1256", 186: "cp1257",
+                204: "cp1251", 222: "cp874", 238: "cp1250", 255: "cp437"}
+RTF_SIGNS = {"tab": "\t", "cell": "\t", "nestcell": "\t", "endash": "\u2013", "emdash": "\u2014", "bullet": "\u2022",
+             "lquote": "\u2018", "rquote": "\u2019", "ldblquote": "\u201c", "rdblquote": "\u201d",
+             "enspace": " ", "emspace": " ", "qmspace": " ", "zwj": "\u200d", "zwnj": "\u200c",
+             "ltrmark": "\u200e", "rtlmark": "\u200f", "~": " ", "_": "-", "\\": "\\", "{": "{", "}": "}"}
+RTF_DROP = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer",
+            "headerl", "headerr", "headerf", "footerl", "footerr", "footerf",
+            "themedata", "colorschememapping", "datastore", "latentstyles", "listtable",
+            "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr"}
+RTF_TOKEN = re.compile(r"[{}]|\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)|[\r\n]+|([^\\{}\r\n]+)", re.S)
+
+
 def rtf_text(rtf: str) -> str:
     """Plain text from RTF: groups that hold no body text (font and colour
     tables, pictures, hidden destinations) dropped, escapes decoded."""
-    out, stack, skip, i = [], [], False, 0
-    uc = 1
-    drop = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer",
-            "themedata", "colorschememapping", "datastore", "latentstyles", "listtable",
-            "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr"}
-    pending = 0
-    while i < len(rtf):
-        ch = rtf[i]
-        if ch == "{":
-            stack.append((skip, uc))
-            i += 1
-        elif ch == "}":
-            skip, uc = stack.pop() if stack else (False, 1)
-            i += 1
-        elif ch == "\\":
-            m = re.match(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)", rtf[i:], re.S)
-            if not m:
-                i += 1
-                continue
-            i += m.end()
-            word, arg, hexa, sym = m.groups()
-            if hexa:
-                if pending:
-                    pending -= 1
-                elif not skip:
-                    out.append(bytes([int(hexa, 16)]).decode("cp1252", "replace"))
-            elif sym:
-                if sym == "*":
-                    skip = True
-                elif not skip and sym in "\\{}":
-                    out.append(sym)
-                elif not skip and sym == "~":
-                    out.append(" ")
-                elif not skip and sym in "\r\n":  # a backslash ending a line: \par
-                    out.append("\n")
-            elif word in drop:
-                skip = True
-            elif word == "uc":
-                uc = int(arg or 1)
-            elif word == "u" and not skip:
-                out.append(chr(int(arg) % 65536))
+    out: list[str] = []
+    stack: list[tuple] = []
+    skip, uc, font = "", 1, None  # what a group's end takes back; skip: why its text is none of the body's
+    deleted = False               # text marked as deleted, on and off within a group
+    usual = None                  # the font of text that names none
+    pages: dict[str | None, str] = {None: "cp1252"}  # each font's code page; None: the document's
+    pending = 0                   # signs that repeat the \\u before them, for old programs
+    half = None                   # what has read the first byte of a sign of two, as in Japanese
+
+    def put(text: str) -> None:
+        nonlocal pending
+        repeated = min(pending, len(text))
+        pending -= repeated
+        if not (skip or deleted):
+            out.append(text[repeated:])
+
+    def put_byte(byte: bytes) -> None:
+        nonlocal half
+        reader = half or codecs.getincrementaldecoder(pages.get(font, pages[None]))("replace")
+        put(reader.decode(byte))
+        half = reader if reader.getstate()[0] else None
+
+    for m in RTF_TOKEN.finditer(rtf):
+        word, arg, hexa, sym, plain = m.groups()
+        if word or m[0] in ("{", "}"):
+            half = None
+        if hexa and pending:
+            pending -= 1
+        elif hexa:
+            put_byte(bytes.fromhex(hexa))
+        elif half and (plain or sym):  # the second byte may be written as the letter it is
+            put_byte((plain or sym)[0].encode("latin-1", "replace"))
+            put((plain or "")[1:])
+        elif plain:
+            put(plain)
+        elif m[0] == "{":
+            stack.append((skip, uc, font, deleted))
+            pending = 0
+        elif m[0] == "}":
+            skip, uc, font, deleted = stack.pop() if stack else ("", 1, None, False)
+            pending = 0
+        elif sym == "*":
+            skip = skip or sym
+        elif word in RTF_DROP:
+            skip = word
+        elif word == "deleted":
+            deleted = arg != "0"
+        elif word == "shptxt" and skip == "*":  # a text box, in a group that old programs skip
+            skip = ""
+        elif word == "f":
+            font = arg
+        elif word == "fcharset":  # in the font table
+            if int(arg or 1) in RTF_CHARSETS:
+                pages[font] = RTF_CHARSETS[int(arg or 1)]
+        elif word in ("ansicpg", "cpg") and _knows(f"cp{arg}"):
+            pages[font if word == "cpg" else None] = f"cp{arg}"
+        elif word == "mac":
+            pages[None] = "mac_roman"
+        elif word == "deff":
+            font = usual = arg
+        elif word == "plain":
+            font, deleted = usual, False
+        elif word == "uc":
+            uc = int(arg or 1)
+        elif word == "u" and arg:
+            if not skip:
+                out += [chr(int(arg) % 65536)] * (not deleted)
                 pending = uc
-            elif not skip and word in ("par", "line", "row"):
-                out.append("\n")
-            elif not skip and word in ("tab", "cell"):
-                out.append("\t")
-        else:
-            if ch not in "\r\n":
-                if pending:
-                    pending -= 1
-                elif not skip:
-                    out.append(ch)
-            i += 1
-    text = re.sub(r"[ \t]+\n", "\n", "".join(out))
+        elif (word or sym) in RTF_SIGNS:
+            put(RTF_SIGNS[word or sym])
+        elif not (skip or deleted) and (word in ("par", "line", "row", "page", "sect") or sym and sym in "\r\n"):  # "\" ending a line: \par
+            out.append("\n")
+    # An emoji is written as two \u, halves of one sign; one without the other is none.
+    text = "".join(out).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = re.sub(r"[ \t]+\n", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
