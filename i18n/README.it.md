@@ -194,7 +194,7 @@ Basta descrivere ciò che vuoi con parole tue.
 
 ### 📬 Account e archivi
 
-`outlook_get_status` elenca gli account e gli archivi: cassette postali, cassette postali condivise e file locali. Un archivio è la prima parte di ogni percorso di cartella, come `Team Support/Inbox`; un percorso senza archivio si riferisce all'archivio predefinito, quindi `Inbox` funziona. Sul Mac, indica l'account: quello predefinito potrebbe essere una cassetta postale diversa da quella che ti aspetti.
+`outlook_get_status` elenca gli account e gli archivi: cassette postali, cassette postali condivise e file locali. Un archivio è la prima parte di ogni percorso di cartella, come `Team Support/Inbox`; un percorso senza archivio si riferisce all'archivio predefinito, quindi `Inbox` funziona. `Sent Items`, `Drafts`, `Deleted Items` e `Junk Email` trovano queste cartelle in una cassetta postale di qualsiasi lingua. Sul Mac, indica l'account: quello predefinito potrebbe essere una cassetta postale diversa da quella che ti aspetti.
 
 ### ✍️ Bozze, modificate sul posto
 

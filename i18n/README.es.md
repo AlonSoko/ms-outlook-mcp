@@ -194,7 +194,7 @@ Describe lo que quieres con tus propias palabras.
 
 ### 📬 Cuentas y almacenes
 
-`outlook_get_status` nombra las cuentas y los almacenes: buzones, buzones compartidos y archivos locales. Un almacén es la primera parte de cada ruta de carpeta, como `Team Support/Inbox`; una ruta sin almacén se refiere al almacén predeterminado, así que `Inbox` funciona. En el Mac, nombra la cuenta: la predeterminada puede ser un buzón distinto del que esperas.
+`outlook_get_status` nombra las cuentas y los almacenes: buzones, buzones compartidos y archivos locales. Un almacén es la primera parte de cada ruta de carpeta, como `Team Support/Inbox`; una ruta sin almacén se refiere al almacén predeterminado, así que `Inbox` funciona. `Sent Items`, `Drafts`, `Deleted Items` y `Junk Email` encuentran esas carpetas en un buzón de cualquier idioma. En el Mac, nombra la cuenta: la predeterminada puede ser un buzón distinto del que esperas.
 
 ### ✍️ Borradores, cambiados en su sitio
 

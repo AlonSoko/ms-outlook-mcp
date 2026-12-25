@@ -194,7 +194,7 @@ Beschreiben Sie einfach in normaler Sprache, was Sie möchten.
 
 ### 📬 Konten und Speicher
 
-`outlook_get_status` nennt die Konten und Speicher (Stores): Postfächer, freigegebene Postfächer und lokale Dateien. Ein Speicher ist der erste Teil jedes Ordnerpfads, etwa `Team Support/Inbox`; ein Pfad ohne Speicher meint den Standardspeicher, daher funktioniert `Inbox`. Geben Sie auf dem Mac das Konto an: Das Standardkonto kann ein anderes Postfach sein, als Sie erwarten.
+`outlook_get_status` nennt die Konten und Speicher (Stores): Postfächer, freigegebene Postfächer und lokale Dateien. Ein Speicher ist der erste Teil jedes Ordnerpfads, etwa `Team Support/Inbox`; ein Pfad ohne Speicher meint den Standardspeicher, daher funktioniert `Inbox`. `Sent Items`, `Drafts`, `Deleted Items` und `Junk Email` finden diese Ordner in einem Postfach jeder Sprache. Geben Sie auf dem Mac das Konto an: Das Standardkonto kann ein anderes Postfach sein, als Sie erwarten.
 
 ### ✍️ Entwürfe, an Ort und Stelle geändert
 

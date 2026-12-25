@@ -125,11 +125,15 @@ def test_windows_an_unknown_id_points_to_the_list():
 def test_windows_restores_to_its_mailbox_calendar_or_the_one_named(monkeypatch):
     from ms_outlook_mcp.backend import win as winmod
     monkeypatch.setattr(winmod, "path_of", lambda f: f"path:{f}")
-    store = type("Store", (), {"GetDefaultFolder": staticmethod(lambda n: f"default{n}")})()
-    folder = type("Folder", (), {"Store": store, "__eq__": lambda s, o: o == "Deleted Items"})()
+    folder = type("Folder", (), {"Store": "its store", "__eq__": lambda s, o: o == "Deleted Items"})()
     item = Item(parent=folder)
     b = win(item)
     b._in_deleted = lambda f: True
+    b._own_folder = lambda store, kind: None  # a data file without a calendar, which would make one if asked
+    with pytest.raises(OutlookError, match="is in a store without a calendar: say where the event goes with `calendar`"):
+        b.restore_event("1", None)
+    assert item.moved_to is None
+    b._own_folder = lambda store, kind: f"default{kind}" if store == "its store" else None
     out = b.restore_event("1", None)
     assert item.moved_to == "default9" and out["id"] == "NEW" and out["calendar"] == "path:default9"
     b._calendar = lambda cal, owner: f"cal:{cal}"

@@ -77,14 +77,15 @@ class ListFolders(Params):
 @tool("outlook_list_folders", ListFolders)
 def list_folders(p: ListFolders) -> dict[str, Any]:
     """The folders of one store or all of them, as paths ("<store>/Inbox/Projects")
-    with their type (mail, calendar, contacts, tasks, notes). A slash inside a
-    folder's name is written %2F in its path."""
+    with their type (mail, calendar, contacts, tasks, notes). `default` says which
+    is the Inbox, Sent Items, Drafts, Deleted Items, Junk Email or Outbox where
+    it has another name. A slash inside a folder's name is written %2F in its path."""
     return be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)
 
 
 # -- messages -----------------------------------------------------------------
 class ListMessages(Params):
-    folder: str = Field("Inbox", description="A folder path: \"Inbox\", or \"<store>/Inbox/Projects\".")
+    folder: str = Field("Inbox", description="A folder path: \"Inbox\", or \"<store>/Inbox/Projects\". \"Sent Items\", \"Drafts\", \"Deleted Items\" and \"Junk Email\" work in a mailbox of any language.")
     limit: int = Field(25, ge=1, le=500, description="How many messages to return, newest first.")
     offset: int = Field(0, ge=0, description="How many of the newest to skip, to page through a folder.")
     unread_only: bool = Field(False, description="Only unread messages.")

@@ -5,7 +5,8 @@ strings, ISO dates), so the tools never see COM or Apple Events.
 
 Folders are addressed by path: "<store>/<folder>/<subfolder>", where <store>
 is a store or account name as `status` lists it. A path without a known
-store is looked up in the default store, so "Inbox" works.
+store is looked up in the default store, so "Inbox" works. A store's default
+mail folders go by their English names in a mailbox of any language.
 """
 
 from __future__ import annotations
@@ -120,6 +121,20 @@ def use(b: Backend, w: Worker | None = None) -> None:
     """Install a backend (and worker) in place of the platform's: for tests."""
     global _backend, _worker
     _backend, _worker = b, w or Worker(setup=b.setup_thread, teardown=b.teardown_thread)
+
+
+# The default mail folders by their English names, with what Outlook calls each
+# for scripts: OlDefaultFolders on Windows, a property of the account on the Mac.
+DEFAULT_FOLDERS = {"Inbox": (6, "inbox"), "Sent Items": (5, "sent_items"), "Drafts": (16, "drafts"),
+                   "Deleted Items": (3, "deleted_items"), "Junk Email": (23, "junk_mail"), "Outbox": (4, "outbox")}
+
+
+def default_name(name: str) -> str | None:
+    """The one of DEFAULT_FOLDERS that this name is, if any."""
+    said = name.strip().casefold()
+    if said == "junk e-mail":  # as older versions of Outlook have it
+        return "Junk Email"
+    return next((n for n in DEFAULT_FOLDERS if n.casefold() == said), None)
 
 
 def split_path(path: str) -> list[str]:

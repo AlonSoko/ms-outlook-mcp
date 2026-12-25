@@ -15,11 +15,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..errors import OutlookError
-from . import descend, name_from_path, name_in_path, same_name, split_path, written
+from . import DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
 OL_FOLDER_DELETED = 3
+OL_FOLDER_JUNK = 23
+OL_NOT_EXCHANGE = 3
 # Calendar items, found by their message class: Outlook's own item type is
 # not set on an item in Deleted Items, the message class still is.
 APPOINTMENTS = '@SQL="http://schemas.microsoft.com/mapi/proptag/0x001A001F" LIKE \'IPM.Appointment%\''
@@ -28,11 +30,16 @@ OL_MARK_COMPLETE = 5
 # Deleted, Outbox, Sent, Inbox, Calendar, Contacts, Journal, Notes, Tasks,
 # Drafts, Conflicts, Sync Issues, Local/Server Failures, Junk, RSS, To-Do, Suggested Contacts...
 DEFAULT_FOLDER_KINDS = (3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 19, 20, 21, 22, 23, 25, 28, 30)
+# Those a data file makes when it is asked for one it doesn't have, with the
+# property that holds the folder's id (Junk Email's is the fifth of a list; RSS
+# Feeds' is not looked for, since Outlook itself guards that folder).
+MADE_WHEN_ASKED = {9: "36D00102", 10: "36D10102", 11: "36D20102", 12: "36D30102", 13: "36D40102", 16: "36D70102", 23: "36D81102", 25: None}
 OL_FOLDER_CONTACTS = 10
 GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
 GAL_SCAN_SECONDS = 20  # the longest a whole large address book is read for one search
 OL_FOLDER_TASKS = 13
-PR_DISPLAY_TYPE_EX = "http://schemas.microsoft.com/mapi/proptag/0x39050003"
+PROPTAG = "http://schemas.microsoft.com/mapi/proptag/0x"
+PR_DISPLAY_TYPE_EX = PROPTAG + "39050003"
 PR_ROAMING_BINARYSTREAM = "http://schemas.microsoft.com/mapi/proptag/0x7C090102"
 PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-000000000046}/"
 DASL_EMAIL1 = PSETID_ADDRESS + "8083001F"
@@ -500,31 +507,78 @@ class WinBackend:
 
     def _folder(self, path: str):
         parts = split_path(path)
+        if default_name(parts[0]) == "Inbox":
+            return self._in_store(self.session().DefaultStore, parts)
+        if (store := self._store_named(lambda n: same_name(n, parts[0]))) is not None:
+            return self._in_store(store, parts[1:])
+        try:
+            top = self._in_store(self.session().DefaultStore, parts[:1])
+        except OutlookError as exc:
+            raise OutlookError(f"{exc} No store is named {name_from_path(parts[0])!r} either. {self._which_stores()}") from None
+        return self._below(top, parts[1:])
 
-        def below(folder, parts):
-            return descend(folder, parts, lambda at: ((f.Name, f) for f in at.Folders), path_of)
-        if parts[0].casefold() == "inbox":
-            store = self.session().DefaultStore
-        elif (store := self._store_named(lambda n: same_name(n, parts[0]))) is not None:
-            parts = parts[1:]
-        else:
-            top = self.session().DefaultStore.GetRootFolder()
-            try:
-                top = below(top, parts[:1])
-            except OutlookError as exc:
-                raise OutlookError(f"{exc} No store is named {name_from_path(parts[0])!r} either. {self._which_stores()}") from None
-            return below(top, parts[1:])
-        folder = store.GetRootFolder()
-        if not parts:
-            return folder
-        # "Inbox" in a store is its default inbox, whatever its local name.
-        if parts[0].casefold() == "inbox":
-            try:
-                folder = store.GetDefaultFolder(OL_FOLDER_INBOX)
-                parts = parts[1:]
-            except Exception:  # noqa: BLE001 - a store without an inbox
-                pass
-        return below(folder, parts)
+    @staticmethod
+    def _below(folder, parts: list[str]):
+        return descend(folder, parts, lambda at: ((f.Name, f) for f in at.Folders), path_of)
+
+    def _in_store(self, store, parts: list[str]):
+        """The folder that `parts` lead to in a store. "Inbox" is its default
+        inbox, whatever its local name. "Sent Items" and the like are its own
+        ones only where no folder has the name, so that a path in an answer
+        leads back to its folder."""
+        top = store.GetRootFolder()
+        name = default_name(parts[0]) if parts else None
+        own = self._default_folder(store, name) if name else None
+        # Going through the names takes seconds in a shared mailbox, so not when
+        # its own one is at the top (Gmail's is not) and has the name.
+        if own is not None and (name == "Inbox" or (same_name(own.Name, parts[0]) and path_of(own).count("/") == 1)
+                                or not any(same_name(f.Name, parts[0]) for f in top.Folders)):
+            top, parts = own, parts[1:]
+        return self._below(top, parts)
+
+    @staticmethod
+    def _has_name(folder) -> bool:
+        """The hidden folder of a data file has none: it reads as "", or fails
+        in a way that makes pywin32 give a method instead."""
+        name = folder.Name
+        return isinstance(name, str) and name != ""
+
+    def _own_folder(self, store, kind: int):
+        """A store's default folder of a kind, or None when it has none. A data
+        file (.pst) that is no account's would make a missing one when asked, so
+        there it is opened by its id, if it has one. Such a file has no Inbox
+        and gives a hidden folder without a name instead, which keeps the ids."""
+        try:
+            if kind in MADE_WHEN_ASKED and store.ExchangeStoreType == OL_NOT_EXCHANGE:
+                inbox, tag = store.GetDefaultFolder(OL_FOLDER_INBOX), MADE_WHEN_ASKED[kind]
+                if not self._has_name(inbox):
+                    if tag is None:
+                        return None
+                    kept = inbox.PropertyAccessor.GetProperty(PROPTAG + tag)
+                    return self.session().GetFolderFromID(bytes(kept[4] if kind == OL_FOLDER_JUNK else kept).hex().upper(), store.StoreID)
+            f = store.GetDefaultFolder(kind)
+            return f if self._has_name(f) else None
+        except Exception:  # noqa: BLE001 - a store without one
+            return None
+
+    def _default_folder(self, store, name: str):
+        """A store's own folder for one of DEFAULT_FOLDERS, or None: another
+        store's does not count."""
+        f = self._own_folder(store, DEFAULT_FOLDERS[name][0])
+        return f if f is not None and (name == "Inbox" or f.StoreID == store.StoreID) else None
+
+    def _renamed_defaults(self, store) -> dict[str, str]:
+        """{entry id: English name} of the default folders with another name."""
+        own = {name: self._default_folder(store, name) for name in DEFAULT_FOLDERS}
+        return {f.EntryID: name for name, f in own.items() if f is not None and default_name(f.Name) != name}
+
+    def _not_a_default(self, store, name: str) -> None:
+        """Refuse a name for a folder at the top of a store that would take the
+        place of one of its default folders in paths."""
+        known = default_name(name)
+        own = self._default_folder(store, known) if known else None
+        if own is not None:
+            raise OutlookError(f"{name!r} already stands for {path_of(own)!r} in paths; choose another name. Nothing was changed.")
 
     @staticmethod
     def _flags(folder) -> tuple[bool, bool]:
@@ -584,6 +638,7 @@ class WinBackend:
         if hit and not refresh and time.monotonic() - hit[0] < self.FOLDER_CACHE_SECONDS:
             return hit[1]
         out: list[dict[str, Any]] = []
+        own = self._renamed_defaults(s)
 
         def walk(folder, path: str, mail: bool, level: int) -> None:
             for f in folder.Folders:
@@ -592,7 +647,8 @@ class WinBackend:
                     continue
                 kind = f.DefaultItemType
                 p = f"{path}/{name_in_path(f.Name)}"
-                out.append({"path": p, "id": f.EntryID, "type": kind, "mail": mail and kind == 0})
+                entry = f.EntryID
+                out.append({"path": p, "id": entry, "type": kind, "mail": mail and kind == 0, "default": own.get(entry)})
                 if has_subfolders and level < 50:
                     walk(f, p, mail and kind == 0, level + 1)
 
@@ -624,9 +680,10 @@ class WinBackend:
 
     def _folders_in(self, s, with_counts: bool, depth: int, refresh: bool) -> list[dict[str, Any]]:
         if not with_counts:
-            return [{"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other")}
+            return [{"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other"), **({"default": e["default"]} if e["default"] else {})}
                     for e in self._tree(s, refresh) if e["path"].count("/") <= depth]
         out: list[dict[str, Any]] = []
+        own = self._renamed_defaults(s)
 
         def walk(folder, path: str, level: int) -> None:
             for f in folder.Folders:
@@ -635,7 +692,8 @@ class WinBackend:
                     continue
                 p = f"{path}/{name_in_path(f.Name)}"
                 out.append({"path": p, "type": ITEM_TYPES.get(f.DefaultItemType, "other"),
-                            "items": f.Items.Count, "unread": f.UnReadItemCount})
+                            "items": f.Items.Count, "unread": f.UnReadItemCount,
+                            **({"default": own[f.EntryID]} if own and f.EntryID in own else {})})
                 if has_subfolders and level + 1 < depth:
                     walk(f, p, level + 1)
 
@@ -1542,10 +1600,8 @@ class WinBackend:
                 root = s.GetRootFolder()
             except Exception:  # noqa: BLE001 - a store that isn't reachable now
                 continue
-            try:
-                default = s.GetDefaultFolder(OL_FOLDER_CALENDAR).EntryID
-            except Exception:  # noqa: BLE001 - a store without one (a .pst)
-                default = None
+            own = self._own_folder(s, OL_FOLDER_CALENDAR)
+            default = own.EntryID if own is not None else None
             bin_ = self._deleted_items(s)
             skip = bin_.EntryID if bin_ is not None else None
 
@@ -2238,7 +2294,9 @@ class WinBackend:
         if calendar:
             dest = self._calendar(calendar, None)
         else:
-            dest = a.Parent.Store.GetDefaultFolder(OL_FOLDER_CALENDAR)
+            dest = self._own_folder(a.Parent.Store, OL_FOLDER_CALENDAR)
+            if dest is None:
+                raise OutlookError(f"{path_of(a.Parent)!r} is in a store without a calendar: say where the event goes with `calendar`.")
         subject, start = a.Subject, iso(a.Start)
         moved = a.Move(dest)
         return {"restored": True, "id": moved.EntryID, "subject": subject, "start": start,
@@ -3131,20 +3189,18 @@ class WinBackend:
         store = folder.Store
         if folder.EntryID == store.GetRootFolder().EntryID:
             return True
-        for kind in DEFAULT_FOLDER_KINDS:
-            try:
-                if store.GetDefaultFolder(kind).EntryID == folder.EntryID:
-                    return True
-            except Exception:  # noqa: BLE001 - not in this store
-                continue
-        return False
+        own = (self._own_folder(store, kind) for kind in DEFAULT_FOLDER_KINDS)
+        return any(f is not None and f.EntryID == folder.EntryID for f in own)
 
     def create_folder(self, parent, name) -> dict[str, Any]:
         p = self._folder(parent)
-        if p.EntryID != p.Store.GetRootFolder().EntryID and p.DefaultItemType != 0:
+        at_top = p.EntryID == p.Store.GetRootFolder().EntryID
+        if not at_top and p.DefaultItemType != 0:
             raise OutlookError(f"{path_of(p)!r} is not a mail folder.")
         if any(f.Name.strip().casefold() == name.casefold() for f in p.Folders):
             raise OutlookError(f"{path_of(p)!r} already has a folder {name!r}.")
+        if at_top:
+            self._not_a_default(p.Store, name)
         f = p.Folders.Add(name, OL_FOLDER_INBOX)  # a mail folder
         self.forget_folders()
         return {"created": path_of(f)}
@@ -3154,6 +3210,8 @@ class WinBackend:
         if self._special(f):
             raise OutlookError(f"{path_of(f)!r} is one of Outlook's own folders; it can't be renamed here.")
         old = path_of(f)
+        if old.count("/") == 1 and default_name(name) != default_name(f.Name):
+            self._not_a_default(f.Store, name)
         f.Name = name
         self.forget_folders()
         return {"renamed": old, "now": path_of(f)}

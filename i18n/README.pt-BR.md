@@ -194,7 +194,7 @@ Basta descrever o que você quer em linguagem comum.
 
 ### 📬 Contas e repositórios
 
-`outlook_get_status` nomeia as contas e os repositórios (stores): caixas de correio, caixas de correio compartilhadas e arquivos locais. Um repositório é a primeira parte de todo caminho de pasta, como `Team Support/Inbox`; um caminho sem ele indica o repositório padrão, então `Inbox` funciona. No Mac, nomeie a conta: a padrão pode ser outra caixa de correio diferente da que você espera.
+`outlook_get_status` nomeia as contas e os repositórios (stores): caixas de correio, caixas de correio compartilhadas e arquivos locais. Um repositório é a primeira parte de todo caminho de pasta, como `Team Support/Inbox`; um caminho sem ele indica o repositório padrão, então `Inbox` funciona. `Sent Items`, `Drafts`, `Deleted Items` e `Junk Email` encontram essas pastas em uma caixa de correio de qualquer idioma. No Mac, nomeie a conta: a padrão pode ser outra caixa de correio diferente da que você espera.
 
 ### ✍️ Rascunhos, alterados no lugar
 
