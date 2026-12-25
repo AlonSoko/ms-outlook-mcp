@@ -360,10 +360,10 @@ def _quote_headers(lines: list[str], divided: bool = False) -> bool:
     more "Name: value" lines, among them the sender and the subject; or, for
     a subject not in a known language, the whole date and time it was sent and
     an address of the sender. The sender comes first; below a line of dashes
-    it may come later (Thunderbird starts with the subject) and needs no
-    address. "From: Tel Aviv, To: Paris, Date: ..." and "Organizer: ...,
-    When: ..., Where: ..." are a message's own text. When in doubt it is not
-    a quote: one left in does less harm than lines lost."""
+    it may come later (Thunderbird starts with the subject). "From: Tel Aviv,
+    To: Paris, Date: ..." and "Organizer: ..., When: ..., Where: ..." are a
+    message's own text. When in doubt it is not a quote: one left in does less
+    harm than lines lost."""
     import re
     if not divided and not _sender_line(lines[0]):
         return False
@@ -380,9 +380,7 @@ def _quote_headers(lines: list[str], divided: bool = False) -> bool:
     if any(_sender_line(x, _SUBJECT) for x in heads) and any(map(_sender_line, heads[:4])):
         return True
     dated = [bool(re.search(r"(?<!\d)\d{4}(?!\d)", x) and re.search(r"\d\s?[:.h]\s?\d{2}(?!\d)", x)) for x in heads[:4]]
-    if divided:
-        return any(dated) and any(map(_sender_line, heads[:4]))
-    return any(dated) and "@" in heads[0]
+    return any(dated) and any("@" in x and _sender_line(x) for x in heads[:4])
 
 
 def new_text(body: str | None) -> tuple[str, bool]:
