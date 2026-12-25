@@ -61,6 +61,15 @@ def test_preview_makes_nothing(box):
     assert out["preview"][0] == {"row": 1, "to": ["ana@x.com"], "subject": "x", "body": "Ana"}
 
 
+@pytest.mark.parametrize("preview", [True, False])
+def test_the_shared_cc_is_checked_and_split_before_the_first_draft(box, preview):
+    with pytest.raises(ValueError, match="an entry is empty"):
+        call("outlook_create_drafts", {"subject": "s", "body": "b", "rows": ROWS, "cc": ["boss@x.com", " "], "preview": preview})
+    assert box.made == []
+    call("outlook_create_drafts", {"subject": "s", "body": "b", "rows": ROWS, "cc": ["boss@x.com; dan@x.com"]})
+    assert [d.cc for d in box.made] == [["boss@x.com", "dan@x.com"]] * 2
+
+
 def test_everything_is_checked_first(box, tmp_path):
     for args, words in (
         ({"body": "{{Nmae}}"}, r"No column for \{\{nmae\}\}.*Amount, Name, to"),
@@ -93,6 +102,8 @@ def test_a_comma_in_a_name_does_not_make_two_recipients():
     assert _addresses("Ana Ruiz, ben@x.com") == ["Ana Ruiz", "ben@x.com"]
     assert _addresses('"Garcia Lopez, Ana Maria" <ana@x.com>') == ['"Garcia Lopez, Ana Maria" <ana@x.com>']
     assert _addresses("Cohen, Ben") == ["Cohen, Ben"] and _addresses(" ; ") == []
+    assert _addresses("Cohen@Work, Ben <ben@x.com>, dan@x.com") == ["Cohen@Work, Ben <ben@x.com>", "dan@x.com"]
+    assert _addresses("Ana <ana@server>, Dan Levi, ben@server") == ["Ana <ana@server>", "Dan Levi", "ben@server"]
 
 
 @pytest.mark.parametrize("preview", [True, False])

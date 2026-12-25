@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from .. import backend as be
 from .. import late
@@ -315,10 +315,38 @@ SIGNATURE_HELP = ("A signature below your text: a name from outlook_list_signatu
                   "draft, its reply signature for a reply or forward; Windows only). None if left out.")
 
 
+def _addresses(cell: str) -> list[str]:
+    """The recipients in a cell, apart by ";", or by a comma next to an
+    address. Any other comma is part of a name, as in "Cohen, Ben" and
+    "Cohen, Ben <ben@example.com>": half a name can find someone else. A name
+    in quotes before its address is left as it is."""
+    import re
+    kept = str.maketrans(",;@", "\ue000\ue001\ue002")
+    cell = re.sub(r'(?:^|(?<=[;,]))\s*"[^"<>]*"\s*(?=<)', lambda m: m[0].translate(kept), cell)
+    # An address has a dot after its @, unlike the name in "Cohen@Work, Ben <...>".
+    cell = re.sub(r"([^\s<>,;\"@]@[^\s<>,;\"@]+(?:>|\.[^\s<>,;\"@]+))\s*,", r"\1;", cell)
+    cell = re.sub(r",\s*(?=[^\s<>,;\"@]+@)", ";", cell)
+    back = str.maketrans("\ue000\ue001\ue002", ",;@")
+    return [a.strip().translate(back) for a in cell.split(";") if a.strip()]
+
+
+def _apart(people: Any) -> Any:
+    if not isinstance(people, list) or not all(isinstance(entry, str) for entry in people):
+        return people  # refused as what it is
+    apart = [_addresses(entry) for entry in people]
+    if not all(apart):
+        raise ValueError("an entry is empty; leave it out, or give an empty list for no one")
+    return [one for several in apart for one in several]
+
+
+# People, one in each entry: an entry with several of them ("a@x.com; b@x.com") becomes several.
+People = Annotated[list[str], BeforeValidator(_apart)]
+
+
 class CreateDraft(SendOptions):
-    to: list[str] = Field(default_factory=list, description="Recipients: addresses, \"Name <address>\", or names Outlook can find in the address book.")
-    cc: list[str] = Field(default_factory=list)
-    bcc: list[str] = Field(default_factory=list)
+    to: People = Field(default_factory=list, description="Recipients, one in each entry: addresses, \"Name <address>\", or names Outlook can find in the address book. A name it can't find stays in the draft as it is and is listed in `unresolved`.")
+    cc: People = Field(default_factory=list)
+    bcc: People = Field(default_factory=list)
     subject: str = ""
     body: str = ""
     body_format: BodyFormat = Field("text", description="\"text\" (paragraphs separated by blank lines) or \"html\".")
@@ -345,7 +373,7 @@ class CreateDrafts(SendOptions):
     rows: list[dict[str, str]] = Field(default_factory=list, max_length=100, description="One draft per row: {\"to\": address, column: value...}. Or give `list_file`.")
     list_file: str | None = Field(None, description="Absolute path of a CSV file or an Excel workbook (first sheet), column names in the first row, one draft per row; up to 100 rows. Dates in a workbook come out as 2026-12-25.")
     to_column: str = Field("to", description="The column holding each draft's recipient (addresses or names). Separate several with ';': a comma separates addresses but not names, since \"Cohen, Ben\" is one person.")
-    cc: list[str] = Field(default_factory=list, description="Copied on every draft.")
+    cc: People = Field(default_factory=list, description="Copied on every draft.")
     attachments: list[str] = Field(default_factory=list, description="Files on every draft (absolute paths). A column named \"attachments\" adds files per row (';' between paths).")
     importance: Literal["low", "normal", "high"] = "normal"
     account: str | None = Field(None, description="The account to send from; Outlook's default if left out.")
@@ -354,15 +382,6 @@ class CreateDrafts(SendOptions):
 
 
 PLACEHOLDER = __import__("re").compile(r"\{\{\s*([^{}]+?)\s*\}\}")
-
-
-def _addresses(cell: str) -> list[str]:
-    """The recipients in a cell, apart by ";", or by a comma next to an
-    address. Any other comma is part of a name, as in "Cohen, Ben" and
-    "Cohen, Ben <ben@example.com>": half a name can find someone else."""
-    import re
-    cell = re.sub(r"(@[^\s<>,;\"]+>?)\s*,", r"\1;", cell)
-    return [a.strip() for a in re.sub(r",\s*(?=[^\s<>,;\"]+@)", ";", cell).split(";") if a.strip()]
 
 
 def _maybe_several(one: str) -> bool:
@@ -495,8 +514,8 @@ def reply(p: Reply) -> dict[str, Any]:
 
 
 class Forward(Respond):
-    to: list[str] = Field(description="Who to forward it to.")
-    cc: list[str] = Field(default_factory=list)
+    to: People = Field(description="Who to forward it to.")
+    cc: People = Field(default_factory=list)
 
 
 @tool("outlook_forward", Forward, read_only=False)
@@ -520,9 +539,9 @@ class TextEdit(Params):
 class UpdateDraft(SendOptions):
     id: str = Field(description="The draft's id, from outlook_create_draft, outlook_reply, outlook_forward or outlook_list_messages on Drafts.")
     subject: str | None = None
-    to: list[str] | None = Field(None, description="The new list of To recipients, replacing the old one. Left out: unchanged.")
-    cc: list[str] | None = Field(None, description="The new Cc list, replacing the old one.")
-    bcc: list[str] | None = Field(None, description="The new Bcc list, replacing the old one.")
+    to: People | None = Field(None, description="The new list of To recipients, replacing the old one. Left out: unchanged.")
+    cc: People | None = Field(None, description="The new Cc list, replacing the old one.")
+    bcc: People | None = Field(None, description="The new Bcc list, replacing the old one.")
     importance: Literal["low", "normal", "high"] | None = None
     body: str | None = Field(None, description="A new body, replacing the whole old one, quoted original included. To change a few words, use `edits` instead.")
     body_format: BodyFormat = "text"
@@ -766,8 +785,8 @@ class CreateEvent(EventFields):
     start: dt.datetime
     end: dt.datetime
     calendar: str | None = Field(None, description="A calendar folder path; the default calendar if left out.")
-    attendees: list[str] = Field(default_factory=list, description="Required attendees: addresses or names. Makes it a meeting. Windows only.")
-    optional_attendees: list[str] = Field(default_factory=list, description="Windows only.")
+    attendees: People = Field(default_factory=list, description="Required attendees: addresses or names. Makes it a meeting. Windows only.")
+    optional_attendees: People = Field(default_factory=list, description="Windows only.")
     rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
     recurrence: Recurrence | None = None
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
@@ -793,8 +812,8 @@ def create_event(p: CreateEvent) -> dict[str, Any]:
 
 class UpdateEvent(EventFields):
     id: str
-    add_attendees: list[str] = Field(default_factory=list, description="Windows only.")
-    remove_attendees: list[str] = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
+    add_attendees: People = Field(default_factory=list, description="Windows only.")
+    remove_attendees: People = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
     reset_changed_occurrences: bool = Field(False, description="Windows, only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first.")
@@ -954,7 +973,7 @@ def respond_to_meeting(p: RespondToMeeting) -> dict[str, Any]:
 
 
 class FreeBusy(Params):
-    people: list[str] = Field(min_length=1, max_length=20, description="Addresses or names (rooms too).")
+    people: People = Field(min_length=1, max_length=20, description="Addresses or names (rooms too).")
     start: dt.datetime
     end: dt.datetime
     interval_minutes: int = Field(30, ge=5, le=1440)
@@ -977,8 +996,8 @@ Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
 class FindTime(Params):
-    people: list[str] = Field(min_length=1, max_length=20, description="Who must be free: addresses or names. Include the user's own address to check their calendar too.")
-    optional: list[str] = Field(default_factory=list, max_length=20, description="Who should be free if possible: times they are free rank first.")
+    people: People = Field(min_length=1, max_length=20, description="Who must be free: addresses or names. Include the user's own address to check their calendar too.")
+    optional: People = Field(default_factory=list, max_length=20, description="Who should be free if possible: times they are free rank first.")
     rooms: list[str] = Field(default_factory=list, max_length=20, description="Rooms to choose from (addresses or names): a time needs one of them free.")
     duration_minutes: int = Field(30, ge=5, le=600)
     start: dt.datetime = Field(description="Look from this local time (ISO 8601; a date alone means its morning).")
