@@ -189,3 +189,53 @@ def test_a_long_result_is_cut(outlook):
     c = late._Call("t", "k")
     c.outcome.set_result({"text": "x" * 9000})
     assert late._state(c).endswith("x…") and len(late._state(c)) < late.SHOWN + 300
+
+
+def test_a_change_cancelled_while_it_waits_for_its_turn_never_runs(outlook):
+    """Behind another call: it has not reached Outlook, so nothing is left to finish."""
+    be.worker().budget = be.worker().queue_wait = 5
+    blocker = threading.Thread(target=lambda: call("outlook_list_messages", {}), daemon=True)
+    blocker.start()
+    until(lambda: be.worker()._queue is not None and be.worker()._queue.empty())
+
+    async def main():
+        async with anyio.create_task_group() as group:
+            async def ask():
+                await server.run_tool("outlook_create_event", EVENT)
+            group.start_soon(ask)
+            while be.worker()._queue.empty():
+                await anyio.sleep(0.005)
+            group.cancel_scope.cancel()
+    anyio.run(main)
+    until(lambda: not late._calls)  # forgotten at once, not after the queue's wait
+    outlook.dialog.set()
+    blocker.join(5)
+    be.worker().call(lambda: None)  # whatever was queued had its turn
+    assert outlook.made == []
+    assert call("outlook_create_event", EVENT) == {"id": "E1"}
+
+
+class CommandError(Exception):
+    """appscript's, as it is when Apple Events gave up waiting."""
+    errornumber = -1712
+
+    def __str__(self):
+        return "Command failed:\n\t\tOSERROR: -1712\n\t\tMESSAGE: Apple event timed out."
+
+
+def test_no_answer_to_an_apple_event_is_not_called_a_failure(outlook):
+    """Outlook still has the request: made again, a meeting could be answered twice."""
+    outlook.dialog.set()
+    outlook.fail = CommandError()
+    with pytest.raises(OutlookError, match="may still go through, or have gone through already"):
+        call("outlook_create_event", EVENT)
+    outlook.fail = None
+    refused("got no answer from Outlook in time, so it may have gone through")
+    assert call("outlook_create_event", EVENT) == {"id": "E1"}
+
+
+def test_an_apple_event_that_gave_up_after_the_time_limit(outlook):
+    outlook.fail = CommandError()
+    times_out(outlook)
+    answer(outlook)
+    refused("make the call again only if it did not")

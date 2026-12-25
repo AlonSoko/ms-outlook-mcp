@@ -1696,6 +1696,8 @@ def call(name: str, arguments: dict[str, Any] | None, caller: late.Caller | None
     if t is None:
         raise OutlookError(f"No tool named {name!r}. Tools: {', '.join(sorted(TOOLS))}.")
     params = t.params.model_validate(arguments or {})
-    if t.read_only:
-        return be.worker().call(t.run, params)
-    return late.run(name, params, lambda: be.worker().call(t.run, params), caller or late.Caller())
+    caller = caller or late.Caller()
+
+    def run() -> Any:
+        return be.worker().call(t.run, params, queued=caller.queued)
+    return run() if t.read_only else late.run(name, params, run, caller)

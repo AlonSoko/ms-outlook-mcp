@@ -144,6 +144,35 @@ async def run_tool(name: str, arguments: dict[str, Any] | None, pictures: bool =
     return result
 
 
+class OutlookServer(Server):
+    """MCP's server drops an argument its tool does not have, and the call then
+    runs without it: an empty draft, the Inbox instead of the folder named. So
+    such a call is refused."""
+
+    _takes: dict[str, list[str]] | None = None
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        if self._takes is None:
+            self._takes = {t.name: list(t.model_dump(by_alias=True)["inputSchema"].get("properties", {}))
+                           for t in await self.list_tools()}
+        if name in self._takes:
+            refuse_unknown(name, arguments, self._takes[name])
+        return await super().call_tool(name, arguments, *args, **kwargs)
+
+
+def refuse_unknown(what: str, given: dict[str, Any], known: Any) -> None:
+    unknown = [k for k in given if k not in known]
+    if not unknown:
+        return
+    said = (f"Nothing was run: {what} has no {', '.join(repr(k) for k in unknown)}. "
+            f"It takes {', '.join(repr(k) for k in known)}.")
+    if "params" in known:
+        said += (" The Outlook tool's own arguments go inside \"params\", such as "
+                 + ('{"tool": "outlook_list_messages", "params": {"folder": "Archive"}}.' if "tool" in known
+                    else '{"params": {"folder": "Archive"}}.'))
+    raise ToolError(said)
+
+
 def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
     chosen = sorted(TOOLS) if not names else names
     out = []
@@ -188,7 +217,7 @@ def tool_mode(mode: str | None = None) -> str:
 
 def build(mode: str | None = None) -> Server:
     mode = tool_mode(mode)
-    server = Server("outlook", instructions=INSTRUCTIONS)
+    server = OutlookServer("outlook", instructions=INSTRUCTIONS)
     # The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
     # argument, so it is set where both lines keep it: on the low-level server.
     (getattr(server, "_lowlevel_server", None) or server._mcp_server).version = __version__
@@ -217,7 +246,8 @@ def build(mode: str | None = None) -> Server:
     async def outlook_run_steps(steps: list[dict[str, Any]], stop_on_error: bool = True) -> Any:
         """Run several Outlook tools in order: steps = [{"tool": name, "params": {...}}].
         Each step's result or error is returned; with stop_on_error the first
-        error ends the run."""
+        error ends the run, and so does a step that could not do all its items
+        (`failed` in its result)."""
         results, caller = [], Caller()
         for i, step in enumerate(steps):
             name = step.get("tool") if isinstance(step, dict) else None
@@ -227,8 +257,15 @@ def build(mode: str | None = None) -> Server:
                     break
                 continue
             try:
+                refuse_unknown("a step", step, ("tool", "params"))
                 result = await run_tool(name, step.get("params"), pictures=False, caller=caller)
                 results.append({"step": i, "tool": name, "result": result})
+                if stop_on_error and isinstance(result, dict) and result.get("failed"):
+                    left = len(steps) - i - 1
+                    if left:
+                        results[-1]["stopped"] = (f"{len(result['failed'])} of its items failed, so the "
+                                                  f"{left} step(s) after it were not run.")
+                    break
             except ToolError as exc:
                 results.append({"step": i, "tool": name, "error": str(exc)})
                 if stop_on_error:

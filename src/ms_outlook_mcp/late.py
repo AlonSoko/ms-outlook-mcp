@@ -10,6 +10,9 @@ made again runs nothing the first time: it is refused, saying that the first
 one still waits, or how it ended. The one after that runs. It is always an
 error that says nothing was run, never the first one's result as if it were
 new: things may have changed since.
+
+On the Mac, Apple Events can give up waiting too. Then no one learns how the
+call ended, so the same call is refused once with the advice to look.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .errors import OutlookError, OutlookTimeout, unexpected
+from .errors import OutlookError, OutlookTimeout, no_answer, unexpected
 
 KEEP = 600.0  # seconds after its end; the same call is taken as a new one then
 SHOWN = 4000  # characters of its result
@@ -51,17 +54,30 @@ class Caller:
     def __init__(self) -> None:
         self._gone = False
         self._answers: list[_Call] = []
+        self._queued: Future | None = None
+
+    def queued(self, future: Future) -> None:
+        """A call is about to wait for its turn at Outlook."""
+        with _lock:
+            self._queued = future
+            gone = self._gone
+        if gone:
+            future.cancel()
 
     def answered(self, call: _Call) -> None:
         """Under the lock: `call` ended in time."""
         (_calls if self._gone else self._answers).append(call)
 
     def leave(self) -> None:
-        """The client cancelled the request: none of its answers arrive."""
+        """The client cancelled the request: none of its answers arrive. A call
+        that still waits for its turn is not run; one inside Outlook goes on."""
         with _lock:
             self._gone = True
             _calls.extend(self._answers)
             self._answers = []
+            waiting = self._queued
+        if waiting is not None:
+            waiting.cancel()
 
 
 def run(tool: str, params: Any, change: Callable[[], Any], caller: Caller) -> Any:
@@ -87,7 +103,16 @@ def run(tool: str, params: Any, change: Callable[[], Any], caller: Caller) -> An
             f"{exc.what} {tool} was not cancelled: it may still go through once the dialog is answered. "
             "Ask the user to answer it, then make the same call again: the first time, that runs nothing "
             "and tells how this one ended.") from None
-    except BaseException:
+    except BaseException as exc:
+        if no_answer(exc):
+            unknown: Future = Future()
+            unknown.set_exception(exc)
+            with _lock:
+                call.ends_with(unknown)
+            raise OutlookError(
+                f"Outlook did not answer in time (Apple event timed out). {tool} may still go through, or have "
+                "gone through already: ask the user to look in Outlook. Make the call again only if it did not. "
+                "The first time, that runs nothing and says so.") from None
         with _lock:
             _calls.remove(call)
         raise
@@ -110,6 +135,9 @@ def _state(c: _Call) -> str:
                        "the call is stuck: restarting Outlook ends it, and if it is still refused then, "
                        "restart this MCP server.")
     exc = c.outcome.exception()
+    if exc is not None and no_answer(exc):
+        return said + ("got no answer from Outlook in time, so it may have gone through or still do so. Look in "
+                       "Outlook, and make the call again only if it did not.")
     if exc is not None:
         why = str(exc) if isinstance(exc, OutlookError) else unexpected(exc)
         return said + f"failed in the end: {why.rstrip('.')}. Make the call again to retry."
