@@ -180,7 +180,7 @@ class Outlook:
 
     def __init__(self, *people):
         self.saved, self.props, self.sent = list(people), {PROP_FINVITED: True, PROP_LAST_SENT: 0}, []
-        self.open, self.fail = None, None
+        self.open, self.fail, self.book = None, None, {}  # book: who a name is found as
 
     def item(self, id):
         a = self.open and self.open()
@@ -206,7 +206,7 @@ class Meeting:
             Count = property(len)
             Item = lambda _s, i: person(people[i - 1])  # noqa: E731
             Remove = lambda _s, i: people.pop(i - 1)  # noqa: E731
-            Add = lambda _s, p: people.append(p) or person(p)  # noqa: E731
+            Add = lambda _s, p: people.append(self.box.book.get(p, p)) or person(p)  # noqa: E731
         return Recipients(map(person, people))
 
     @property
@@ -287,6 +287,23 @@ def test_a_failed_cancellation_leaves_those_invited_again_in_the_meeting():
     box.fail = "Outlook is offline"
     out = b.send_meeting("1")
     assert out["removed_not_told"] == ["dan"] and box.saved == ["ben", "chen"] and box.props[PROP_REMOVED] == "dan"
+
+
+def test_no_cancellation_when_outlook_no_longer_finds_the_one_removed():
+    box, b = meeting("ben", "chen")
+    b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
+    box.book["chen"] = "another chen"
+    out = b.send_meeting("1")
+    assert box.sent == [("invited", ["ben"])] and box.saved == ["ben"]  # and no one gets an update instead
+    assert out["removed_not_told"] == ["chen"] and "no longer finds chen" in out["removed_not_told_reason"]
+
+
+def test_someone_there_already_is_not_taken_for_one_just_added():
+    box, b = meeting("ben", "chen")
+    del box.props[PROP_LAST_SENT]  # a meeting from another program
+    b.update_event(UpdateEvent(id="1", add_attendees=["chen", "dan"]))
+    assert "tells" not in b.update_event(UpdateEvent(id="1", remove_attendees=["dan"]))["note"]
+    assert "tells chen" in b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))["note"]
 
 
 def test_when_the_cancellation_fails_they_stay_removed_and_the_answer_says_so():

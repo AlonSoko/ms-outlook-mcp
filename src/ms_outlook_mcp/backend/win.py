@@ -1696,23 +1696,19 @@ class WinBackend:
             rp.StartTime = com_time(times[0])
             rp.Duration = times[1]
         self._apply_fields(a, p)
+        untold = []
+        if sent:  # noted before anyone is taken off, so no one is without a note
+            added, was = self._added(a), self._keys(a)
+            untold = [x for x in (self._person(a.Recipients.Item(i)) for i in gone) if self._key(x) not in added]
+            if untold:
+                self._set_removed(a, [*self._removed(a), *map(self._key, untold)])
         if adding:
             a.MeetingStatus = 1
             self._add_attendees(a, adding, 1)
-        untold = []
-        if sent:
-            added = self._added(a)
-            untold = [x for x in (self._person(a.Recipients.Item(i)) for i in gone) if self._key(x) not in added]
+            if sent:
+                self._set_added(a, [*added, *(x for x in self._keys(a) if x not in was)])
         for i in gone:
             a.Recipients.Remove(i)
-        if untold:
-            self._set_removed(a, [*self._removed(a), *map(self._key, untold)])
-        if sent and adding:
-            count = a.Recipients.Count
-            new = [a.Recipients.Item(i) for i in range(count - len(adding) + 1, count + 1)]  # the last ones
-            for r in new:
-                r.Resolve()  # its address, which is how it is known later
-            self._set_added(a, [*added, *(self._key(self._person(r)) for r in new)])
         a.Save()
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
@@ -1743,12 +1739,20 @@ class WinBackend:
     def _key(person: dict[str, Any]) -> str:
         return (person["email"] or person["name"]).casefold()
 
+    def _keys(self, a) -> list[str]:
+        """How each attendee is known: by address, so those just added are
+        looked up first."""
+        for r in a.Recipients:
+            if not r.Resolved:
+                r.Resolve()
+        return [self._key(self._person(r)) for r in a.Recipients]
+
     @staticmethod
-    def _last_sent(a) -> str | None:
+    def _last_sent(a) -> str:
         try:
             return str(a.PropertyAccessor.GetProperty(PROP_LAST_SENT))
-        except Exception:  # noqa: BLE001 - not there
-            return None
+        except Exception:  # noqa: BLE001 - not there, on a meeting from another program
+            return ""
 
     def _added(self, a) -> list[str]:
         """Who was added since the meeting was last sent, from here or from
@@ -1760,9 +1764,7 @@ class WinBackend:
         return who if when == self._last_sent(a) else []
 
     def _set_added(self, a, who: list[str]) -> None:
-        when = self._last_sent(a)
-        if when is not None:
-            a.PropertyAccessor.SetProperty(PROP_ADDED, "\n".join([when, *dict.fromkeys(who)]))
+        a.PropertyAccessor.SetProperty(PROP_ADDED, "\n".join([self._last_sent(a), *dict.fromkeys(who)]))
 
     def _at(self, a, who: str) -> int:
         """The place of an attendee in a meeting, 0 if not there."""
@@ -1789,6 +1791,9 @@ class WinBackend:
             r = a.Recipients.Add(x)
             r.Type = 1
             r.Resolve()
+        lost = [x for x in who if not self._at(a, x)]
+        if lost:  # nothing is saved
+            raise OutlookError("Outlook no longer finds " + ", ".join(lost) + ".")
         self._set_removed(a, [])
         a.Save()
 
@@ -1798,6 +1803,8 @@ class WinBackend:
             i = self._at(a, x)
             if i:
                 a.Recipients.Remove(i)
+            elif send:  # it would go to the others, as an update
+                raise OutlookError(f"Outlook no longer shows {x} in the meeting.")
         if send:
             a.Send()  # only to those just taken off, as a cancellation
         else:
