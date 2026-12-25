@@ -31,7 +31,7 @@
 
 Ein MCP-Server (Model Context Protocol), der KI-Agenten Zugriff auf das Outlook gibt, das auf Ihrem Computer geöffnet ist: das klassische Outlook unter Windows über sein COM-Objektmodell und Legacy Outlook unter macOS über AppleScript. Er spricht nie selbst mit Exchange, Microsoft 365 oder einem Mailserver, braucht weder eine App-Registrierung noch einen API-Schlüssel oder eine Administratorzustimmung und erreicht genau das, was Ihr angemeldetes Outlook erreicht: Ihr Postfach, freigegebene Postfächer, PST-Dateien und das Adressbuch der Organisation.
 
-> **Status:** 0.4.x. E-Mail, Kalender, Personen, Aufgaben und Postfacheinstellungen funktionieren auf beiden Plattformen; wo das Outlook einer Plattform etwas nicht kann, sagt das Tool es.
+> **Status:** E-Mail, Kalender, Personen, Aufgaben und Postfacheinstellungen funktionieren auf beiden Plattformen; wo das Outlook einer Plattform etwas nicht kann, sagt das Tool es.
 
 ## 🎬 Demo
 
@@ -271,9 +271,13 @@ Outlook schützt seine Skriptschnittstelle vor Programmen, denen es nicht vertra
 Die Tools, ihre Argumente und ihre Antworten sind auf beiden Plattformen gleich. Legacy Outlook für Mac bietet Skripten weniger als das klassische Outlook unter Windows. Deshalb gibt es Folgendes nur unter Windows, und auf dem Mac sagt das Tool es:
 
 - Besprechungen mit Teilnehmern erstellen, ändern oder absagen (der Mac beantwortet Einladungen, verwaltet seine eigenen Termine und liest Frei/Gebucht-Zeiten)
-- Ein einzelnes Vorkommen einer Serie ändern oder löschen (der Mac listet und liest jedes einzeln und ändert die ganze Serie)
-- Regeln, die Raumliste sowie Position, Telefonnummern, Vorgesetzte und Mitarbeitende einer Person
-- Verzögerte Zustellung, Bestätigungen und Vertraulichkeit bei Entwürfen
+- Einen Serientermin erstellen sowie ein einzelnes Vorkommen einer Serie ändern oder löschen (der Mac listet und liest jedes einzeln und ändert die ganze Serie)
+- Gelöschte Termine: auflisten, in einen Kalender zurücklegen oder endgültig entfernen
+- Der Kalender einer anderen Person über ihren Namen oder ihre Adresse (`owner`) und der Status `working_elsewhere`
+- Regeln, die Raumliste, die zuletzt verwendeten Empfänger von Outlook sowie Position, Telefonnummern, Vorgesetzte und Mitarbeitende einer Person
+- Verzögerte Zustellung, Bestätigungen und Vertraulichkeit bei Entwürfen sowie der Wert „default“ für `signature` (auf dem Mac wird die Signatur beim Namen genannt)
+- Eine Nachricht als .msg speichern (der Mac speichert .eml) und eine angehängte .msg-Datei lesen
+- Wie weit eine Aufgabe ist, in Prozent (`percent_complete`; der Mac kennt nur erledigt oder nicht)
 
 Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Windows bietet Skripten keinen funktionierenden Weg dorthin, daher sagen die Tools es dort. Auf dem Mac gehören Kategorien und Signaturen zur App, nicht zu einem einzelnen Konto.
 

@@ -31,7 +31,7 @@
 
 An MCP (Model Context Protocol) server that gives AI agents the Outlook program open on your computer: classic Outlook on Windows through its COM object model, and legacy Outlook on macOS through AppleScript. It never talks to Exchange, Microsoft 365 or any mail server itself, needs no app registration, API key or admin consent, and reaches exactly what your signed-in Outlook reaches: your mailbox, shared mailboxes, PST files and the organization's address book.
 
-> **Status:** 0.4.x. Mail, calendar, people, tasks and mailbox settings work on both platforms; where one platform's Outlook cannot do something, the tool says so.
+> **Status:** Mail, calendar, people, tasks and mailbox settings work on both platforms; where one platform's Outlook cannot do something, the tool says so.
 
 ## 🎬 Demo
 
@@ -271,9 +271,13 @@ Outlook guards its scripting against programs it doesn't trust. A prompt it show
 The tools, their arguments and their answers are the same on both platforms. Legacy Outlook for Mac gives scripts less than classic Outlook on Windows, so these are Windows only, and the tool says so on the Mac:
 
 - Making, changing or cancelling meetings with attendees (the Mac answers invitations, keeps its own appointments and reads free/busy)
-- Changing or deleting one occurrence of a series (the Mac lists and reads each one, and changes the whole series)
-- Rules, the room list, and a person's job title, phones, manager and reports
-- Delayed delivery, receipts and sensitivity on drafts
+- Making a recurring event, and changing or deleting one occurrence of a series (the Mac lists and reads each one, and changes the whole series)
+- Deleted events: listing them, putting one back in a calendar, or removing one for good
+- Someone else's calendar by their name or address (`owner`), and the status `working_elsewhere`
+- Rules, the room list, Outlook's recent recipients, and a person's job title, phones, manager and reports
+- Delayed delivery, receipts and sensitivity on drafts, and the `signature` "default" (the Mac takes a signature by its name)
+- Saving a message as .msg (the Mac saves .eml), and reading an attached .msg file
+- How far along a task is (`percent_complete`; the Mac knows only done or not done)
 
 Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so there the tools say so. On the Mac, categories and signatures belong to the app, not to one account.
 

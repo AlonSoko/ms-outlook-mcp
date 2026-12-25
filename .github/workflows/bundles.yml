@@ -88,16 +88,18 @@ jobs:
           name: offline-bundles
           path: out
 
-      # Unpacked with the tar a user has: Windows' own tar.exe, not Git's.
+      # Unpacked with the tar a user has: Windows' own tar.exe, not Git's. The
+      # folder's name holds what cmd could trip over: ( ) & ! and spaces.
       - name: Unpack (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $archive = Get-ChildItem out -Filter "*-offline-${{ matrix.platform }}.tar.gz"
-          New-Item -ItemType Directory b | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -xzf $archive.FullName -C b
+          $folder = 'Tools (x86)\a b & c!'
+          New-Item -ItemType Directory $folder | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf $archive.FullName -C $folder
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "BUNDLE=$((Get-ChildItem b -Directory)[0].FullName)" >> $env:GITHUB_ENV
+          "BUNDLE=$((Get-ChildItem $folder -Directory)[0].FullName)" >> $env:GITHUB_ENV
       - name: Unpack (macOS)
         if: runner.os == 'macOS'
         run: |

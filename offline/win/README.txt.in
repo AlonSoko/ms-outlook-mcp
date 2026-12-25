@@ -25,6 +25,7 @@ Install
      tar -xzf @NAME@-@VERSION@-offline-@PLATFORM@.tar.gz -C C:\Tools
 
    Any folder works; run-@NAME@.cmd finds the rest from where it is.
+   Its name may have spaces and parentheses, but better no &, %, ^ or !.
 
    Upgrading from an earlier version: quit the MCP client and delete the old
    C:\Tools\@NAME@-offline folder first. Extracting over it would leave the
@@ -38,7 +39,11 @@ Install
 
    Claude Code:
 
-     claude mcp add outlook -- cmd /c C:\Tools\@NAME@-offline\run-@NAME@.cmd
+     claude mcp add outlook -- cmd /c call C:\Tools\@NAME@-offline\run-@NAME@.cmd
+
+   Put the path in quotes if it has a space. Leave "call" in: without it
+   cmd takes the quotes off a path with some signs, such as the & in
+   "C:\R & D\...", and doesn't find the file.
 
    A client configured by JSON (mcp.json, claude_desktop_config.json):
 
@@ -46,7 +51,7 @@ Install
        "mcpServers": {
          "outlook": {
            "command": "cmd",
-           "args": ["/c", "C:\\Tools\\@NAME@-offline\\run-@NAME@.cmd"]
+           "args": ["/c", "call", "C:\\Tools\\@NAME@-offline\\run-@NAME@.cmd"]
          }
        }
      }

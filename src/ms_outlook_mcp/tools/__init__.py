@@ -768,7 +768,7 @@ class EventFields(Params):
     all_day: bool | None = Field(None, description="An all-day event: give start and end as dates; end is the day after the last. Say it again when moving one that is all-day already to a time with an offset.")
     location: str | None = None
     body: str | None = Field(None, description="The description (plain text).")
-    show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = None
+    show_as: Literal["free", "tentative", "busy", "out_of_office", "working_elsewhere"] | None = Field(None, description="\"working_elsewhere\": Windows only.")
     reminder_minutes: int | None = Field(None, ge=-1, le=40320, description="Minutes before the start; -1 for no reminder. Left out of a new event: Outlook's own default, which the result gives.")
     categories: list[str] | None = Field(None, description="Names from outlook_list_categories; one Outlook doesn't have is refused (outlook_create_category adds it). On Windows a series has one set for all its occurrences: a call that sets others on one occurrence is refused whole.")
     private: bool | None = None
@@ -820,7 +820,7 @@ class CreateEvent(EventFields):
     attendees: People = Field(default_factory=list, description="Required attendees: addresses or names. Makes it a meeting. Windows only.")
     optional_attendees: People = Field(default_factory=list, description="Windows only.")
     rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
-    recurrence: Recurrence | None = None
+    recurrence: Recurrence | None = Field(None, description="Makes a series. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
 
@@ -889,7 +889,7 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
 @tool("outlook_send_meeting", EventId, read_only=False)
 def send_meeting(p: EventId) -> dict[str, Any]:
     """Send a meeting's invitations, or its update after outlook_update_event.
-    Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). Attendees taken
+    Windows only. Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). Attendees taken
     off since the last send get a cancellation (`told_removed`). The result's
     `reach` counts the people and rooms, gives each group with its number of
     members, and lists the outside addresses."""
@@ -904,7 +904,7 @@ class CancelMeeting(EventId):
 @tool("outlook_cancel_meeting", CancelMeeting, read_only=False)
 def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
     """Cancel a meeting you organized: attendees get a cancellation and it
-    leaves your calendar. Needs sending to be allowed. A meeting you were
+    leaves your calendar. Windows only. Needs sending to be allowed. A meeting you were
     invited to is not yours to cancel: outlook_delete_event removes it from
     your calendar, quietly or telling the organizer."""
     _need_send("the cancellation")
@@ -913,7 +913,7 @@ def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
 
 class DeleteEvent(EventId):
     send_response: bool | None = Field(None, description="Only for a meeting you were invited to, where it is needed: false takes it off your calendar without sending the organizer anything (Exchange may still show them you declined); true declines it and tells them (needs sending to be allowed). Ignored for your own events, and for a meeting you already declined, which is deleted without a second answer.")
-    permanent: bool = Field(False, description="Windows, and only when the server was started with OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1: remove an event already in Deleted Items (an id from outlook_list_deleted_events, or the `id` a delete returned). Outlook no longer shows it, and it can't be brought back from here (an Exchange mailbox may keep it in Recoverable Items for a while): ask the user first. An event still in a calendar is refused: delete it without this first.")
+    permanent: bool = Field(False, description="Windows only, and only when the server was started with OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1: remove an event already in Deleted Items (an id from outlook_list_deleted_events, or the `id` a delete returned). Outlook no longer shows it, and it can't be brought back from here (an Exchange mailbox may keep it in Recoverable Items for a while): ask the user first. An event still in a calendar is refused: delete it without this first.")
 
 
 @tool("outlook_delete_event", DeleteEvent, read_only=False)
@@ -958,7 +958,7 @@ class ListDeletedEvents(Params):
 
 @tool("outlook_list_deleted_events", ListDeletedEvents)
 def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
-    """Windows: the events in Deleted Items, in every open mailbox, earliest
+    """Windows only: the events in Deleted Items, in every open mailbox, earliest
     first: each with its id, times, subject and the folder it is in.
     outlook_restore_event puts one back in a calendar; outlook_delete_event
     with `permanent` removes one, if the server allows it. An occurrence
@@ -979,7 +979,7 @@ class RestoreEvent(Params):
 
 @tool("outlook_restore_event", RestoreEvent, read_only=False)
 def restore_event(p: RestoreEvent) -> dict[str, Any]:
-    """Windows: put an event from Deleted Items back in a calendar, with its
+    """Windows only: put an event from Deleted Items back in a calendar, with its
     times, attendees and recurrence. Outlook doesn't record which calendar it
     was deleted from: name it in `calendar` (outlook_delete_event answers with
     it), or it goes to the default calendar. No one is told: a meeting you
