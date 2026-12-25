@@ -13,12 +13,15 @@ import datetime as dt
 import subprocess
 from typing import Any
 
-from ..errors import OutlookError
+from ..errors import OutlookError, no_answer, unexpected
 from ..recurrence import Unclear, occurrences
 from . import descend, name_in_path, same_name, split_path, written
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
+# The id of On My Computer's own Deleted Items, which no property names.
+LOCAL_DELETED_ITEMS = 5
+NO_SUCH_OBJECT = -1728
 NOT_RUNNING = ("Outlook is not running. Open Outlook and try again; this server never "
                "starts it itself.")
 NEW_OUTLOOK = ("Outlook is in New Outlook mode, which cannot be scripted. Switch to legacy "
@@ -793,7 +796,7 @@ class MacBackend:
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
-        self._not_deleted(m)
+        self._not_deleted(m.folder.get())
         subject = m.subject.get()
         m.delete()
         return {"discarded": True, "subject": subject, "where": "Deleted Items"}
@@ -1765,35 +1768,52 @@ class MacBackend:
         return out
 
     def _in_deleted(self, folder) -> bool:
-        try:
-            acct = folder.account.get()
+        """Whether a folder is Deleted Items or lies in it. An error when Outlook
+        doesn't say, since what is deleted from there is gone."""
+        import appscript
+        none = appscript.k.missing_value
+        acct = folder.account.get()
+        if acct == none:  # on this computer
+            bin_ = self.app().mail_folders.ID(LOCAL_DELETED_ITEMS)
+            if bin_.container.get() != self.app().on_my_computer.get():
+                raise OutlookError("Outlook doesn't say which folder is Deleted Items on this computer")
+            bin_id = LOCAL_DELETED_ITEMS
+        else:
             bin_ = acct.deleted_items.get()
+            if bin_ == none:
+                raise OutlookError("the account names no Deleted Items folder")
             bin_id = bin_.id.get()
-        except Exception:  # noqa: BLE001
-            return False
         node = folder
-        for _ in range(30):
+        while node != none:  # above the topmost folder there is nothing
+            if node.id.get() == bin_id:
+                return True
             try:
-                if node.id.get() == bin_id:
-                    return True
                 node = node.container.get()
-            except Exception:  # noqa: BLE001 - reached the account
-                return False
+            except Exception as exc:  # noqa: BLE001
+                if getattr(exc, "errornumber", None) != NO_SUCH_OBJECT:
+                    raise
+                return False  # the folder is there, and nothing above it
         return False
 
-    def _not_deleted(self, m) -> None:
-        """Refuse to delete for good a message that is in Deleted Items. Contacts and
+    def _not_deleted(self, folder, what: str = "Already in Deleted Items: deleting it again") -> None:
+        """Refuse to delete for good what is in Deleted Items. Contacts and
         tasks need no such check here: once deleted, scripts can't reach them."""
-        if self._in_deleted(m.folder.get()):
-            raise OutlookError("Already in Deleted Items: deleting it again is permanent, "
-                               "which is left to you in Outlook.")
+        try:
+            gone = self._in_deleted(folder)
+        except Exception as exc:  # noqa: BLE001
+            if no_answer(exc):
+                raise
+            raise OutlookError("Outlook can't say whether that is in Deleted Items, where deleting is permanent, so it was not "
+                               f"deleted: {exc if isinstance(exc, OutlookError) else unexpected(exc)}") from None
+        if gone:
+            raise OutlookError(f"{what} is permanent, which is left to you in Outlook.")
 
     def delete_messages(self, ids) -> dict[str, Any]:
         from . import each
 
         def work(i):
             m = self._message(i)
-            self._not_deleted(m)
+            self._not_deleted(m.folder.get())
             m.delete()
             return {"where": "Deleted Items"}
         return each(ids, work)
@@ -1888,9 +1908,7 @@ class MacBackend:
     def _deletable(self, folder):
         acct, f = self._mail_folder(folder)
         self._check_not_special(acct, f, "deleted")
-        if self._in_deleted(f):
-            raise OutlookError("That folder is already in Deleted Items: deleting it again is "
-                               "permanent, which is left to you in Outlook.")
+        self._not_deleted(f, "That folder is already in Deleted Items: deleting it again")
         return acct, f
 
     def folder_contents(self, folder) -> dict[str, Any]:

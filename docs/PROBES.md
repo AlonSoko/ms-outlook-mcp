@@ -530,6 +530,14 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   old file aside also tells whether it can be replaced.
 - `Items.Add(0)` on a mail folder makes the draft in Drafts, not there; make
   it with `CreateItem` and `Move` it.
+- **Mac: a script's `delete` of a message in Deleted Items removes it for good**,
+  without a question, in On My Computer's Deleted Items too. An account names
+  its own (`deleted_items`); nothing names the one on this computer, which has
+  the id 5 (Inbox 1, Outbox 2, Sent Items 3, Drafts 4, Junk E-mail 6), in the
+  folder `on_my_computer`. A folder there has no `account`.
+- **Saving a message as HTML writes into the pictures folder that is there**:
+  its own files are replaced, any other stays. The folder always holds a
+  `filelist.xml`.
 
 ## Folder names, stores and conversations (2026-12-25)
 

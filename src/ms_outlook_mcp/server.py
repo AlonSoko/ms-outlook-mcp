@@ -37,7 +37,7 @@ from . import __version__
 from .errors import OutlookError, unexpected
 from .extract import Picture
 from .late import Caller
-from .tools import TOOLS, Params, call, check_folder_step, check_steps, folder_step
+from .tools import TOOLS, Params, call, check_step, check_steps, look_first
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -267,7 +267,7 @@ def build(mode: str | None = None) -> Server:
             counted = check_steps(steps)
         except OutlookError as exc:
             raise ToolError(str(exc)) from None
-        results, caller = [], Caller()
+        results, caller, inboxes = [], Caller(), set()
         for i, step in enumerate(steps):
             name = step.get("tool") if isinstance(step, dict) else None
             if not isinstance(name, str):
@@ -277,15 +277,15 @@ def build(mode: str | None = None) -> Server:
                 continue
             try:
                 refuse_unknown("a step", step, ("tool", "params"))
-                look, holds = folder_step(step), {}
+                look, items = look_first(step), 0
                 if look:
-                    holds = await run_tool(name, look, caller=caller)
+                    holds = await run_tool(*look, caller=caller)
                     try:
-                        check_folder_step(holds["folder"], holds["items"], counted)
+                        items = check_step(step, holds, counted, inboxes)
                     except OutlookError as exc:
                         raise ToolError(str(exc)) from None
+                counted += items  # before it runs: one that fails, or gives no answer in time, may have taken them
                 result = await run_tool(name, step.get("params"), pictures=False, caller=caller)
-                counted += holds.get("items", 0)
                 results.append({"step": i, "tool": name, "result": result})
                 if stop_on_error and isinstance(result, dict) and result.get("failed"):
                     left = len(steps) - i - 1

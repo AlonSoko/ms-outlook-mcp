@@ -3450,6 +3450,13 @@ class WinBackend:
 
         from ..extract import decode
         d = self._signature_dir()
+        # Only one of those listed: the name becomes a file's, and one such as
+        # "..\\notes" would be a file elsewhere.
+        names = self.list_signatures()["signatures"]
+        real = name if name in names else next((n for n in names if n.casefold() == name.strip().casefold()), None)
+        if real is None:
+            raise OutlookError(f"No signature {name!r}. Signatures: " + ", ".join(repr(n) for n in names))
+        name = real
         out: dict[str, Any] = {"name": name}
 
         def read(ext):
@@ -3460,8 +3467,7 @@ class WinBackend:
                 return decode(f.read(), html=ext == ".htm")
         text, html = read(".txt"), read(".htm")
         if text is None and html is None:
-            raise OutlookError(f"No signature {name!r}. Signatures: "
-                               + ", ".join(repr(n) for n in self.list_signatures()["signatures"]))
+            raise OutlookError(f"The signature {name!r} has no .txt or .htm file to read.")
         if text is not None:
             out["text"] = text.rstrip()
         if html is not None:

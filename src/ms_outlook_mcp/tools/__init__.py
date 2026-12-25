@@ -1439,11 +1439,16 @@ def _check_count(ids: list[str], confirmed: int | None, action: str) -> None:
             f"if they agree call again with confirmed_count {len(ids)}. Nothing was changed.")
 
 
+def _far_from(inbox: int, confirmed: int) -> bool:
+    """A little mail that came or went since the user was asked (1 in 20) does
+    not make it another question."""
+    return abs(inbox - confirmed) > inbox // 20
+
+
 def check_run_now(inbox: int, confirmed: int | None, action: str) -> None:
-    """A rule run over the Inbox may take any part of it. A little mail that came
-    or went since the user was asked (1 in 20) does not make it another question."""
+    """A rule run over the Inbox may take any part of it."""
     from ..errors import OutlookError
-    if inbox > confirm_over() and (confirmed is None or abs(inbox - confirmed) > inbox // 20):
+    if inbox > confirm_over() and (confirmed is None or _far_from(inbox, confirmed)):
         raise OutlookError(
             f"With run_now this rule would {action} every message that matches, out of the {inbox} now in the Inbox, so it "
             f"needs the user's agreement: tell them, and if they agree call again with confirmed_count {inbox}. Without "
@@ -1459,7 +1464,7 @@ def _step(s: Any, *tools: str) -> Any:
         p = TOOLS[s["tool"]].params.model_validate(s.get("params") or {})
     except ValueError:
         return None
-    return None if p.dry_run else p
+    return None if getattr(p, "dry_run", False) else p
 
 
 def check_steps(steps: list[Any]) -> int:
@@ -1479,19 +1484,39 @@ def check_steps(steps: list[Any]) -> int:
     return len(seen)
 
 
-def folder_step(s: Any) -> dict[str, Any] | None:
-    """The dry run that says how much a step deleting a folder takes with it;
-    None for another step, or when the user agreed (the tool checks the number)."""
-    p = _step(s, "outlook_delete_folder")
-    return {"folder": p.folder, "dry_run": True} if p and p.confirmed_count is None else None
+def look_first(s: Any) -> tuple[str, dict[str, Any]] | None:
+    """The tool and arguments that say how many messages a step may take with
+    it, when its own arguments don't: it deletes a folder, or runs a new rule on
+    the Inbox. None for another step, and for a folder the user agreed to (the
+    tool checks the number)."""
+    if p := _step(s, "outlook_delete_folder"):
+        return (s["tool"], {"folder": p.folder, "dry_run": True}) if p.confirmed_count is None else None
+    p = _step(s, "outlook_create_rule")
+    if p and p.run_now and (p.move_to or p.delete) and not rule_fault(p) and be.backend().platform != "macos":  # which has no rules
+        store = be.name_in_path(be.name_from_path(p.store)) + "/" if p.store else ""
+        return "outlook_list_messages", {"folder": store + "Inbox", "limit": 1}
+    return None
 
 
-def check_folder_step(folder: str, items: int, others: int) -> None:
+def check_step(s: Any, holds: dict[str, Any], others: int, inboxes: set[str]) -> int:
+    """How many messages such a step may take, less those the user agreed to.
+    Refused when that is too many with the `others` of the same run. `inboxes`
+    are those a rule of this run was counted for, as two take no more than one."""
     from ..errors import OutlookError
+    if "items" in holds:
+        items, what, left = holds["items"], f"{holds['folder']!r} holds {holds['items']} messages", "The folder was not deleted."
+    else:
+        items, confirmed = holds["total"], _step(s, "outlook_create_rule").confirmed_count
+        if holds["folder"] in inboxes or (confirmed is not None and not _far_from(items, confirmed)):
+            return 0
+        what, left = f"With run_now this rule may take any of the {items} messages in the Inbox", "The rule was not made."
     if items and others and items + others > confirm_over() >= items:
         raise OutlookError(
-            f"{folder!r} holds {items} messages, and this run of steps moves or deletes {others} more: more than {confirm_over()} in "
-            f"all, so it needs the user's agreement. If they agree, give this step confirmed_count {items}. The folder was not deleted.")
+            f"{what}, and this run of steps moves or deletes {others} more: more than {confirm_over()} in "
+            f"all, so it needs the user's agreement. If they agree, give this step confirmed_count {items}. {left}")
+    if "items" not in holds:
+        inboxes.add(holds["folder"])
+    return items
 
 
 class MarkRead(Params):
@@ -1756,7 +1781,17 @@ class CreateRule(StoreOnly):
     enabled: bool = True
     run_now: bool = Field(False, description="Also run it once on the Inbox as it is now.")
     confirmed_count: int | None = Field(None, description="With run_now and move_to or delete, when the Inbox holds more messages than the "
-                                        "confirmation threshold (10 unless the server sets another): how many it holds, after the user has agreed.")
+                                        "confirmation threshold (10 unless the server sets another), or it and the other steps of one run together: how many it holds, after the user has agreed.")
+
+
+def rule_fault(p: CreateRule) -> str | None:
+    if not (p.senders or p.subject_contains or p.body_contains or p.sent_to or p.has_attachment):
+        return "Give at least one condition; a rule for every message is refused."
+    if not (p.move_to or p.copy_to or p.categories or p.delete):
+        return "Give at least one action: move_to, copy_to, categories or delete."
+    if p.delete and p.move_to:
+        return "`delete` and `move_to` both move the message; give one."
+    return None
 
 
 @tool("outlook_create_rule", CreateRule, read_only=False)
@@ -1765,12 +1800,8 @@ def create_rule(p: CreateRule) -> dict[str, Any]:
     given actions. Windows only. Saving rules takes several seconds (Outlook
     uploads them all)."""
     from ..errors import OutlookError
-    if not (p.senders or p.subject_contains or p.body_contains or p.sent_to or p.has_attachment):
-        raise OutlookError("Give at least one condition; a rule for every message is refused.")
-    if not (p.move_to or p.copy_to or p.categories or p.delete):
-        raise OutlookError("Give at least one action: move_to, copy_to, categories or delete.")
-    if p.delete and p.move_to:
-        raise OutlookError("`delete` and `move_to` both move the message; give one.")
+    if fault := rule_fault(p):
+        raise OutlookError(fault)
     return be.backend().create_rule(p)
 
 
