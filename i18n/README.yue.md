@@ -194,7 +194,7 @@ uv sync
 
 ### 📬 帳戶同儲存區
 
-`outlook_get_status` 會列出帳戶同儲存區：郵箱、共用郵箱同本機檔案。儲存區係每條資料夾路徑嘅第一部分，例如 `Team Support/Inbox`；冇寫儲存區嘅路徑就係預設儲存區，所以寫 `Inbox` 就得。喺 Mac 記得講明用邊個帳戶：預設嗰個可能唔係你以為嗰個郵箱。
+`outlook_get_status` 會列出帳戶同儲存區：郵箱、共用郵箱同本機檔案。儲存區係每條資料夾路徑嘅第一部分，例如 `Team Support/Inbox`；冇寫儲存區嘅路徑就係預設儲存區，所以寫 `Inbox` 就得。`Sent Items`、`Drafts`、`Deleted Items` 同 `Junk Email` 喺任何語言嘅郵箱都搵到呢啲資料夾。喺 Mac 記得講明用邊個帳戶：預設嗰個可能唔係你以為嗰個郵箱。
 
 ### ✍️ 草稿，原地修改
 

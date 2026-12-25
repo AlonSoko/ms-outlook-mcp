@@ -194,7 +194,7 @@ Décrivez simplement ce que vous voulez, en langage courant.
 
 ### 📬 Comptes et magasins
 
-`outlook_get_status` indique les comptes et les magasins (stores) : boîtes aux lettres, boîtes aux lettres partagées et fichiers locaux. Le magasin est la première partie de chaque chemin de dossier, comme `Team Support/Inbox` ; un chemin sans magasin désigne le magasin par défaut, donc `Inbox` fonctionne. Sur Mac, précisez le compte : celui par défaut peut être une autre boîte aux lettres que celle que vous attendez.
+`outlook_get_status` indique les comptes et les magasins (stores) : boîtes aux lettres, boîtes aux lettres partagées et fichiers locaux. Le magasin est la première partie de chaque chemin de dossier, comme `Team Support/Inbox` ; un chemin sans magasin désigne le magasin par défaut, donc `Inbox` fonctionne. `Sent Items`, `Drafts`, `Deleted Items` et `Junk Email` trouvent ces dossiers dans une boîte aux lettres de n'importe quelle langue. Sur Mac, précisez le compte : celui par défaut peut être une autre boîte aux lettres que celle que vous attendez.
 
 ### ✍️ Brouillons, modifiés sur place
 

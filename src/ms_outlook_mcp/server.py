@@ -54,8 +54,10 @@ them from Outlook.
 1. outlook_get_status first: it names the accounts and stores (mailboxes,
    shared mailboxes, local files). A store is the first part of every folder
    path, such as "<store>/Inbox/Projects"; a path without a store means the
-   default store, so "Inbox" works. On the Mac, name the account: the default
-   one may be the user's personal mailbox.
+   default store, so "Inbox" works. "Sent Items", "Drafts", "Deleted Items"
+   and "Junk Email" find those folders in a mailbox of any language.
+   On the Mac, name the account: the default one may be the user's personal
+   mailbox.
 2. Find mail with outlook_list_messages (a folder, newest first, paged with
    `limit` and `offset`) or outlook_search_messages. Reading never marks a
    message read.

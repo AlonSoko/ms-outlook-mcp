@@ -16,6 +16,7 @@ from typing import Any
 from ..errors import OutlookError
 from ..recurrence import Unclear, occurrences
 from . import descend, name_in_path, same_name, split_path, written
+from . import DEFAULT_FOLDERS, default_name
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
@@ -218,11 +219,41 @@ class MacBackend:
             acct = self._account(None)
         if not parts:
             raise OutlookError("Name a folder inside the account, such as \"<account>/Inbox\".")
-        top = acct
-        if parts[0].casefold() == "inbox":
-            top, parts = acct.inbox.get(), parts[1:]
+        # "Inbox" is the account's own one, whatever its local name. "Sent Items"
+        # and the like are only where no folder has the name, so that a path in
+        # an answer leads back to its folder.
+        top, name = acct, default_name(parts[0])
+        own = self._default_folder(acct, name) if name else None
+        if own is not None and (name == "Inbox" or (same_name(own.name.get(), parts[0]) and self._folder_path(own).count("/") == 1)
+                                or not any(same_name(f.name.get(), parts[0]) for f in acct.mail_folders.get())):
+            top, parts = own, parts[1:]
         return acct, descend(top, parts, lambda at: ((str(f.name.get()), f) for f in at.mail_folders.get()),
                              lambda at: name_in_path(acct.name.get()) if at is acct else self._folder_path(at))
+
+    @staticmethod
+    def _default_folder(acct, name: str):
+        """An account's own folder for one of DEFAULT_FOLDERS, or None: another
+        account's, or one on this computer, does not count."""
+        try:
+            f = getattr(acct, DEFAULT_FOLDERS[name][1]).get()
+            f.name.get()  # fails when the account has none: Outlook gives "missing value", or one that isn't there
+            return f if name == "Inbox" or f.account.get() == acct else None
+        except Exception:  # noqa: BLE001 - an account without one
+            return None
+
+    def _renamed_defaults(self, acct) -> dict[str, str]:
+        """{path: English name} of the default folders with another name."""
+        own = {name: self._default_folder(acct, name) for name in DEFAULT_FOLDERS}
+        return {self._folder_path(f): name for name, f in own.items() if f is not None and default_name(str(f.name.get())) != name}
+
+    def _not_a_default(self, acct, name: str) -> None:
+        """Refuse a name for a folder at the top of an account that would take
+        the place of one of its default folders in paths."""
+        known = default_name(name)
+        own = self._default_folder(acct, known) if known else None
+        if own is not None:
+            raise OutlookError(f"{name!r} already stands for {self._folder_path(own)!r} in paths; choose another name. "
+                               "Nothing was changed.")
 
     NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to Microsoft 365 mailboxes. If an "
               "exchange account here is one, it shows only what was here before, and nothing new arrives or leaves. "
@@ -258,7 +289,7 @@ class MacBackend:
             names = [f.name.get() for f in folders]
             for f, name in zip(folders, names):
                 p = f"{path}/{name_in_path(str(name))}"
-                entry: dict[str, Any] = {"path": p, "type": "mail"}
+                entry: dict[str, Any] = {"path": p, "type": "mail", **({"default": own[p]} if p in own else {})}
                 if with_counts:
                     entry["items"] = f.count(each=appscript.k.message)
                     entry["unread"] = f.unread_count.get()
@@ -267,6 +298,7 @@ class MacBackend:
                     walk(f.mail_folders.get(), p, level + 1)
 
         for a in accts:
+            own = self._renamed_defaults(a)
             walk(a.mail_folders.get(), name_in_path(a.name.get()), 0)
             for kind, books in (("contacts", self.app().address_books.get()),
                                 ("tasks", self.app().task_folders.get())):
@@ -1875,6 +1907,8 @@ class MacBackend:
             pool, at = p.mail_folders.get(), p
         if any(f.name.get().strip().casefold() == name.casefold() for f in pool):
             raise OutlookError(f"{parent!r} already has a folder {name!r}.")
+        if at is acct:
+            self._not_a_default(acct, name)
         f = self.app().make(new=k.mail_folder, at=at, with_properties={k.name: name})
         return {"created": self._folder_path(f)}
 
@@ -1882,6 +1916,8 @@ class MacBackend:
         acct, f = self._mail_folder(folder)
         self._check_not_special(acct, f, "renamed")
         old = self._folder_path(f)
+        if old.count("/") == 1 and default_name(name) != default_name(str(f.name.get())):
+            self._not_a_default(acct, name)
         f.name.set(name)
         return {"renamed": old, "now": self._folder_path(f)}
 

@@ -543,6 +543,17 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   once the column is added, and puts an unsent draft at its own time.
   `GetItemFromID` with the wrong store's id fails; the row's
   `PR_STORE_ENTRYID`, through `BinaryToString`, is the right one.
+- **`GetDefaultFolder` makes a folder in a data file that has none**: Drafts,
+  Junk Email, Calendar, Contacts, Journal, Notes, Tasks and RSS Feeds, which
+  Outlook then doesn't let anyone delete or rename. It fails for Sent Items and
+  Outbox, and for the Inbox gives a hidden folder without a name, also when
+  there is a folder called "Inbox". Its `Name` reads as "", or, once the file
+  has Drafts, fails so that pywin32 returns a method in its place. That hidden
+  folder keeps the ids of those that exist (0x36D00102 Calendar to 0x36D40102
+  Tasks, 0x36D70102 Drafts, the fifth in 0x36D81102 Junk Email); the property
+  is missing for the others.
+- In an Exchange mailbox `GetDefaultFolder` takes about 20 ms, a shared one
+  too; going through the names of a shared mailbox's top folders takes 3 s.
 
 ## Series on the Mac (2026-12-25, Outlook 16.118)
 

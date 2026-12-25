@@ -478,6 +478,8 @@ def test_windows_calendars_found_at_the_top_and_inside_calendars_not_in_deleted_
     root = FakeFolder("root", 0, [inbox, cal, team, gone])
 
     class Store:
+        ExchangeStoreType = 0
+
         def GetRootFolder(self):
             return root
 

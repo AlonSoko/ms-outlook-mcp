@@ -194,7 +194,7 @@ uv sync
 
 ### 📬 账户和存储
 
-`outlook_get_status` 列出账户和存储：邮箱、共享邮箱和本地文件。存储是每个文件夹路径的第一部分，例如 `Team Support/Inbox`；不带存储的路径表示默认存储，所以写 `Inbox` 就行。在 Mac 上请指明账户：默认账户可能不是你以为的那个邮箱。
+`outlook_get_status` 列出账户和存储：邮箱、共享邮箱和本地文件。存储是每个文件夹路径的第一部分，例如 `Team Support/Inbox`；不带存储的路径表示默认存储，所以写 `Inbox` 就行。`Sent Items`、`Drafts`、`Deleted Items` 和 `Junk Email` 在任何语言的邮箱里都能找到这些文件夹。在 Mac 上请指明账户：默认账户可能不是你以为的那个邮箱。
 
 ### ✍️ 草稿，就地修改
 
