@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..errors import OutlookError
-from . import split_path
+from . import descend, name_from_path, name_in_path, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
@@ -55,6 +55,7 @@ ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal",
 STORE_KINDS = {0: "mailbox", 1: "shared mailbox", 2: "public folders", 3: "local file", 4: "additional mailbox"}
 CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offline"}
 PR_SENDER_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
+PR_STORE_ENTRYID = "http://schemas.microsoft.com/mapi/proptag/0x0FFB0102"
 PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
 # Outlook keeps each changed occurrence of a series as a hidden attachment of
@@ -159,14 +160,47 @@ def set_ref(obj, name: str, value) -> None:
     obj._oleobj_.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYPUTREF, 0, value._oleobj_)
 
 
+# How our paths name a store that shares its name with another open one, by
+# its StoreID, as (the shared name, ours): Outlook's FolderPath gives both the
+# same name. A store may be opened or closed at any time, so `_look`
+# (WinBackend._look_at_stores) looks again for a path made more than a second
+# after the last look. There is one backend in a process.
+_TWINS: dict[str, tuple[str, str]] = {}
+_look = None
+_looked = float("-inf")
+
+
 def path_of(folder) -> str:
-    """Our path for a folder: its FolderPath with "/" ("\\\\Store\\Inbox" -> "Store/Inbox")."""
-    return folder.FolderPath.lstrip("\\").replace("\\", "/")
+    """Our path for a folder: its FolderPath with "/" ("\\\\Store\\Inbox" -> "Store/Inbox").
+    Outlook writes "/", "\\" and "%" in a name as %2F, %5C and %25."""
+    global _looked
+    if _look is not None and time.monotonic() - _looked > 1:
+        _looked = time.monotonic()
+        try:
+            _look()
+        except Exception:  # noqa: BLE001 - the names of a moment ago then
+            pass
+    names = [name_in_path(name_from_path(n)) for n in folder.FolderPath.lstrip("\\").split("\\")]
+    if _TWINS:
+        shared, ours = _TWINS.get(folder.StoreID, ("", ""))
+        if shared == names[0].strip():  # else it was renamed since
+            names[0] = ours
+    return "/".join(names)
 
 
 def store_name(store) -> str:
     """The name the folder pane shows (the root folder's), which FolderPath uses."""
     return store.GetRootFolder().Name.strip()
+
+
+@dataclass(frozen=True)
+class OpenStore:
+    store: Any
+    id: str
+    name: str  # as the folder pane shows it; with its file's name when another store has the same one
+    names: tuple[str, ...]  # that name alone, then Outlook's "display name", which may differ
+    labels: tuple[str, ...]  # the names it may go by where another store has the same one
+    why: str | None = None  # why Outlook can't open it now
 
 
 def code_of(exc) -> str:
@@ -264,13 +298,19 @@ class WinBackend:
     platform = "windows"
 
     FOLDER_CACHE_SECONDS = 120
+    # Per StoreID: (when, its names, why it can't be opened, its file, its kind).
+    # A store out of reach can take long to say so: it isn't asked for every path.
+    # The names of the others are read afresh to find a store by its name.
+    _named: dict[str, tuple[float, tuple[str, ...], str | None, str, str]] = {}
 
     def __init__(self) -> None:
         self._mine = threading.local()
         # Per store: (when, [{"path", "id", "type", "mail"}]) for every folder
         # not hidden. Walking a shared mailbox's tree costs a server trip a
         # folder, so a walk is kept for FOLDER_CACHE_SECONDS.
-        self._trees: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._trees: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+        global _TWINS, _look, _looked
+        _TWINS, _look, _looked = {}, self._look_at_stores, float("-inf")
 
     @property
     def _app(self):
@@ -333,26 +373,147 @@ class WinBackend:
     def _stores(self):
         return list(self.session().Stores)
 
-    def _store(self, name: str | None):
-        if name is None:
-            return self.session().DefaultStore
+    def _open_stores(self) -> list[OpenStore]:
+        """Every store in Outlook with the names it goes by. One that can't be
+        opened (a server out of reach, a missing file) says why, and does not
+        keep the others from being used."""
+        from ..errors import unexpected
+        now, read = time.monotonic(), []
+        for s, sid in self._store_ids():
+            hit = self._named.get(sid)
+            if hit is None or not hit[2] or now - hit[0] > self.FOLDER_CACHE_SECONDS:
+                shown, file, kind = self._about(s, hit)
+                # Noted before asking: if Outlook never answers, this call is
+                # given up on, and the next one must not wait for it too.
+                self._named = {**self._named, sid: (now, (shown,), "It did not answer a moment ago.", file, kind)}
+                try:
+                    hit = (now, (store_name(s), shown), None, file, kind)
+                except Exception as exc:  # noqa: BLE001
+                    hit = (now, (shown,), unexpected(exc), file, kind)
+                self._named = {**self._named, sid: hit}
+            read.append((s, sid, hit))
+        labels = self._labels([(sid, names[0], file, kind) for _s, sid, (_when, names, _why, file, kind) in read])
+        return [OpenStore(s, sid, labels[sid][0], names, labels[sid][1:], why)
+                for s, sid, (_when, names, why, _file, _kind) in read]
+
+    def _look_at_stores(self) -> None:
+        """Which stores share a name now, for the paths in answers. This opens
+        no store, as one out of reach would hold up an answer that has nothing
+        to do with it: one not opened yet goes by its display name."""
+        stores = []
+        for s, sid in self._store_ids():
+            hit = self._named.get(sid)
+            shown, file, kind = (hit[1][0], *hit[3:]) if hit else self._about(s, None)
+            stores.append((sid, shown, file, kind))
+        self._labels(stores)
+
+    def _store_ids(self):
         for s in self._stores():
-            if name.casefold() in (s.DisplayName.strip().casefold(), s.GetRootFolder().Name.strip().casefold()):
-                return s
-        raise OutlookError(f"No store named {name!r}. Stores: "
-                           + ", ".join(repr(store_name(s)) for s in self._stores()))
+            try:
+                yield s, s.StoreID
+            except Exception:  # noqa: BLE001 - closed a moment ago
+                continue
+
+    @staticmethod
+    def _about(s, before) -> tuple[str, str, str]:
+        """A store's display name, file and kind, which Outlook knows without
+        opening it. The last two never change: they are taken from `before`,
+        what is kept of it, if anything is."""
+        try:
+            shown = str(s.DisplayName).strip()
+        except Exception:  # noqa: BLE001
+            shown = "unnamed store"
+        if before:
+            return shown, *before[3:]
+        try:
+            return shown, str(s.FilePath or ""), STORE_KINDS.get(s.ExchangeStoreType, "store")
+        except Exception:  # noqa: BLE001 - told apart by its id then
+            return shown, "", "store"
+
+    @staticmethod
+    def _labels(stores) -> dict[str, tuple[str, ...]]:
+        """{id: (the name to go by, then every label)} for (id, name, file,
+        kind) of all stores. A label is the name with the file's name, that with
+        its folder, or the whole path. A store that shares its name goes by the
+        first label that no other has: none depends on the order of the stores."""
+        import hashlib
+        import ntpath
+        from collections import Counter
+        global _TWINS, _looked
+        # "Inbox" alone means the default store's, so no store may go by it.
+        count = Counter(["inbox", *(name.casefold() for _id, name, _file, _kind in stores)])
+        ways: dict[str, list[str]] = {}
+        for sid, name, file, kind in stores:
+            mark = f"{kind} {hashlib.sha256(sid.encode()).hexdigest()[:6]}"
+            what = [ntpath.basename(file), f"{ntpath.basename(file)} in {ntpath.basename(ntpath.dirname(file))}", file] if file else [kind]
+            ways[sid] = [f"{name} ({w})" for w in (*what, mark)]
+        out, twins = {}, {}
+        for sid, name, _file, _kind in stores:
+            mine, goes_by = ways[sid], name
+            if count[name.casefold()] > 1:
+                others = {w.casefold() for other, theirs in ways.items() if other != sid for w in theirs}
+                goes_by = next((w for w in mine if w.casefold() not in others), mine[-1])
+                twins[sid] = (name_in_path(name), name_in_path(goes_by))
+            out[sid] = (goes_by, *mine)
+        _TWINS, _looked = twins, time.monotonic()
+        return out
+
+    def _store_named(self, *ways):
+        """The open store one of whose names fits the first of these ways to
+        compare that any does, or None."""
+        opens = self._open_stores()
+        for fits in ways:
+            # Its labels too, though it may not need one now: a path from before
+            # may have one.
+            for names in (lambda o: (o.name,), lambda o: o.names[:1], lambda o: o.names[1:], lambda o: o.labels):
+                hits = [o for o in opens if any(fits(n) for n in names(o))]
+                if len(hits) > 1:
+                    said = next(n for n in names(hits[0]) if fits(n))
+                    raise OutlookError(f"{len(hits)} stores are named {said!r}. Say which: "
+                                       + ", ".join(repr(name_in_path(o.name)) for o in hits) + ".")
+                if hits:
+                    return self._opened(hits[0])
+        return None
+
+    def _opened(self, o: OpenStore):
+        if o.why:
+            try:
+                store_name(o.store)  # it may be back
+            except Exception as exc:  # noqa: BLE001
+                from ..errors import unexpected
+                raise OutlookError(f"Outlook can't open the store {o.name!r} now, so nothing in it can be "
+                                   f"used. {unexpected(exc)}") from None
+            self._named = {k: v for k, v in self._named.items() if k != o.id}
+        return o.store
+
+    def _store(self, name: str | None):
+        if not name:
+            return self.session().DefaultStore
+        store = self._store_named(lambda n: n.casefold() == name.strip().casefold(), lambda n: same_name(n, name))
+        if store is None:
+            raise OutlookError(f"No store named {name!r}. {self._which_stores()}")
+        return store
+
+    def _which_stores(self) -> str:
+        return "Stores: " + ", ".join(repr(name_in_path(o.name)) + (" (can't be opened now)" if o.why else "")
+                                      for o in self._open_stores()) + "."
 
     def _folder(self, path: str):
         parts = split_path(path)
-        names = {}
-        for s in self._stores():
-            names[s.DisplayName.strip().casefold()] = s
-            names[s.GetRootFolder().Name.strip().casefold()] = s
-        store = names.get(parts[0].casefold())
-        if store is not None:
+
+        def below(folder, parts):
+            return descend(folder, parts, lambda at: ((f.Name, f) for f in at.Folders), path_of)
+        if parts[0].casefold() == "inbox":
+            store = self.session().DefaultStore
+        elif (store := self._store_named(lambda n: same_name(n, parts[0]))) is not None:
             parts = parts[1:]
         else:
-            store = self.session().DefaultStore
+            top = self.session().DefaultStore.GetRootFolder()
+            try:
+                top = below(top, parts[:1])
+            except OutlookError as exc:
+                raise OutlookError(f"{exc} No store is named {name_from_path(parts[0])!r} either. {self._which_stores()}") from None
+            return below(top, parts[1:])
         folder = store.GetRootFolder()
         if not parts:
             return folder
@@ -363,17 +524,7 @@ class WinBackend:
                 parts = parts[1:]
             except Exception:  # noqa: BLE001 - a store without an inbox
                 pass
-        for name in parts:
-            match = None
-            for f in folder.Folders:
-                if f.Name.casefold() == name.casefold():
-                    match = f
-                    break
-            if match is None:
-                have = ", ".join(repr(f.Name) for f in folder.Folders) or "none"
-                raise OutlookError(f"No folder {name!r} in {path_of(folder)!r}. Its folders: {have}.")
-            folder = match
-        return folder
+        return below(folder, parts)
 
     @staticmethod
     def _flags(folder) -> tuple[bool, bool]:
@@ -409,21 +560,26 @@ class WinBackend:
         except Exception:  # noqa: BLE001 - no Exchange account
             pass
         default = ns.DefaultStore.StoreID
-        for s in self._stores():
-            out["stores"].append({
-                "name": store_name(s),
-                "kind": STORE_KINDS.get(s.ExchangeStoreType, str(s.ExchangeStoreType)),
-                "default": s.StoreID == default,
-                "cached": bool(s.IsCachedExchange),
-            })
+        self._named = {}  # asked how things are: look again
+        for o in self._open_stores():
+            entry: dict[str, Any] = {"name": name_in_path(o.name), "default": o.id == default}
+            try:
+                entry["kind"] = STORE_KINDS.get(o.store.ExchangeStoreType, str(o.store.ExchangeStoreType))
+                entry["cached"] = bool(o.store.IsCachedExchange)
+            except Exception:  # noqa: BLE001 - a store that can't be opened
+                pass
+            if o.why:
+                entry["cannot_open"] = o.why
+            out["stores"].append(entry)
         return out
 
     def _tree(self, s, refresh: bool = False) -> list[dict[str, Any]]:
         """Every visible folder of store `s`, walked once and kept a while.
         "mail": the folder and every folder above it hold mail (what a search
         of the whole store looks in)."""
-        import time
-        key = s.StoreID
+        root = s.GetRootFolder()
+        top = path_of(root)
+        key = (s.StoreID, top)
         hit = self._trees.get(key)
         if hit and not refresh and time.monotonic() - hit[0] < self.FOLDER_CACHE_SECONDS:
             return hit[1]
@@ -435,12 +591,12 @@ class WinBackend:
                 if hidden:
                     continue
                 kind = f.DefaultItemType
-                p = f"{path}/{f.Name}"
+                p = f"{path}/{name_in_path(f.Name)}"
                 out.append({"path": p, "id": f.EntryID, "type": kind, "mail": mail and kind == 0})
                 if has_subfolders and level < 50:
                     walk(f, p, mail and kind == 0, level + 1)
 
-        walk(s.GetRootFolder(), store_name(s), True, 0)
+        walk(root, top, True, 0)
         self._trees[key] = (time.monotonic(), out)
         return out
 
@@ -448,16 +604,28 @@ class WinBackend:
         self._trees.clear()
 
     def list_folders(self, store: str | None, with_counts: bool, depth: int,
-                     refresh: bool = False) -> list[dict[str, Any]]:
-        stores = [self._store(store)] if store else self._stores()
+                     refresh: bool = False) -> dict[str, Any]:
+        from ..errors import unexpected
+        if store:
+            return {"folders": self._folders_in(self._store(store), with_counts, depth, refresh)}
+        folders: list[dict[str, Any]] = []
+        closed = []
+        if refresh:
+            self._named = {}  # one that couldn't be opened may be back
+        for o in self._open_stores():
+            if o.why:  # found out up to two minutes ago; asking again may be slow
+                closed.append({"store": name_in_path(o.name), "error": o.why})
+                continue
+            try:
+                folders += self._folders_in(o.store, with_counts, depth, refresh)
+            except Exception as exc:  # noqa: BLE001 - out of reach; the other stores can still be listed
+                closed.append({"store": name_in_path(o.name), "error": unexpected(exc)})
+        return {"folders": folders, **({"stores_not_opened": closed} if closed else {})}
+
+    def _folders_in(self, s, with_counts: bool, depth: int, refresh: bool) -> list[dict[str, Any]]:
         if not with_counts:
-            out = []
-            for s in stores:
-                base = store_name(s).count("/")
-                for e in self._tree(s, refresh):
-                    if e["path"].count("/") - base <= depth:
-                        out.append({"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other")})
-            return out
+            return [{"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other")}
+                    for e in self._tree(s, refresh) if e["path"].count("/") <= depth]
         out: list[dict[str, Any]] = []
 
         def walk(folder, path: str, level: int) -> None:
@@ -465,17 +633,14 @@ class WinBackend:
                 hidden, has_subfolders = self._flags(f)
                 if hidden:
                     continue
-                p = f"{path}/{f.Name}"
-                entry: dict[str, Any] = {"path": p, "type": ITEM_TYPES.get(f.DefaultItemType, "other")}
-                if with_counts:
-                    entry["items"] = f.Items.Count
-                    entry["unread"] = f.UnReadItemCount
-                out.append(entry)
+                p = f"{path}/{name_in_path(f.Name)}"
+                out.append({"path": p, "type": ITEM_TYPES.get(f.DefaultItemType, "other"),
+                            "items": f.Items.Count, "unread": f.UnReadItemCount})
                 if has_subfolders and level + 1 < depth:
                     walk(f, p, level + 1)
 
-        for s in stores:
-            walk(s.GetRootFolder(), store_name(s), 0)
+        root = s.GetRootFolder()
+        walk(root, path_of(root), 0)
         return out
 
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]:
@@ -683,31 +848,65 @@ class WinBackend:
         return out
 
     # -- conversations ----------------------------------------------------
-    def conversation(self, id: str, limit: int) -> dict[str, Any]:
+    def conversation(self, id: str, limit: int, with_deleted: bool = False) -> dict[str, Any]:
         """Outlook's own conversation (Conversation.GetTable: every folder of
         the store); by topic in the store's mail folders where the store keeps
         no conversations (PSTs on old Outlook, some IMAP)."""
         from . import topic
         m = self._item(id)
         store = m.Parent.Store
-        deleted = store.GetDefaultFolder(3).EntryID  # olFolderDeletedItems
         conv = None
         try:
             conv = m.GetConversation()
         except Exception:  # noqa: BLE001 - not a message, or the store has no conversations
             pass
-        ids: list[str] = []
+        # The newest first, so that a limit leaves out the oldest. Outlook puts
+        # messages of other open stores (an archive file) in a conversation
+        # too; each opens only with its own store's id.
+        rows: list[tuple[str, str]] = []  # (id, its store's id)
         if conv is not None:
             table = conv.GetTable()
-            while not table.EndOfTable and len(ids) < limit:
-                ids.append(table.GetNextRow()("EntryID"))
+            table.Columns.Add("ReceivedTime")
+            try:
+                table.Columns.Add(PR_STORE_ENTRYID)
+            except Exception:  # noqa: BLE001 - not known here: all are taken to be in this store
+                pass
+
+            def store_of(row) -> str:
+                try:
+                    return row.BinaryToString(PR_STORE_ENTRYID) or store.StoreID
+                except Exception:  # noqa: BLE001
+                    return store.StoreID
+            table.Sort("[ReceivedTime]", True)
+            there = table.GetRowCount()
+            while not table.EndOfTable and len(rows) < limit:
+                row = table.GetNextRow()
+                rows.append((row("EntryID"), store_of(row)))
+            # Every row read is in `rows`, whatever it is, so this is 0 unless
+            # the limit cut the table short.
+            left_out, deleted_left_out = there - len(rows), 0
         else:
             t = topic(getattr(m, "ConversationTopic", None) or m.Subject)
             flt = "@SQL=" + '"http://schemas.microsoft.com/mapi/proptag/0x0070001F" = ' + "'" + t.replace("'", "''") + "'"
+            dated: list[tuple] = []  # (goes first, when, its id, whether it is in Deleted Items)
+            left_out = deleted_left_out = 0
             for f in self._mail_folders(store.GetRootFolder(), False):
                 table = f.GetTable(flt)
-                while not table.EndOfTable and len(ids) < limit:
-                    ids.append(table.GetNextRow()("EntryID"))
+                table.Columns.Add("ReceivedTime")
+                table.Sort("[ReceivedTime]", True)
+                found = table.GetRowCount()
+                if not found:
+                    continue
+                gone = self._in_deleted(f)
+                left_out, deleted_left_out = left_out + (0 if gone else found), deleted_left_out + (found if gone else 0)
+                for _ in range(min(found, limit)):
+                    if table.EndOfTable:
+                        break
+                    row = table.GetNextRow()
+                    dated.append((with_deleted or not gone, iso(row("ReceivedTime")) or "9999", row("EntryID"), gone))
+            for _first, _when, eid, gone in sorted(dated, reverse=True)[:limit]:
+                rows.append((eid, store.StoreID))
+                left_out, deleted_left_out = left_out - (not gone), deleted_left_out - gone
         ns = self.session()
 
         def same(a: str, b: str) -> bool:  # a short and a long form of one id compare equal
@@ -715,20 +914,30 @@ class WinBackend:
                 return bool(ns.CompareEntryIDs(a, b))
             except Exception:  # noqa: BLE001
                 return a == b
-        if not any(same(m.EntryID, x) for x in ids):  # Outlook leaves Deleted Items out; the message asked about stays in
-            ids.append(m.EntryID)
-        items = []
-        for eid in ids:
+        if not any(same(m.EntryID, x) for x, _sid in rows):  # Outlook leaves Deleted Items out; the message asked about stays in
+            rows.append((m.EntryID, store.StoreID))
+            if self._in_deleted(m.Parent):  # it was one of those left out
+                deleted_left_out -= deleted_left_out > 0
+            else:
+                left_out -= left_out > 0
+        items, unopened = [], 0
+        deleted: dict[tuple[str, str], bool] = {}  # by store and folder; a folder inside Deleted Items counts
+        for eid, sid in rows:
             try:
-                it = self.session().GetItemFromID(eid, store.StoreID)
-            except Exception:  # noqa: BLE001 - gone since the table was read
+                it = ns.GetItemFromID(eid, sid)
+            except Exception:  # noqa: BLE001 - gone since the table was read, or its store is out of reach
+                unopened += 1
                 continue
             if not str(getattr(it, "MessageClass", "")).startswith(("IPM.Note", "IPM.Schedule")):
                 continue
-            items.append({"id": eid, "deleted": it.Parent.EntryID == deleted,
+            where = (sid, it.Parent.EntryID)
+            if where not in deleted:
+                deleted[where] = self._in_deleted(it.Parent)
+            items.append({"id": eid, "deleted": deleted[where],
                           "draft": not bool(getattr(it, "Sent", True)), "start": same(eid, m.EntryID)})
         return {"topic": topic(getattr(m, "ConversationTopic", None) or m.Subject), "items": items,
-                "how": "outlook" if conv is not None else "topic"}
+                "how": "outlook" if conv is not None else "topic", "left_out": left_out,
+                "deleted_left_out": deleted_left_out, "unopened": unopened}
 
     # -- search -----------------------------------------------------------
     def _mail_folders(self, root, include_root: bool):
@@ -748,8 +957,9 @@ class WinBackend:
             if scope == "store":
                 chosen = [e for e in tree if e["mail"]]
             else:
-                prefix = path_of(start) + "/"
-                chosen = [e for e in tree if e["path"].startswith(prefix) and e["type"] == 0]
+                # Without the store's name, which may have changed since the walk.
+                top = path_of(start).partition("/")[2]
+                chosen = [e for e in tree if e["path"].partition("/")[2].startswith(top + "/" if top else "") and e["type"] == 0]
             try:
                 folders = [self.session().GetFolderFromID(e["id"], store.StoreID) for e in chosen]
             except Exception:  # noqa: BLE001 - deleted or moved since the walk
@@ -2933,7 +3143,7 @@ class WinBackend:
         p = self._folder(parent)
         if p.EntryID != p.Store.GetRootFolder().EntryID and p.DefaultItemType != 0:
             raise OutlookError(f"{path_of(p)!r} is not a mail folder.")
-        if any(f.Name.casefold() == name.casefold() for f in p.Folders):
+        if any(f.Name.strip().casefold() == name.casefold() for f in p.Folders):
             raise OutlookError(f"{path_of(p)!r} already has a folder {name!r}.")
         f = p.Folders.Add(name, OL_FOLDER_INBOX)  # a mail folder
         self.forget_folders()
@@ -2994,14 +3204,6 @@ class WinBackend:
     def set_auto_reply(self, p) -> dict[str, Any]:
         raise OutlookError(self.NO_AUTO_REPLY.format(what="set"))
 
-    def _rules_store(self, store: str | None):
-        if not store:
-            return self.session().DefaultStore
-        for s in self._stores():
-            if store.casefold() in (s.DisplayName.strip().casefold(), s.GetRootFolder().Name.strip().casefold()):
-                return s
-        raise OutlookError(f"No store named {store!r}.")
-
     def _moves_to_deleted(self, r) -> bool:
         """Exchange keeps a rule's "delete" as a move to Deleted Items."""
         try:
@@ -3059,7 +3261,7 @@ class WinBackend:
         })
 
     def list_rules(self, store) -> dict[str, Any]:
-        s = self._rules_store(store)
+        s = self._store(store)
         rules = s.GetRules()
         return {"store": s.DisplayName, "rules": [self._rule_summary(r) for r in rules]}
 
@@ -3073,7 +3275,7 @@ class WinBackend:
 
     def create_rule(self, p) -> dict[str, Any]:
         from ..tools import check_run_now
-        s = self._rules_store(p.store)
+        s = self._store(p.store)
         if p.categories:
             p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         move = self._mail_folder(p.move_to) if p.move_to else None
@@ -3162,7 +3364,7 @@ class WinBackend:
             a.Stop.Enabled = stop
 
     def update_rule(self, p) -> dict[str, Any]:
-        s = self._rules_store(p.store)
+        s = self._store(p.store)
         rules = s.GetRules()
         r = self._rule(rules, p.name)
         if p.new_name and p.new_name.casefold() != r.Name.casefold() and \
@@ -3210,7 +3412,7 @@ class WinBackend:
         return self._rule_summary(self._rule(s.GetRules(), name))
 
     def enable_rule(self, store, name, enabled) -> dict[str, Any]:
-        s = self._rules_store(store)
+        s = self._store(store)
         rules = s.GetRules()
         r = self._rule(rules, name)
         r.Enabled = enabled
@@ -3218,7 +3420,7 @@ class WinBackend:
         return {"name": r.Name, "enabled": enabled}
 
     def delete_rule(self, store, name) -> dict[str, Any]:
-        s = self._rules_store(store)
+        s = self._store(store)
         rules = s.GetRules()
         r = self._rule(rules, name)
         summary = self._rule_summary(r)

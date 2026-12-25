@@ -229,7 +229,7 @@ def test_a_rule_run_over_a_large_inbox_needs_a_yes(monkeypatch):
             asked.append("rules")
             raise RuntimeError("far enough")
     b = object.__new__(win.WinBackend)
-    b._rules_store = lambda store: Store()
+    b._store = lambda store: Store()
     rule = dict(name="r", subject_contains=["x"], delete=True, run_now=True)
     with pytest.raises(OutlookError, match="delete every message that matches, out of the 500 now in the Inbox.*confirmed_count 500"):
         b.create_rule(CreateRule(**rule))

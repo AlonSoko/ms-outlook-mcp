@@ -23,7 +23,7 @@ class Backend(Protocol):
     def setup_thread(self) -> None: ...
     def teardown_thread(self) -> None: ...
     def status(self) -> dict[str, Any]: ...
-    def list_folders(self, store: str | None, with_counts: bool, depth: int, refresh: bool = False) -> list[dict[str, Any]]: ...
+    def list_folders(self, store: str | None, with_counts: bool, depth: int, refresh: bool = False) -> dict[str, Any]: ...
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]: ...
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
     def search_messages(self, criteria: Any, folder: str, scope: str, limit: int) -> dict[str, Any]: ...
@@ -34,7 +34,7 @@ class Backend(Protocol):
     def create_draft(self, p: Any) -> dict[str, Any]: ...
     def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
     def update_draft(self, p: Any) -> dict[str, Any]: ...
-    def conversation(self, id: str, limit: int) -> dict[str, Any]: ...
+    def conversation(self, id: str, limit: int, with_deleted: bool = False) -> dict[str, Any]: ...
     def send_draft(self, id: str) -> dict[str, Any]: ...
     def discard_draft(self, id: str) -> dict[str, Any]: ...
     def list_events(self, start, end, calendar, owner, limit) -> dict[str, Any]: ...
@@ -130,6 +130,50 @@ def split_path(path: str) -> list[str]:
         raise OutlookError("A folder path is needed, such as \"Inbox\" or "
                            "\"<store>/Inbox/Projects\" (store names are in outlook_get_status).")
     return parts
+
+
+def name_in_path(name: str) -> str:
+    """A folder's or store's name as our paths write it: a slash in it becomes
+    %2F (a backslash %5C), or it would read as two names."""
+    import re
+    name = re.sub(r"%(?=2F|5C|25)", "%25", name.strip(), flags=re.IGNORECASE)
+    return name.replace("/", "%2F").replace("\\", "%5C")
+
+
+def name_from_path(part: str) -> str:
+    """The name that a part of a path stands for."""
+    import re
+    return re.sub(r"%(2F|5C|25)", lambda m: {"2F": "/", "5C": "\\", "25": "%"}[m[1].upper()], part, flags=re.IGNORECASE)
+
+
+def same_name(name, part: str) -> bool:
+    """Whether a part of a path stands for this folder's or store's name."""
+    return str(name).strip().casefold() == name_from_path(part).strip().casefold()
+
+
+def written(names, part: str) -> str:
+    """The names there are, as a path takes them, for an error about `part`."""
+    names = list(names)
+    said = ", ".join(repr(name_in_path(str(n))) for n in names) or "none"
+    meant = next((n for n in names if str(n).casefold().replace("\\", "/").split("/")[0].strip() == part.casefold()), None)
+    return said + "." + (f" A slash in a name is written %2F: {name_in_path(meant)!r}." if meant else "")
+
+
+def descend(top, parts: list[str], inside, path):
+    """The folder that `parts` lead to below `top`, each part one name.
+    `inside(folder)` gives the (name, folder) pairs in it, `path(folder)` its path."""
+    from ..errors import OutlookError
+    at = top
+    for part in parts:
+        names = []
+        for name, kid in inside(at):
+            if same_name(name, part):
+                at = kid
+                break
+            names.append(name)
+        else:
+            raise OutlookError(f"No folder {name_from_path(part)!r} in {path(at)!r}. Its folders: {written(names, part)}")
+    return at
 
 
 def safe_file_name(name: str) -> str:
@@ -642,11 +686,14 @@ def thread_of(start: str, messages: dict[str, dict]) -> list[str]:
 
 
 def parse_headers(text: str | None) -> dict[str, Any]:
-    """Message-ID, In-Reply-To, References, Thread-Topic and the Thread-Index
-    root from a raw header block (the Mac separates lines with bare CR)."""
+    """Message-ID, In-Reply-To, References, Thread-Topic, the Thread-Index
+    root and the date (in seconds) from a raw header block (the Mac separates
+    lines with bare CR)."""
     import base64
+    import datetime as dt
     import email
     import re
+    from email.utils import parsedate_to_datetime
     msg = email.message_from_string(re.sub(r"\r\n?|\n", "\n", text or "") + "\n\n")
     def one(name):
         v = msg.get(name)
@@ -657,7 +704,13 @@ def parse_headers(text: str | None) -> dict[str, Any]:
             index = base64.b64decode(one("Thread-Index") + "==")[:22].hex()
         except Exception:  # noqa: BLE001 - a malformed header
             index = None
-    return {"mid": one("Message-ID"), "irt": (one("In-Reply-To") or "").split(" ")[0] or None,
+    try:
+        date = parsedate_to_datetime(one("Date")) if one("Date") else None
+        if date is not None:  # without a zone, or with -0000, it is UTC
+            date = (date if date.tzinfo else date.replace(tzinfo=dt.timezone.utc)).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):  # a malformed header
+        date = None
+    return {"date": date, "mid": one("Message-ID"), "irt": (one("In-Reply-To") or "").split(" ")[0] or None,
             "refs": re.findall(r"<[^<>]+>", one("References") or ""),
             "topic": one("Thread-Topic"), "index": index}
 

@@ -64,8 +64,9 @@ class ListFolders(Params):
 @tool("outlook_list_folders", ListFolders)
 def list_folders(p: ListFolders) -> dict[str, Any]:
     """The folders of one store or all of them, as paths ("<store>/Inbox/Projects")
-    with their type (mail, calendar, contacts, tasks, notes)."""
-    return {"folders": be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)}
+    with their type (mail, calendar, contacts, tasks, notes). A slash inside a
+    folder's name is written %2F in its path."""
+    return be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)
 
 
 # -- messages -----------------------------------------------------------------
@@ -135,7 +136,7 @@ class GetConversation(Params):
     body: Literal["new", "full", "none"] = Field("new", description="Each message's text: \"new\" without the earlier messages it quotes, \"full\", or none.")
     max_body_chars: int = Field(4000, ge=0, le=100000, description="Cut each message's text after this many characters.")
     include_deleted: bool = Field(False, description="Also messages in Deleted Items (on the Mac; classic Outlook leaves Deleted Items out of its conversations). The message given is always included.")
-    limit: int = Field(50, ge=1, le=200, description="At most this many messages, the newest.")
+    limit: int = Field(50, ge=1, le=200, description="At most this many messages: the newest, and the one given.")
 
 
 @tool("outlook_get_conversation", GetConversation)
@@ -146,7 +147,7 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
     the earlier messages it quotes. Nothing is marked read."""
     from ..backend import cut, new_text
     b = be.backend()
-    conv = b.conversation(p.id, 200)
+    conv = b.conversation(p.id, 200, p.include_deleted)
     items = [i for i in conv["items"] if p.include_deleted or not i.get("deleted") or i.get("start")]
     messages = []
     for it in items:
@@ -160,13 +161,18 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
             out.update(cut(text, p.max_body_chars))
             if quoted:
                 out["quoted_removed"] = True
-        messages.append(out)
-    messages.sort(key=lambda m: m.get("sent") or m.get("received") or "9999")
+        messages.append((out, it.get("start")))
+    messages.sort(key=lambda m: m[0].get("sent") or m[0].get("received") or "9999")
     dropped = max(0, len(messages) - p.limit)
-    result = {"topic": conv["topic"], "count": len(messages), "messages": messages[dropped:]}
-    if dropped:
-        result["older_left_out"] = dropped
-    hidden = len(conv["items"]) - len(items)
+    asked = [m for m, start in messages[:dropped] if start]  # an old one, which the limit would leave out
+    shown = [*asked, *(m for m, _start in messages[dropped + len(asked):])]
+    result = {"topic": conv["topic"], "count": len(messages), "messages": shown}
+    beyond = conv.get("left_out", 0) + (conv.get("deleted_left_out", 0) if p.include_deleted else 0)
+    if dropped or beyond:  # cut by the limit here, and by the 200 read at most
+        result["older_left_out"] = dropped + beyond
+    if conv.get("unopened"):  # gone a moment ago, or in a store that is out of reach
+        result["could_not_open"] = conv["unopened"]
+    hidden = len(conv["items"]) - len(items) + (0 if p.include_deleted else conv.get("deleted_left_out", 0))
     if hidden:
         result["in_deleted_items"] = hidden
     return result
@@ -1601,6 +1607,16 @@ def delete_category(p: CategoryName) -> dict[str, Any]:
     return be.backend().delete_category(p.name)
 
 
+def folder_name(name: str) -> str:
+    """A name for a folder; spaces around it are dropped, as no path shows them."""
+    from ..errors import OutlookError
+    if "/" in name or "\\" in name:
+        raise OutlookError("A folder name can't contain / or \\.")
+    if not name.strip():
+        raise OutlookError("A folder needs a name.")
+    return name.strip()
+
+
 class CreateFolder(Params):
     parent: str = Field(description="The folder to make it in (\"<store>/Inbox\").")
     name: str = Field(min_length=1, max_length=255)
@@ -1609,10 +1625,7 @@ class CreateFolder(Params):
 @tool("outlook_create_folder", CreateFolder, read_only=False)
 def create_folder(p: CreateFolder) -> dict[str, Any]:
     """Make a mail folder."""
-    from ..errors import OutlookError
-    if "/" in p.name or "\\" in p.name:
-        raise OutlookError("A folder name can't contain / or \\.")
-    return be.backend().create_folder(p.parent, p.name)
+    return be.backend().create_folder(p.parent, folder_name(p.name))
 
 
 class RenameFolder(Params):
@@ -1623,10 +1636,7 @@ class RenameFolder(Params):
 @tool("outlook_rename_folder", RenameFolder, read_only=False)
 def rename_folder(p: RenameFolder) -> dict[str, Any]:
     """Rename a mail folder you made (not Inbox, Sent Items and the like)."""
-    from ..errors import OutlookError
-    if "/" in p.name or "\\" in p.name:
-        raise OutlookError("A folder name can't contain / or \\.")
-    return be.backend().rename_folder(p.folder, p.name)
+    return be.backend().rename_folder(p.folder, folder_name(p.name))
 
 
 class DeleteFolder(Params):

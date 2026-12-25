@@ -530,3 +530,16 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   old file aside also tells whether it can be replaced.
 - `Items.Add(0)` on a mail folder makes the draft in Drafts, not there; make
   it with `CreateItem` and `Move` it.
+
+## Folder names, stores and conversations (2026-12-25)
+
+- `FolderPath` writes "/", "\" and "%" inside a name as %2F, %5C and %25;
+  `Name` has them as they are.
+- Two data files made with `AddStoreEx` are both named "Outlook Data File",
+  with the same `FolderPath`; `Store.FilePath` tells them apart. After the root
+  folder of one is renamed, `DisplayName` came back as a mix of both names.
+- `Conversation.GetTable` takes in messages of other open stores (a copy in a
+  data file showed up), in no promised order. `Sort("[ReceivedTime]")` works
+  once the column is added, and puts an unsent draft at its own time.
+  `GetItemFromID` with the wrong store's id fails; the row's
+  `PR_STORE_ENTRYID`, through `BinaryToString`, is the right one.
