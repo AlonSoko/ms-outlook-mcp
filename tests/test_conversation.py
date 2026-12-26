@@ -149,6 +149,15 @@ def test_conversation_oldest_first_without_quotes_or_deleted(fake):
     assert r["messages"][3]["draft"] is True
 
 
+def test_conversation_goes_by_when_mail_came_in(fake, monkeypatch):
+    """The last one's sender has a clock that is years off."""
+    came = {"1": "2026-12-01T09:01:00+00:00", "2": None, "3": "2026-12-03T09:01:00+00:00", "4": None, "5": "2026-12-02T10:01:00+00:00"}
+    plain = Fake.get_message
+    monkeypatch.setattr(Fake, "get_message", lambda self, id, body, n: {**plain(self, id, body, n), "received": came[id], **({"sent": "2001-01-01T00:00:00+00:00"} if id == "3" else {})})
+    r = call("outlook_get_conversation", {"id": "5", "limit": 3})
+    assert [m["id"] for m in r["messages"]] == ["5", "3", "4"]
+
+
 def test_conversation_options(fake):
     r = call("outlook_get_conversation", {"id": "3", "include_deleted": True, "body": "full", "limit": 3})
     assert [m["id"] for m in r["messages"]] == ["5", "3", "4"] and r["older_left_out"] == 2

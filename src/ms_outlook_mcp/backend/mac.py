@@ -13,18 +13,21 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import subprocess
+import time
 from typing import Any
 
 from ..errors import OutlookError, no_answer, reason, unexpected
 from ..recurrence import Unclear, changed, occurrences
 from ..search import words
-from . import descend, name_in_path, same_name, split_path, written
+from . import descend, name_in_path, other_inbox, same_name, split_path, written
 from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, UNCHECKED_ONES, as_signature, body_of, default_name
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
-# The id of On My Computer's own Deleted Items, which no property names.
-LOCAL_DELETED_ITEMS = 5
+ON_MY_COMPUTER = "On My Computer"
+# The ids of On My Computer's own folders, which no property names.
+LOCAL_FOLDERS = {"inbox": 1, "outbox": 2, "sent_items": 3, "drafts": 4, "deleted_items": 5, "junk_mail": 6}
+LOCAL_DELETED_ITEMS = LOCAL_FOLDERS["deleted_items"]
 NO_SUCH_OBJECT = -1728
 NOT_RUNNING = ("Outlook is not running. Open Outlook and try again; this server never "
                "starts it itself.")
@@ -112,11 +115,24 @@ function run(argv) {
 """
 
 
+class ThisMac:
+    """On My Computer, with the folders and names that an account has."""
+
+    def __init__(self, app) -> None:
+        self.place = app.on_my_computer.get()
+        self.name, self.mail_folders = self.place.name, self.place.mail_folders
+        inside = set(self.mail_folders.id.get())
+        for prop, n in LOCAL_FOLDERS.items():
+            if n in inside:
+                setattr(self, prop, app.mail_folders.ID(n))
+
+
 class MacBackend:
     platform = "macos"
 
     def __init__(self) -> None:
         self._app = None
+        self._inboxes: dict[Any, tuple[float, bool]] = {}  # what _own_inbox found, and when
 
     def setup_thread(self) -> None:
         pass
@@ -179,6 +195,63 @@ class MacBackend:
                     return hits[0][0]
         return None
 
+    def _here(self) -> str:
+        """The name of On My Computer, which is in Outlook's language."""
+        try:
+            return str(self.app().on_my_computer.get().name.get())
+        except Exception as exc:  # noqa: BLE001 - this Outlook has none
+            if no_answer(exc):
+                raise
+            return ON_MY_COMPUTER
+
+    def _this_mac(self, named: str | None = None) -> ThisMac | None:
+        """On My Computer; with `named`, only if that is its name in Outlook or in
+        English, and no account's."""
+        if named is not None and (not any(same_name(n, named) for n in (ON_MY_COMPUTER, self._here()))
+                                  or self._account_named(lambda n: same_name(n, named)) is not None):
+            return None
+        try:
+            return ThisMac(self.app())
+        except Exception as exc:  # noqa: BLE001 - this Outlook has none
+            if no_answer(exc):
+                raise
+            return None
+
+    def _used_here(self) -> list[ThisMac]:
+        """On My Computer when mail is kept there: a folder of the user's own, or
+        a message or a folder in one of Outlook's. Not when an account has its name: its
+        paths would open the account's folders."""
+        import appscript
+        here = self._this_mac(name_in_path(self._here()))
+        try:
+            used = here and (not set(here.mail_folders.id.get()) <= set(LOCAL_FOLDERS.values())
+                             or any(f.mail_folders.get() or f.count(each=appscript.k.message) for f in here.mail_folders.get()))
+        except Exception as exc:  # noqa: BLE001 - one was deleted meanwhile, so there were some
+            if no_answer(exc):
+                raise
+            used = True
+        return [here] if used else []
+
+    def _home_of(self, m):
+        """The account a message is in, or On My Computer."""
+        import appscript
+        acct = m.account.get()
+        return acct if acct != appscript.k.missing_value else self._this_mac() or acct
+
+    def _writes_from(self, m):
+        """The account that a reply to a message, or a draft, is written from:
+        the default one for what is On My Computer."""
+        import appscript
+        acct = m.account.get()
+        return acct if acct != appscript.k.missing_value else self._account(None)
+
+    def _top_of(self, parts: list[str]):
+        """As _account_of, for a path of mail folders: On My Computer too, by
+        its name in Outlook or in English."""
+        acct, rest = self._account_of(parts)
+        here = self._this_mac(parts[0]) if acct is None and default_name(parts[0]) != "Inbox" else None
+        return (here, parts[1:]) if here else (acct, rest)
+
     def _account_of(self, parts: list[str]):
         """(the account a path starts with, the parts after it); (None, parts)
         when the path starts with no account's name or address."""
@@ -233,7 +306,7 @@ class MacBackend:
 
     def _folder(self, path: str):
         parts = split_path(path)
-        acct, parts = self._account_of(parts)
+        acct, parts = self._top_of(parts)
         if acct is None:
             acct = self._account(None)
         if not parts:
@@ -249,6 +322,20 @@ class MacBackend:
         return acct, descend(top, parts, lambda at: ((str(f.name.get()), f) for f in at.mail_folders.get()),
                              lambda at: name_in_path(acct.name.get()) if at is acct else self._folder_path(at))
 
+    def _own_inbox(self, acct) -> bool:
+        """Whether "Inbox" at the top of an account, or of On My Computer (None),
+        is its own one, so not when that has another name. Kept a minute: a long
+        conversation asks for each of its messages."""
+        when, is_own = self._inboxes.get(acct, (float("-inf"), True))
+        if time.monotonic() - when > 60:
+            own = self._default_folder(self._this_mac() if acct is None else acct, "Inbox")
+            if own is None:  # it may have been busy: ask again next time
+                return True
+            name = own.name.get()
+            is_own = not isinstance(name, str) or default_name(name) == "Inbox"
+            self._inboxes[acct] = time.monotonic(), is_own
+        return is_own
+
     @staticmethod
     def _default_folder(acct, name: str):
         """An account's own folder for one of DEFAULT_FOLDERS, or None: another
@@ -256,7 +343,7 @@ class MacBackend:
         try:
             f = getattr(acct, DEFAULT_FOLDERS[name][1]).get()
             f.name.get()  # fails when the account has none: Outlook gives "missing value", or one that isn't there
-            return f if name == "Inbox" or f.account.get() == acct else None
+            return f if name == "Inbox" or isinstance(acct, ThisMac) or f.account.get() == acct else None
         except Exception:  # noqa: BLE001 - an account without one
             return None
 
@@ -295,19 +382,26 @@ class MacBackend:
             **({"note": self.NO_365} if any(a["kind"] == "exchange" for a in accounts) else {}),
             "accounts": accounts,
             # On the Mac each account is its own store.
-            "stores": [{"name": name_in_path(a["name"]), "kind": a["kind"] + " account"} for a in accounts],
+            "stores": [{"name": name_in_path(a["name"]), "kind": a["kind"] + " account"} for a in accounts]
+            + [{"name": name_in_path(h.name.get()), "kind": "on this computer"} for h in self._used_here()],
         }
 
     def list_folders(self, store: str | None, with_counts: bool, depth: int,
                      refresh: bool = False) -> dict[str, Any]:
         import appscript
-        accts = [self._account(store)] if store else [a for _, a in self._accounts()]
+        if refresh:
+            self._inboxes.clear()
+        if store:
+            accts = [self._this_mac(store) or self._account(store)]
+        else:
+            accts = [a for _, a in self._accounts()] + self._used_here()
         out: list[dict[str, Any]] = []
 
         def walk(folders, path: str, level: int) -> None:
             names = [f.name.get() for f in folders]
             for f, name in zip(folders, names):
-                p = f"{path}/{name_in_path(str(name))}"
+                other = not level and default_name(str(name)) == "Inbox" and not self._own_inbox(None if isinstance(a, ThisMac) else a)
+                p = f"{path}/{(other_inbox if other else name_in_path)(str(name))}"
                 entry: dict[str, Any] = {"path": p, "type": "mail", **({"default": own[p]} if p in own else {})}
                 if with_counts:
                     entry["items"] = f.count(each=appscript.k.message)
@@ -479,12 +573,16 @@ class MacBackend:
             except Exception:  # noqa: BLE001 - reached the account
                 break
         try:
-            account = f.account.get().name.get()
+            acct = f.account.get()
+            account = acct.name.get()
         except Exception:  # noqa: BLE001
-            account = "On My Computer"
+            acct, account = None, self._here()
         if names and names[-1] == account:
             names.pop()
-        return "/".join(name_in_path(n) for n in [account, *reversed(names)])
+        top = [name_in_path(n) for n in reversed(names)]
+        if top and default_name(names[-1]) == "Inbox" and not self._own_inbox(acct):
+            top[0] = other_inbox(names[-1])
+        return "/".join([name_in_path(account), *top])
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
@@ -550,7 +648,7 @@ class MacBackend:
         from . import parse_headers, thread_of, topic
         its = appscript.its
         m = self._message(id)
-        acct = m.account.get()
+        acct = self._home_of(m)
         head = parse_headers(m.headers.get())
         t = topic(m.subject.get()) or ""
         try:
@@ -558,12 +656,14 @@ class MacBackend:
         except Exception:  # noqa: BLE001
             deleted = None
         found: dict[str, dict] = {}
+        refs = []
         if t:
             for f in self._all_folders(acct.mail_folders.get()):
                 ref = f.messages[its.subject.contains(t)]
                 ids = ref.id.get()
                 if not ids:
                     continue
+                refs.append(ref)
                 fid = f.id.get()
                 for mid, subj, hdr in zip(ids, ref.subject.get(), ref.headers.get()):
                     h = parse_headers(hdr if isinstance(hdr, str) else "")
@@ -574,16 +674,23 @@ class MacBackend:
         found.setdefault(me, {**head, "deleted": False})
         keys = thread_of(me, found)
         # The newest first, so that the limit leaves out the oldest, and first
-        # of all those in Deleted Items, unless they are asked for.
+        # of all those in Deleted Items, unless they are asked for. By the time
+        # they came in: the sender's own, in the headers, may be wrong.
+        came: dict[str, Any] = {}
 
         def when(key):
-            if found[key].get("date") is None:  # no Date header: a draft, or one sent from here
+            for ask in (lambda: came[key].timestamp(), lambda: found[key]["date"] + 0,
+                        lambda: self.app().messages.ID(int(key)).time_sent.get().timestamp()):
                 try:
-                    found[key]["date"] = self.app().messages.ID(int(key)).time_sent.get().timestamp()
-                except Exception:  # noqa: BLE001 - not sent
-                    found[key]["date"] = float("inf")
-            return found[key]["date"]
-        if len(keys) > limit:  # else the order does not matter, and each date may be a question to Outlook
+                    return ask()
+                except Exception as exc:  # noqa: BLE001 - one that was sent from here, or a draft
+                    if no_answer(exc):
+                        raise
+            return float("inf")
+        if len(keys) > limit:  # else the order does not matter
+            for ref in refs:  # a folder at a time, not a message
+                ids, times = self._columns(ref, "time_received")
+                came.update(zip(map(str, ids), times))
             keys.sort(key=lambda k: (with_deleted or not found[k]["deleted"], when(k)), reverse=True)
         kept = keys[:limit]
         if me not in kept:
@@ -603,7 +710,7 @@ class MacBackend:
     def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
         import appscript
         its, k = appscript.its, appscript.k
-        acct, rest = self._account_of(split_path(folder)) if scope == "store" else (None, None)
+        acct, rest = self._top_of(split_path(folder)) if scope == "store" else (None, None)
         if acct is None or rest:
             acct, start = self._folder(folder)
         if scope == "folder":
@@ -854,7 +961,7 @@ class MacBackend:
         k = appscript.k
         m = self._message(p.id)
         sig = self._signature_html(p.signature) if p.signature else ""  # before making anything
-        acct = m.account.get()
+        acct = self._writes_from(m)
         if how == "forward":
             r = m.forward(opening_window=False)
         else:
@@ -933,7 +1040,7 @@ class MacBackend:
             if not p.whole:
                 subject = (m.subject.get() or "").strip()  # all there is here to tell a reply; its quote has an element or headers
                 new, kept, note = rewrite(self._html_of(m), new, self._signatures_html, topic(subject) != subject)
-        acct = m.account.get()
+        acct = self._writes_from(m) if p.to or p.cc or p.bcc else None  # for finding people by name
         unresolved: list[str] = []
         if p.subject is not None:
             m.subject.set(p.subject)
@@ -2144,7 +2251,7 @@ class MacBackend:
     def create_folder(self, parent, name) -> dict[str, Any]:
         import appscript
         k = appscript.k
-        acct, rest = self._account_of(split_path(parent))
+        acct, rest = self._top_of(split_path(parent))
         if acct is not None and not rest:  # the account's top level
             pool, at = acct.mail_folders.get(), acct
         else:
@@ -2154,7 +2261,7 @@ class MacBackend:
             raise OutlookError(f"{parent!r} already has a folder {name!r}.")
         if at is acct:
             self._not_a_default(acct, name)
-        f = self.app().make(new=k.mail_folder, at=at, with_properties={k.name: name})
+        f = self.app().make(new=k.mail_folder, at=at.place if isinstance(at, ThisMac) else at, with_properties={k.name: name})
         return {"created": self._folder_path(f)}
 
     def rename_folder(self, folder, name) -> dict[str, Any]:

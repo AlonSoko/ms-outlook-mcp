@@ -266,6 +266,19 @@ def test_a_draft_that_fails_on_the_mac_is_taken_back(mac):
 
 
 @mac_only
+def test_a_draft_is_changed_in_an_outlook_without_accounts(mac):
+    from appscript import k
+
+    def none(name):
+        raise OutlookError("Outlook has no mail account.")
+    mac._account, mac.draft.account = none, Got(k.missing_value)  # a draft kept on On My Computer
+    assert mac.update_draft(UpdateDraft(id="1", subject="New"))["changed"] == ["subject"]
+    with pytest.raises(OutlookError, match="no mail account"):  # to find a person by name
+        mac.update_draft(UpdateDraft(id="1", subject="Newer", cc=["Ana"]))
+    assert mac.draft.subject.value == "New"
+
+
+@mac_only
 def test_the_answer_of_an_edit_on_the_mac(mac):
     out = mac.update_draft(UpdateDraft(id="1", edits=[{"find": "500", "replace": "600\n700"}]))
     assert "quoted earlier message too" in out["notes"][0] and "is 600<br>700." in mac.draft.content.value

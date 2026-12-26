@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Iterator
 
 from ..errors import OutlookError, reason, unexpected
-from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
+from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, other_inbox, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
@@ -193,11 +193,30 @@ def set_ref(obj, name: str, value) -> None:
 _TWINS: dict[str, tuple[str, str]] = {}
 _look = None
 _looked = float("-inf")
+# The name in the folder pane that a store was last seen with, by StoreID.
+_SEEN: dict[str, str] = {}
+# When a store was asked, by StoreID, whether its own Inbox is called "Inbox",
+# and what it said; None: it never did.
+_INBOX: dict[str, tuple[float, bool | None]] = {}
 
 
 def path_of(folder) -> str:
     """Our path for a folder: its FolderPath with "/" ("\\\\Store\\Inbox" -> "Store/Inbox").
     Outlook writes "/", "\\" and "%" in a name as %2F, %5C and %25."""
+    global _looked
+    names = [name_from_path(n) for n in folder.FolderPath.lstrip("\\").split("\\")]
+    store = folder.StoreID if _look is not None or _TWINS else None
+    if store is not None and _SEEN.get(store) != names[0].strip():
+        _SEEN[store], _looked = names[0].strip(), float("-inf")
+    look_at_stores()
+    names = [names[0], *(top_name(folder, n, store) for n in names[1:2]), *(name_in_path(n) for n in names[2:])]
+    shared, ours = _TWINS.get(store, ("", ""))
+    names[0] = ours if shared == name_in_path(names[0]) else name_in_path(names[0])  # not ours: it was renamed since
+    return "/".join(names)
+
+
+def look_at_stores() -> None:
+    """Look which stores share a name now, if that was more than a second ago."""
     global _looked
     if _look is not None and time.monotonic() - _looked > 1:
         _looked = time.monotonic()
@@ -205,12 +224,34 @@ def path_of(folder) -> str:
             _look()
         except Exception:  # noqa: BLE001 - the names of a moment ago then
             pass
-    names = [name_in_path(name_from_path(n)) for n in folder.FolderPath.lstrip("\\").split("\\")]
-    if _TWINS:
-        shared, ours = _TWINS.get(folder.StoreID, ("", ""))
-        if shared == names[0].strip():  # else it was renamed since
-            names[0] = ours
-    return "/".join(names)
+
+
+def top_name(folder, name: str, store: str | None = None) -> str:
+    """The path name of the folder called `name` at the top of the store that
+    `folder` is in. One called "Inbox" is not the store's own when that has
+    another name, such as "Posteingang"."""
+    if name.strip().casefold() != "inbox":
+        return name_in_path(name)
+    try:
+        own = inbox_is_plain(store or folder.StoreID, lambda: folder.Store)
+    except Exception:  # noqa: BLE001 - its store was closed a moment ago
+        own = None
+    return other_inbox(name) if own is False else name_in_path(name)
+
+
+def inbox_is_plain(id: str, store) -> bool | None:
+    """Whether the Inbox of a store is called "Inbox"; None if it won't say.
+    `store()` gives the store, which is asked once a minute, not for each of
+    many paths."""
+    when, own = _INBOX.get(id, (float("-inf"), None))
+    if time.monotonic() - when > 60:
+        try:
+            called = store().GetDefaultFolder(OL_FOLDER_INBOX).Name
+            own = not isinstance(called, str) or called.strip().casefold() in ("", "inbox")
+        except Exception:  # noqa: BLE001 - a store without one, or out of reach
+            pass
+        _INBOX[id] = time.monotonic(), own
+    return own
 
 
 def store_name(store) -> str:
@@ -333,9 +374,9 @@ class WinBackend:
         # Per store: (when, [{"path", "id", "type", "mail"}]) for every folder
         # not hidden. Walking a shared mailbox's tree costs a server trip a
         # folder, so a walk is kept for FOLDER_CACHE_SECONDS.
-        self._trees: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
-        global _TWINS, _look, _looked
-        _TWINS, _look, _looked = {}, self._look_at_stores, float("-inf")
+        self._trees: dict[str, tuple[float, tuple[str, bool | None], list[dict[str, Any]]]] = {}
+        global _TWINS, _look, _looked, _SEEN, _INBOX
+        _TWINS, _look, _looked, _SEEN, _INBOX = {}, self._look_at_stores, float("-inf"), {}, {}
 
     @property
     def _app(self):
@@ -412,7 +453,8 @@ class WinBackend:
                 # given up on, and the next one must not wait for it too.
                 self._named = {**self._named, sid: (now, (shown,), "It did not answer a moment ago.", file, kind)}
                 try:
-                    hit = (now, (store_name(s), shown), None, file, kind)
+                    _SEEN[sid] = store_name(s)
+                    hit = (now, (_SEEN[sid], shown), None, file, kind)
                 except Exception as exc:  # noqa: BLE001
                     hit = (now, (shown,), unexpected(exc), file, kind)
                 self._named = {**self._named, sid: hit}
@@ -424,12 +466,13 @@ class WinBackend:
     def _look_at_stores(self) -> None:
         """Which stores share a name now, for the paths in answers. This opens
         no store, as one out of reach would hold up an answer that has nothing
-        to do with it: one not opened yet goes by its display name."""
+        to do with it: one not opened yet goes by the name its folders were seen
+        with, or else its display name."""
         stores = []
         for s, sid in self._store_ids():
             hit = self._named.get(sid)
             shown, file, kind = (hit[1][0], *hit[3:]) if hit else self._about(s, None)
-            stores.append((sid, shown, file, kind))
+            stores.append((sid, _SEEN.get(sid, shown), file, kind))
         self._labels(stores)
 
     def _store_ids(self):
@@ -649,12 +692,17 @@ class WinBackend:
         """Every visible folder of store `s`, walked once and kept a while.
         "mail": the folder and every folder above it hold mail (what a search
         of the whole store looks in)."""
+        # Not what is kept from when the store went by another name, as every
+        # path begins with it, or its Inbox did. The store isn't asked for its
+        # name once more: finding it, which comes before this, read it.
+        store = s.StoreID
+        look_at_stores()
+        hit = self._trees.get(store)
+        if hit and not refresh and time.monotonic() - hit[0] < self.FOLDER_CACHE_SECONDS and hit[1] == self._goes_by(s, store):
+            return hit[2]
+        _INBOX.pop(store, None)
         root = s.GetRootFolder()
         top = path_of(root)
-        key = (s.StoreID, top)
-        hit = self._trees.get(key)
-        if hit and not refresh and time.monotonic() - hit[0] < self.FOLDER_CACHE_SECONDS:
-            return hit[1]
         out: list[dict[str, Any]] = []
         own = self._renamed_defaults(s)
 
@@ -664,18 +712,26 @@ class WinBackend:
                 if hidden:
                     continue
                 kind = f.DefaultItemType
-                p = f"{path}/{name_in_path(f.Name)}"
+                p = f"{path}/{name_in_path(f.Name) if level else top_name(f, f.Name)}"
                 entry = f.EntryID
                 out.append({"path": p, "id": entry, "type": kind, "mail": mail and kind == 0, "default": own.get(entry)})
                 if has_subfolders and level < 50:
                     walk(f, p, mail and kind == 0, level + 1)
 
         walk(root, top, True, 0)
-        self._trees[key] = (time.monotonic(), out)
+        self._trees[store] = (time.monotonic(), self._goes_by(s, store), out)
         return out
+
+    @staticmethod
+    def _goes_by(s, id: str) -> tuple[str, bool | None]:
+        """What the paths of a store depend on: the name they begin with, and
+        whether its Inbox is called so, if a folder at the top is."""
+        return (_TWINS.get(id, ("", ""))[1] or name_in_path(_SEEN.get(id, "")),
+                inbox_is_plain(id, lambda: s) if id in _INBOX else None)
 
     def forget_folders(self) -> None:
         self._trees.clear()
+        _INBOX.clear()
 
     def list_folders(self, store: str | None, with_counts: bool, depth: int,
                      refresh: bool = False) -> dict[str, Any]:
@@ -700,6 +756,8 @@ class WinBackend:
         if not with_counts:
             return [{"path": e["path"], "type": ITEM_TYPES.get(e["type"], "other"), **({"default": e["default"]} if e["default"] else {})}
                     for e in self._tree(s, refresh) if e["path"].count("/") <= depth]
+        if refresh:
+            _INBOX.pop(s.StoreID, None)
         out: list[dict[str, Any]] = []
         own = self._renamed_defaults(s)
 
@@ -708,7 +766,7 @@ class WinBackend:
                 hidden, has_subfolders = self._flags(f)
                 if hidden:
                     continue
-                p = f"{path}/{name_in_path(f.Name)}"
+                p = f"{path}/{name_in_path(f.Name) if level else top_name(f, f.Name)}"
                 out.append({"path": p, "type": ITEM_TYPES.get(f.DefaultItemType, "other"),
                             "items": f.Items.Count, "unread": f.UnReadItemCount,
                             **({"default": own[f.EntryID]} if own and f.EntryID in own else {})})
