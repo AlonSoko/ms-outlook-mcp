@@ -198,7 +198,7 @@ Décrivez simplement ce que vous voulez, en langage courant.
 
 ### ✍️ Brouillons, modifiés sur place
 
-`outlook_create_draft`, `outlook_reply` et `outlook_forward` acceptent du texte brut (lignes vides entre les paragraphes) ou du HTML. `signature` place la vôtre sous le texte (« default », ou un nom renvoyé par `outlook_list_signatures`). Quand vous demandez des modifications, `outlook_update_draft` modifie le même brouillon : `edits` pour quelques mots (la mise en forme est conservée), `body` pour réécrire votre texte. Dans les deux cas, l'original cité et la signature sont conservés. Sous Windows, les brouillons peuvent aussi porter une remise différée, des accusés de lecture et de remise, et un niveau de confidentialité.
+`outlook_create_draft`, `outlook_reply` et `outlook_forward` acceptent du texte brut (lignes vides entre les paragraphes) ou du HTML. `signature` place la vôtre sous le texte (« default », ou un nom renvoyé par `outlook_list_signatures`). Quand vous demandez des modifications, `outlook_update_draft` modifie le même brouillon : `edits` pour quelques mots (la mise en forme est conservée), `body` pour réécrire votre texte. Dans les deux cas, l'original cité et la signature sont conservés. Sous Windows, les brouillons peuvent aussi porter une remise différée, des accusés de lecture et de remise, et un niveau de confidentialité. `from_mailbox` écrit au nom d'une boîte aux lettres partagée, ou de quelqu'un qui vous y a autorisé ; le brouillon d'une réponse à un message d'une boîte partagée a cette boîte comme expéditeur, sauf demande contraire.
 
 ### 🧵 Conversations
 
@@ -276,6 +276,7 @@ Les outils, leurs arguments et leurs réponses sont les mêmes sur les deux plat
 - Le calendrier d'une autre personne par son nom ou son adresse (`owner`), et l'état `working_elsewhere`
 - Les règles, la liste des salles, les destinataires récents d'Outlook, ainsi que la fonction, les téléphones, le responsable et les collaborateurs directs d'une personne
 - La remise différée, les accusés et le niveau de confidentialité sur les brouillons, et la valeur « default » de `signature` (sur Mac, la signature se demande par son nom)
+- Écrire au nom d'une boîte aux lettres partagée ou d'une autre personne (`from_mailbox`)
 - Enregistrer un message en .msg (le Mac enregistre en .eml) et lire un fichier .msg joint
 - Le pourcentage d'avancement d'une tâche (`percent_complete` ; le Mac ne distingue que terminée ou non)
 - Savoir quel événement ou quelle tâche est ouvert dans sa propre fenêtre (le Mac donne le titre de la fenêtre) et quelle réponse est en cours de rédaction dans le volet de lecture, et ouvrir une seule occurrence d'une série (le Mac ouvre la série)

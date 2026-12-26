@@ -228,6 +228,7 @@ COVERED_BY = {
     "receipts": ["read_receipt", "delivery_receipt"],
     "sensitivity": ["sensitivity"],
     "`signature` \"default\"": ["signature"],
+    "`from_mailbox`": ["from_mailbox"],
     ".msg": ["format"],
     "`percent_complete`": ["percent_complete"],
 }

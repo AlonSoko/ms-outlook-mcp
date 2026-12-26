@@ -793,7 +793,7 @@ def test_an_invitation_is_forwarded_with_text(monkeypatch):
     b.app = lambda: NS(CreateItem=lambda kind: Page(doc("")))
     b._account_of = lambda m: None
     b._named_signature = lambda name: (as_signature(SIG), [])
-    p = NS(id="1", body="Please join", body_format="text", signature="Ana", attachments=[])
+    p = NS(id="1", body="Please join", body_format="text", signature="Ana", attachments=[], from_mailbox=None)
     assert b.respond(p, "forward", ["x@example.com"]) == {"id": "f1"}
     assert out[-1].Body == doc(text_to_html("Please join") + as_signature(SIG)) + Invitation.Body and Page.closed == 1
     # its default signature: Outlook has no HTML to add one to

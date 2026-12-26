@@ -86,7 +86,7 @@ them from Outlook.
    plain text (blank lines between paragraphs; right-to-left paragraphs are
    set right to left by themselves) or HTML. Ask for the user's signature
    with `signature` ("default", or a name from outlook_list_signatures)
-   rather than typing one.
+   rather than typing one. "From Team Support" is `from_mailbox`.
    The same message to many people, each with their own details: put them
    in a list and use outlook_create_drafts (preview first).
 5. When the user asks for changes, change the same draft with
