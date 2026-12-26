@@ -237,7 +237,7 @@ Um cliente envia a descrição de cada ferramenta que lista em toda requisição
 
 | Ferramenta | O que faz |
 |---|---|
-| `outlook_describe` | Sem nomes, a lista de todas as ferramentas, uma linha para cada. Com nomes, a descrição completa e os argumentos delas. |
+| `outlook_describe` | Sem nomes, a lista das ferramentas que funcionam na sua plataforma, uma linha para cada. Com nomes, a descrição completa e os argumentos delas. |
 | `outlook_run` | Executa uma ferramenta: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Executa várias em ordem, numa única chamada. |
 
@@ -268,7 +268,7 @@ O Outlook protege a sua automação contra programas em que não confia. Um avis
 
 ## 🍎 Windows e macOS
 
-As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas. O Outlook legado para Mac dá aos scripts menos do que o Outlook clássico no Windows, então isto é só para Windows, e no Mac a ferramenta avisa:
+As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas. O Outlook legado para Mac dá aos scripts menos do que o Outlook clássico no Windows, então isto é só para Windows. No Mac, uma ferramenta que é só para Windows não aparece na lista, e um argumento que é só para Windows é recusado com o motivo:
 
 - Criar, alterar ou cancelar reuniões com participantes (o Mac responde a convites, mantém os próprios compromissos e lê a disponibilidade)
 - Criar um evento recorrente, e alterar ou excluir uma única ocorrência de uma série (o Mac lista e lê cada uma, e altera a série inteira)
@@ -281,7 +281,7 @@ As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas
 - A porcentagem concluída de uma tarefa (`percent_complete`; o Mac só distingue concluída ou não)
 - Saber qual evento ou tarefa está aberto em uma janela própria (o Mac dá o título da janela) e qual resposta está sendo escrita no painel de leitura, e abrir uma única ocorrência de uma série (o Mac abre a série)
 
-A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá aos scripts nenhum meio que funcione para chegar a ela, então lá as ferramentas avisam. No Mac, categorias e assinaturas pertencem ao app, não a uma conta. A semana de trabalho definida no Outlook só pode ser lida lá se o app em que o servidor roda tiver acesso total ao disco; sem isso, o `outlook_find_time` usa de segunda a sexta, das 9h às 17h, e avisa.
+A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá aos scripts nenhum meio que funcione para chegar a ela, então lá as ferramentas dela não aparecem na lista. No Mac, categorias e assinaturas pertencem ao app, não a uma conta. A semana de trabalho definida no Outlook só pode ser lida lá se o app em que o servidor roda tiver acesso total ao disco; sem isso, o `outlook_find_time` usa de segunda a sexta, das 9h às 17h, e avisa.
 
 ## 📚 Todas as ferramentas
 
@@ -305,7 +305,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_update_draft`: altera um rascunho não enviado: assunto, destinatários (a lista inteira, ou uma pessoa a mais ou a menos), prioridade, anexos e o corpo, algumas palavras por vez ou inteiro
 - `outlook_send_draft`: envia um rascunho, só com `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: exclui um rascunho não enviado (para Itens Excluídos)
-- `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
+- `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes e o link para entrar numa reunião online (Teams, Zoom, Google Meet, Webex, GoTo)
 - `outlook_list_calendars`, `outlook_search_events`: todos os calendários das caixas de correio abertas, e eventos buscados por palavras, assunto, local ou categoria em todos eles, cada um com seu calendário
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: compromissos e, no Windows, reuniões com participantes, salas e recorrência; uma reunião é salva, não enviada. Cada ocorrência tem o próprio id (`<series_id>@<time>`). Em uma reunião para a qual você foi convidado, só mudam as categorias, o lembrete, o status («mostrar como») e a marca de particular da sua própria cópia, sem avisar ninguém. No Windows cada participante diz o que há por trás dele: uma pessoa, sala ou grupo do catálogo de endereços (um grupo com o número de membros) ou um endereço externo; `address_book_only` recusa participantes que o catálogo de endereços não tem. Eventos também levam arquivos: `attachments` ao criar, `add_attachments` e `remove_attachments` ao alterar, e `event` em `outlook_read_attachment` e `outlook_save_attachment`. Uma reunião para a qual você foi convidado sai do seu calendário com `outlook_delete_event` e `send_response`: false a remove sem enviar nada ao organizador (o Exchange ainda pode mostrar a ele a recusa), true a recusa e avisa.
 - `outlook_list_deleted_events`, `outlook_restore_event` (Windows): os eventos em Itens Excluídos, cada um com a pasta em que está, e um deles devolvido a um calendário. Com `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` com `permanent` remove um evento de Itens Excluídos, e só um que já está lá
@@ -313,7 +313,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_respond_to_meeting`: aceitar, provisório ou recusar; avisar o organizador exige `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: quando pessoas e salas estão ocupadas, e quando todas estão livres
 - `outlook_find_time`: horários de reunião que servem para todos, na semana de trabalho definida no Outlook se você não indicar outra
-- `outlook_list_rooms` (Windows): a lista de salas do catálogo de endereços
+- `outlook_list_rooms` (Windows): a lista de salas do catálogo de endereços, com os lugares e o local de cada uma; `seats` traz só as salas para esse número de pessoas e, à parte, as que não informam o tamanho
 - `outlook_find_people`, `outlook_get_person`: os destinatários recentes do Outlook (Windows), o catálogo de endereços da organização e os seus contatos, com qualquer parte de um nome ou endereço (`match` para catálogos grandes); cada resultado diz onde foi encontrado; os dados de uma pessoa (Windows), os membros de um grupo (ambos)
 - `outlook_resolve_recipient`: o que o usuário digitou, transformado em um só endereço como faz o campo Para: primeiro os destinatários recentes, depois os contatos, depois o catálogo, dizendo qual respondeu
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: os seus próprios contatos

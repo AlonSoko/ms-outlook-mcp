@@ -88,6 +88,8 @@ CONNECTION_MODES = {700: "cached", 800: "online", 600: "no Exchange", 500: "offl
 PR_SENDER_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 PR_STORE_ENTRYID = "http://schemas.microsoft.com/mapi/proptag/0x0FFB0102"
 PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
+PR_ROOM_SEATS = PROPTAG + "08070003"  # PidTagAddressBookRoomCapacity, where the administrator set it
+PR_OFFICE = PROPTAG + "3A19001F"
 PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
 # Outlook keeps each changed occurrence of a series as a hidden attachment of
 # the series; these flags mark it.
@@ -100,7 +102,6 @@ PR_SUBFOLDERS = "http://schemas.microsoft.com/mapi/proptag/0x360A000B"
 # joined with the region's list separator: "," in some, ";" in others.
 KEYWORDS = "urn:schemas-microsoft-com:office:office#Keywords"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
-ORDINARY = ("importance", "normal"), ("has_attachments", False), ("kind", "IPM.Note")  # not told of what a search finds
 PR_LAST_VERB = PROPTAG + "10810003"  # what was done last with a message: 102 reply, 103 reply to all, 104 forward
 FLAGS = {1: "complete", 2: "follow_up"}  # FlagStatus
 # The columns a list of messages is read from.
@@ -1151,7 +1152,7 @@ class WinBackend:
         return {"name": recipient.Name, "email": address}
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
-        from . import NO_HTML, cut
+        from . import NO_HTML, cut, join_link
         m = self._item(id)
         cls = str(m.MessageClass)
         sender = None
@@ -1210,6 +1211,9 @@ class WinBackend:
                     out["meeting"] = {"start": iso(appt.Start), "end": iso(appt.End),
                                       "location": appt.Location, "organizer": appt.Organizer,
                                       "recurring": bool(appt.IsRecurring)}
+                    link = join_link(appt.Location, m.Body)
+                    if link:
+                        out["meeting"]["join_link"] = link
             except Exception:  # noqa: BLE001 - a response has no appointment of its own
                 pass
         if body != "none":
@@ -1408,7 +1412,7 @@ class WinBackend:
             path, last, hits = path_of(f) if rows else "", "~", []
             for r in rows:
                 last = r["received"] or last
-                hits.append((last, {"id": r["id"], "folder": path, **{k: v for k, v in r.items() if (k, v) not in ORDINARY}}))
+                hits.append((last, {"id": r["id"], "folder": path, **r}))
             found.append(hits)
         # Each folder stays in Outlook's own order, which the times don't always
         # show (the hour the clocks go back): sorted by them, the same message
@@ -1635,7 +1639,7 @@ class WinBackend:
             table = f.GetTable("@SQL=" + dasl(Criteria(since=first, until=last + dt.timedelta(minutes=1))))  # whole minutes
             path = path_of(f)
             for r in self._listed(table, 0, table.GetRowCount(), preview)[1]:
-                out[r["id"]] = {"id": r["id"], "folder": path, **{k: v for k, v in r.items() if (k, v) not in ORDINARY}}
+                out[r["id"]] = {"id": r["id"], "folder": path, **r}
         return out
 
     # -- attachments ------------------------------------------------------
@@ -2702,7 +2706,7 @@ class WinBackend:
         return out
 
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
-        from . import NO_HTML, cut
+        from . import NO_HTML, cut, join_link
         a = self._appointment(id)
         out = self._event_row(a)
         if "@" not in id:
@@ -2719,6 +2723,15 @@ class WinBackend:
         out["invitations_sent"] = a.MeetingStatus == 1 and self._was_sent(a)
         out["reminder_minutes"] = a.ReminderMinutesBeforeStart if a.ReminderSet else -1
         out["private"] = a.Sensitivity == 2
+        text, link = None, join_link(out["location"])
+        if body != "none":
+            text = a.Body
+        elif not link:
+            with contextlib.suppress(Exception):  # nobody asked for the text: only the link is looked for
+                text = a.Body
+        link = link or join_link(text)
+        if link:
+            out["join_link"] = link
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
         if a.IsRecurring:
@@ -2733,7 +2746,7 @@ class WinBackend:
                 "changed_occurrences": rp.Exceptions.Count,
             }
         if body != "none":
-            out.update(cut(a.Body, max_chars))
+            out.update(cut(text, max_chars))
             if body == "html":
                 out["body_note"] = NO_HTML
         return out
@@ -3433,7 +3446,18 @@ class WinBackend:
             day = until
         return spans
 
-    def list_rooms(self) -> dict[str, Any]:
+    @staticmethod
+    def _of_entry(entry, *props: str) -> list[Any]:
+        """Properties of an address book entry, None for one it doesn't have,
+        for which Outlook gives an error's number."""
+        try:
+            got = entry.PropertyAccessor.GetProperties(list(props))
+        except Exception:  # noqa: BLE001 - an entry that is out of reach
+            return [None] * len(props)
+        return [None if isinstance(v, int) and v < 0 else v for v in got]
+
+    def list_rooms(self, seats: int | None = None) -> dict[str, Any]:
+        from . import clean
         ns = self.session()
         rooms = None
         for al in ns.AddressLists:
@@ -3443,10 +3467,19 @@ class WinBackend:
         if rooms is None:
             raise OutlookError("The address book has no \"All Rooms\" list, so rooms can't be "
                                "listed; a room's name or address still works in outlook_create_event.")
-        out = []
+        found = []
         for e in rooms.AddressEntries:
-            out.append({"name": e.Name, "email": self._smtp(e, e.Address)})
-        return {"rooms": out}
+            email, holds, where = self._of_entry(e, PR_SMTP_ADDRESS, PR_ROOM_SEATS, PR_OFFICE)
+            found.append(clean({"name": e.Name, "email": email or self._smtp(e, e.Address), "seats": holds or None, "location": where}))
+        if seats is None:
+            return {"rooms": found}
+        known = sorted((r for r in found if "seats" in r), key=lambda r: r["seats"])
+        out: dict[str, Any] = {"rooms": [r for r in known if r["seats"] >= seats]}
+        if len(known) < len(found):
+            out["seats_not_known"] = [r for r in found if "seats" not in r]
+        if known and not out["rooms"]:
+            out["note"] = f"The largest room whose size is known is {known[-1]['name']}, with {known[-1]['seats']} seats."
+        return out
 
     # -- people -----------------------------------------------------------
     @staticmethod
@@ -3467,6 +3500,8 @@ class WinBackend:
     def _entry_summary(self, entry) -> dict[str, Any]:
         from . import clean
         out = {"name": entry.Name, "email": self._smtp(entry, entry.Address), "kind": self._kind(entry)}
+        if out["kind"] == "room":
+            out["seats"] = self._of_entry(entry, PR_ROOM_SEATS)[0] or None
         if out["kind"] in ("person", "room"):
             try:
                 u = entry.GetExchangeUser()

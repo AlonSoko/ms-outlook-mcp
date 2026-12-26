@@ -893,3 +893,26 @@ connected, so not tried in one):
 - A deleted message keeps its id, and `folder` says where it is.
 - A recipient that Outlook did not resolve has no address in its record. The record
   of one can be given to `make` as it is, for another field: name and address stay.
+
+## Room sizes, join links and the length of answers (2026-12-27)
+
+- A room's address book entry has its number of seats as 0x08070003
+  (PidTagAddressBookRoomCapacity) when the administrator set it, and its place
+  as the office (0x3A19001F). `PropertyAccessor.GetProperties` reads both and the
+  address in one call; a property that is missing comes back as an error's
+  number (-2147221233), not as an exception. Two rooms took 0.2 s.
+- An event's `Body` on Windows writes a link behind words as
+  "Join the meeting now <https://...>", so the address is in the plain text. The
+  Mac's `content` (HTML) and `plain_text_content` both have it too.
+- No meeting made by Teams itself was at hand, so the link is looked for in the
+  place and the description, where every service writes it, and in no property
+  of Teams' own.
+- Characters of an answer, before and after (indents gone, and rows without
+  what is empty, "no" or ordinary):
+
+  | Answer | Before | After |
+  |---|---|---|
+  | 25 messages | 8,978 | 4,555 |
+  | An Inbox of 6 | 2,810 | 1,679 |
+  | 62 folders | 7,912 | 4,890 |
+  | outlook_describe without names | 24,509 | 11,139 (Mac: 9,871) |

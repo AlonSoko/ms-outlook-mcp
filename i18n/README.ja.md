@@ -237,7 +237,7 @@ uv sync
 
 | ツール | 内容 |
 |---|---|
-| `outlook_describe` | 名前なしで呼ぶと全ツールを 1 行ずつ一覧にします。名前を渡すと、その説明と引数を返します。 |
+| `outlook_describe` | 名前なしで呼ぶと、お使いのプラットフォームで動くツールを 1 行ずつ一覧にします。名前を渡すと、その説明と引数を返します。 |
 | `outlook_run` | ツールを 1 つ実行します: `{"tool": "outlook_list_messages", "params": {...}}` |
 | `outlook_run_steps` | 複数のツールを 1 回の呼び出しで順に実行します。 |
 
@@ -268,7 +268,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 
 ## 🍎 Windows と macOS
 
-ツール、引数、応答は両方のプラットフォームで同じです。Mac のレガシー Outlook は Windows のクラシック Outlook よりスクリプトでできることが少ないため、次のものは Windows だけで、Mac ではツールがそう答えます。
+ツール、引数、応答は両方のプラットフォームで同じです。Mac のレガシー Outlook は Windows のクラシック Outlook よりスクリプトでできることが少ないため、次のものは Windows だけです。Mac では、Windows 専用のツールは一覧に出ず、Windows 専用の引数は理由を示して断ります。
 
 - 出席者のいる会議の作成、変更、キャンセル（Mac は招待への返答、自分の予定の管理、空き時間情報の読み取りができます）
 - 定期的な予定の作成と、その 1 回だけの変更や削除（Mac は各回を一覧して読み取れますが、変更は定期的な予定全体になります）
@@ -281,7 +281,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - タスクの達成率（`percent_complete`。Mac は完了か未完了かだけです）
 - 別ウィンドウで開いている予定やタスクの特定（Mac ではウィンドウのタイトルだけがわかります）、閲覧ウィンドウで書きかけの返信の取得、定期的な予定の 1 回だけを開くこと（Mac では定期的な予定全体が開きます）
 
-自動応答（不在時）は Mac で動きます。Windows のクラシック Outlook ではスクリプトから使える手段がないため、ツールがそう答えます。Mac では、分類項目と署名はアカウントごとではなくアプリ全体のものです。Outlook で設定した稼働日と稼働時間は、サーバーを動かしているアプリにフルディスクアクセスがある場合だけ Mac で読み取れます。ない場合、`outlook_find_time` は月曜から金曜の 9:00～17:00 を使い、そのことを伝えます。
+自動応答（不在時）は Mac で動きます。Windows のクラシック Outlook ではスクリプトから使える手段がないため、そのツールは一覧に出ません。Mac では、分類項目と署名はアカウントごとではなくアプリ全体のものです。Outlook で設定した稼働日と稼働時間は、サーバーを動かしているアプリにフルディスクアクセスがある場合だけ Mac で読み取れます。ない場合、`outlook_find_time` は月曜から金曜の 9:00～17:00 を使い、そのことを伝えます。
 
 ## 📚 全ツール一覧
 
@@ -305,7 +305,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_update_draft`: 未送信の下書きを変更します。件名、宛先（一覧全体、または 1 人だけの追加や削除）、重要度、添付ファイル、本文（数語ずつ、または全体）
 - `outlook_send_draft`: 下書きを送信します。`OUTLOOK_MCP_ALLOW_SEND=1` のときだけ
 - `outlook_discard_draft`: 未送信の下書きを削除します（削除済みアイテムへ）
-- `outlook_list_events`, `outlook_get_event`: 予定表の期間内の予定と、1 件の予定の全体。出席者の返答付き
+- `outlook_list_events`, `outlook_get_event`: 予定表の期間内の予定と、1 件の予定の全体。出席者の返答と、オンライン会議の参加リンク（Teams、Zoom、Google Meet、Webex、GoTo）付き
 - `outlook_list_calendars`、`outlook_search_events`: 開いているメールボックスのすべての予定表と、語句・件名・場所・分類で全予定表から探した予定（それぞれどの予定表にあるかつき）
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: 予定。Windows では出席者、会議室、定期的なパターンのある会議も。会議は保存するだけで送信しません。定期的な予定の各回に個別の ID があります（`<series_id>@<time>`）。招待された会議では、自分のコピーの分類、アラーム、公開方法、非公開の設定だけを変更でき、誰にも通知されません。Windows では各出席者について、アドレス帳の人、会議室、グループ（グループはメンバー数つき）か外部アドレスかを示します。`address_book_only` を指定すると、アドレス帳にない出席者を断ります。予定にもファイルを添付できます。作成時は `attachments`、変更時は `add_attachments` と `remove_attachments`、読み取りと保存は `outlook_read_attachment` と `outlook_save_attachment` に `event` を指定します。招待された会議は `outlook_delete_event` と `send_response` で予定表から外せます。false は開催者に何も送らずに外し（Exchange が開催者に辞退を表示することはあります）、true は辞退して開催者に伝えます。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）: 削除済みアイテムにある予定（それぞれ、入っているフォルダー付き）と、その予定を予定表に戻す操作。`OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` のときは、`outlook_delete_event` に `permanent` を付けると予定を削除済みアイテムから消します。対象は削除済みアイテムにある予定だけです
@@ -313,7 +313,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_respond_to_meeting`: 承諾、仮承諾、辞退。開催者に知らせるには `OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_get_free_busy`: 人と会議室の予定ありの時間と、全員が空いている時間
 - `outlook_find_time`: 全員に都合のよい会議の時間。指定がなければ Outlook で設定された稼働日と稼働時間の中から選びます
-- `outlook_list_rooms`（Windows）: アドレス帳の会議室の一覧
+- `outlook_list_rooms`（Windows）: アドレス帳の会議室の一覧。各会議室の席数と場所付き。`seats` を渡すと、その人数が入れる会議室だけを返し、席数がわからない会議室は別に示します
 - `outlook_find_people`, `outlook_get_person`: Outlook の最近の宛先（Windows）、組織のアドレス帳、あなたの連絡先。名前やアドレスのどの部分でも一致します（大きなアドレス帳では `match`）。各結果には見つかった場所が付きます。人の詳細（Windows）、グループのメンバー（両方）
 - `outlook_resolve_recipient`: ユーザーが入力したものを、宛先欄と同じように 1 つのアドレスにします。最近の宛先、連絡先、アドレス帳の順に調べ、どこで見つかったかを返します
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: あなた自身の連絡先

@@ -63,7 +63,7 @@ def test_a_colleagues_exchange_address_does_not_match_a_word():
 def test_spaces_around_a_sender_are_not_looked_for(monkeypatch):
     from ms_outlook_mcp import tools
     asked = []
-    monkeypatch.setattr(tools.be, "backend", lambda: NS(search_messages=lambda c, *a: asked.append(c.sender) or {}))
+    monkeypatch.setattr(tools.be, "backend", lambda: NS(search_messages=lambda c, *a: asked.append(c.sender) or {"messages": []}))
     search_messages(SearchMessages(sender=" ana@x.com\n"))
     assert asked == ["ana@x.com"]
     with pytest.raises(OutlookError, match="at least one criterion"):

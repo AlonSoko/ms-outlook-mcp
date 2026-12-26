@@ -237,7 +237,7 @@ uv sync
 
 | 工具 | 作用 |
 |---|---|
-| `outlook_describe` | 唔畀名就傳返所有工具嘅清單，每個一行。畀名就傳返嗰啲工具嘅完整說明同參數。 |
+| `outlook_describe` | 唔畀名就傳返喺你個平台用得嘅工具清單，每個一行。畀名就傳返嗰啲工具嘅完整說明同參數。 |
 | `outlook_run` | 執行一個工具：`{"tool": "outlook_list_messages", "params": {...}}`。 |
 | `outlook_run_steps` | 一次呼叫入面按次序執行幾個工具。 |
 
@@ -268,7 +268,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 
 ## 🍎 Windows 同 macOS
 
-工具、參數同傳返嚟嘅結果，兩個平台都一樣。Mac 嘅舊版 Outlook 開放俾 script 嘅功能比 Windows 嘅傳統版 Outlook 少，所以以下呢啲只限 Windows，喺 Mac 工具會直接話你知：
+工具、參數同傳返嚟嘅結果，兩個平台都一樣。Mac 嘅舊版 Outlook 開放俾 script 嘅功能比 Windows 嘅傳統版 Outlook 少，所以以下呢啲只限 Windows。喺 Mac，只限 Windows 嘅工具唔會列出嚟，只限 Windows 嘅參數會拒絕並且講明原因：
 
 - 新增、修改或者取消有與會者嘅會議（Mac 可以回覆邀請、管理自己嘅約會同讀取忙閒狀態）
 - 新增重複嘅事件，同埋單獨改或者刪一個系列入面嘅其中一次（Mac 可以逐次列出同讀取，但會改成個系列）
@@ -281,7 +281,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - 工作嘅完成百分比（`percent_complete`；Mac 只分完成同未完成）
 - 認出喺獨立視窗打開咗嘅係邊個活動或者工作（Mac 只會俾到視窗標題）、讀取喺閱讀窗格寫緊嘅回覆，同埋打開系列入面嘅其中一次（Mac 會打開成個系列）
 
-外出自動回覆喺 Mac 用得；Windows 嘅傳統版 Outlook 冇俾 script 一個行得通嘅方法，所以喺嗰邊工具會直接話你知。喺 Mac，類別同簽名屬於成個 app，唔屬於某一個帳戶。Outlook 設定咗嘅工作週，喺 Mac 要行緊伺服器嘅 app 有「完全取用磁碟」權限先讀到；冇嘅話，`outlook_find_time` 會當係星期一至五 9:00 至 17:00，並且會講明。
+外出自動回覆喺 Mac 用得；Windows 嘅傳統版 Outlook 冇俾 script 一個行得通嘅方法，所以喺嗰邊唔會列出佢嘅工具。喺 Mac，類別同簽名屬於成個 app，唔屬於某一個帳戶。Outlook 設定咗嘅工作週，喺 Mac 要行緊伺服器嘅 app 有「完全取用磁碟」權限先讀到；冇嘅話，`outlook_find_time` 會當係星期一至五 9:00 至 17:00，並且會講明。
 
 ## 📚 所有工具
 
@@ -305,7 +305,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_update_draft`：改未寄出嘅草稿：主旨、收件人（成個名單，或者淨係加一個人、減一個人）、重要性、附件同內文，可以一次改幾隻字，亦可以成篇換
 - `outlook_send_draft`：寄出草稿，要設定咗 `OUTLOOK_MCP_ALLOW_SEND=1` 先得
 - `outlook_discard_draft`：刪除未寄出嘅草稿（搬去「刪除的郵件」）
-- `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆
+- `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆同網上會議嘅加入連結（Teams、Zoom、Google Meet、Webex、GoTo）
 - `outlook_list_calendars`、`outlook_search_events`：開咗嘅郵箱入面所有日曆，同埋按文字、主題、地點或者類別喺所有日曆搵到嘅事件（每個附所在日曆）
 - `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。每次重複都有自己嘅 id（`<series_id>@<time>`）。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：「刪除的郵件」入面嘅事件（每個都附埋所在嘅資料夾），同埋將其中一個放返入日曆。設定咗 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 之後，`outlook_delete_event` 加 `permanent` 會將事件由「刪除的郵件」移除，但只限已經喺嗰度嘅事件
@@ -313,7 +313,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_respond_to_meeting`：接受、暫定或者拒絕；要通知召集人就要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人同會議室幾時忙，同埋幾時全部都得閒
 - `outlook_find_time`：個個都啱嘅會議時間；冇另外指定嘅話，就喺 Outlook 設定咗嘅工作週入面揀
-- `outlook_list_rooms`（Windows）：通訊錄入面嘅會議室清單
+- `outlook_list_rooms`（Windows）：通訊錄入面嘅會議室清單，連每間嘅座位數同位置；`seats` 只會傳返坐得落咁多人嘅會議室，唔知幾多座位嘅就另外列出
 - `outlook_find_people`、`outlook_get_person`：Outlook 嘅最近收件人（Windows）、機構嘅通訊錄同你嘅聯絡人，名或者地址任何一部分都搵得到（大通訊錄用 `match`）；每個結果都講明喺邊度搵到；某人嘅詳細資料（Windows）、群組成員（兩個平台都得）
 - `outlook_resolve_recipient`：好似「收件人」格咁，將用戶打嘅嘢變成一個地址：先查最近收件人，再查聯絡人，最後查通訊錄，講明係邊度答嘅
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己嘅聯絡人

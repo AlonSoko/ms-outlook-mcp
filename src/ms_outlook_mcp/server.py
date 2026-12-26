@@ -17,10 +17,12 @@ import inspect
 import json
 import logging
 import os
+import re
 import sys
 from typing import Any
 
 import anyio
+import pydantic_core
 
 try:
     from mcp.server.mcpserver import MCPServer as Server  # mcp >= 2.0
@@ -37,7 +39,7 @@ from . import __version__
 from .errors import OutlookError, unexpected
 from .extract import Picture
 from .late import Caller
-from .tools import TOOLS, Params, call, check_step, check_steps, look_first
+from .tools import MAC, TOOLS, WINDOWS, Params, call, check_step, check_steps, look_first, offered, works_here
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -108,18 +110,24 @@ them from Outlook.
 Events: outlook_list_events for a range; outlook_search_events finds them
 by words, subject, location or category in every calendar
 (outlook_list_calendars names them). outlook_create_event, then
-outlook_send_meeting to invite (sending, so it needs the setting above).
+outlook_send_meeting to invite (Windows; sending, so it needs the setting above).
 A deleted event goes to Deleted Items; on Windows
 outlook_list_deleted_events finds it there and outlook_restore_event puts it
 back.
 outlook_find_time suggests times when everyone (and a room) is free;
-outlook_get_free_busy shows each calendar, outlook_list_rooms the rooms.
+outlook_get_free_busy shows each calendar, and on Windows outlook_list_rooms
+the rooms with their number of seats. outlook_get_event gives the join link of
+an online meeting.
 outlook_resolve_recipient turns a name or part of one into one address, as
 the To box does (recent recipients first); outlook_find_people lists every
-match. Rules, out-of-office and
-signatures are under outlook_list_rules, outlook_get_auto_reply and
-outlook_list_signatures. Some things only one platform can do: the tool's
-description says so, and the tool says why when it refuses.
+match. Signatures are under outlook_list_signatures, rules (Windows) under
+outlook_list_rules, out-of-office (Mac) under outlook_get_auto_reply.
+Some things only one platform's Outlook can do. A tool, or an argument, says so
+in its description, and a tool that can do nothing here is not listed.
+
+In the rows of a list, what is left out is empty, "no", or the ordinary: no
+`unread` means read, no `has_attachments` that there are none, no `importance`
+that it is normal.
 
 ## When something fails
 
@@ -135,6 +143,37 @@ say so rather than scripting Outlook. If the prompts keep coming, point the
 user to "Outlook's security prompts" in this server's README.
 Other errors are Outlook's own words: pass them on.
 """
+
+
+# Said last: what this platform's Outlook gives scripts no way to, so its tools
+# are not listed, and nobody looks for them or for a way around.
+NOT_HERE = {
+    MAC: """\
+
+## Not possible on this Mac
+
+Legacy Outlook for Mac gives scripts no way to: mail rules, the list of meeting
+rooms, sending or cancelling a meeting's invitations, and the events in Deleted
+Items. Tell the user so; in Outlook's own windows they can do these themselves.
+""",
+    WINDOWS: """\
+
+## Not possible on this PC
+
+Classic Outlook on Windows gives scripts no way to the out-of-office replies.
+Tell the user so; in Outlook they are under File > Automatic Replies.
+""",
+}
+
+
+def instructions(mode: str) -> str:
+    return ("" if mode == "full" else CATALOG_INSTRUCTIONS) + INSTRUCTIONS + NOT_HERE.get(sys.platform, "")
+
+
+def compact(result: Any) -> str:
+    """An answer as JSON without line breaks and indents, which MCP's own
+    adds: a quarter of a list's length."""
+    return result if isinstance(result, str) else pydantic_core.to_json(result, fallback=str).decode()
 
 
 def readable(exc: ValidationError) -> str:
@@ -167,6 +206,15 @@ async def run_tool(name: str, arguments: dict[str, Any] | None, pictures: bool =
     return result
 
 
+def shown(result: Any) -> Any:
+    """What the client gets: a text, or for a picture a text and the picture."""
+    return [compact(x) if not isinstance(x, Image) else x for x in result] if _has_picture(result) else compact(result)
+
+
+def _has_picture(result: Any) -> bool:
+    return isinstance(result, list) and any(isinstance(x, Image) for x in result)
+
+
 class OutlookServer(Server):
     """MCP's server drops an argument its tool does not have, and the call then
     runs without it: an empty draft, the Inbox instead of the folder named. So
@@ -180,6 +228,9 @@ class OutlookServer(Server):
                            for t in await self.list_tools()}
         if name in self._takes:
             refuse_unknown(name, arguments or {}, self._takes[name])
+        elif name in TOOLS and not works_here(TOOLS[name]):
+            given = arguments or {}
+            return shown(await run_tool(name, given.get("params", given)))  # which says why
         return await super().call_tool(name, arguments, *args, **kwargs)
 
 
@@ -209,20 +260,29 @@ def inlined(node: Any, defs: dict[str, Any]) -> Any:
     return {k: inlined(v, defs) for k, v in node.items()}
 
 
+def in_a_line(description: str) -> str:
+    """The first sentence, which says what the tool does."""
+    return re.split(r"(?<=[.?!])\s+(?=[A-Z`\"]|outlook_)", " ".join(description.split()), maxsplit=1)[0]
+
+
 def describe(names: list[str] | None = None) -> list[dict[str, Any]]:
-    chosen = sorted(TOOLS) if not names else names
+    """With names, those tools in full; without, a line for each tool that
+    works on this platform."""
+    if not names:
+        return [{"name": n, "read_only": t.read_only, "description": in_a_line(t.description)}
+                for n, t in sorted(offered().items())]
     out = []
-    for n in chosen:
+    for n in names:
         t = TOOLS.get(n)
         if t is None:
-            raise OutlookError(f"No tool named {n!r}. Tools: {', '.join(sorted(TOOLS))}.")
-        entry: dict[str, Any] = {"name": n, "read_only": t.read_only,
-                                 "description": " ".join(t.description.split())}
-        if names:
-            schema = t.params.model_json_schema()
-            entry["arguments"] = inlined(schema.get("properties", {}), schema.get("$defs", {}))
-            if schema.get("required"):
-                entry["required"] = schema["required"]
+            raise OutlookError(f"No tool named {n!r}. Tools: {', '.join(sorted(offered()))}.")
+        schema = t.params.model_json_schema()
+        entry: dict[str, Any] = {"name": n, "read_only": t.read_only, "description": " ".join(t.description.split()),
+                                 "arguments": inlined(schema.get("properties", {}), schema.get("$defs", {}))}
+        if schema.get("required"):
+            entry["required"] = schema["required"]
+        if not works_here(t):
+            entry["note"] = "Outlook on this computer's system can't do this: the tool only says why."
         out.append(entry)
     return out
 
@@ -253,33 +313,34 @@ def tool_mode(mode: str | None = None) -> str:
 
 def build(mode: str | None = None) -> Server:
     mode = tool_mode(mode)
-    server = OutlookServer("outlook", instructions=INSTRUCTIONS if mode == "full"
-                           else CATALOG_INSTRUCTIONS + INSTRUCTIONS)
+    server = OutlookServer("outlook", instructions=instructions(mode))
     # The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
     # argument, so it is set where both lines keep it: on the low-level server.
     (getattr(server, "_lowlevel_server", None) or server._mcp_server).version = __version__
 
     if mode == "full":
-        for t in TOOLS.values():
+        for t in offered().values():
             server.add_tool(_direct(t.name, t.params), name=t.name, description=t.description,
-                            annotations=ToolAnnotations(readOnlyHint=t.read_only))
+                            annotations=ToolAnnotations(readOnlyHint=t.read_only), structured_output=False)
         return server
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    # Without structured_output=False, Python 3.10 would send each answer twice.
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True), structured_output=False)
     async def outlook_describe(names: list[str] | None = None) -> Any:
-        """Without names: every Outlook tool with what it does. With names: those
-        tools' arguments too. Run them with outlook_run or outlook_run_steps."""
+        """Without names: every Outlook tool, with a line on what it does. With
+        names: those tools in full, with their arguments; read that before the first
+        use of one. Run them with outlook_run or outlook_run_steps."""
         try:
-            return describe(names)
+            return compact(describe(names))
         except OutlookError as exc:
             raise ToolError(str(exc)) from None
 
-    @server.tool()
+    @server.tool(structured_output=False)
     async def outlook_run(tool: str, params: dict[str, Any] | None = None) -> Any:
         """Run one Outlook tool by name with its arguments (from outlook_describe)."""
-        return await run_tool(tool, params)
+        return shown(await run_tool(tool, params))
 
-    @server.tool()
+    @server.tool(structured_output=False)
     async def outlook_run_steps(steps: list[dict[str, Any]], stop_on_error: bool = True) -> Any:
         """Run several Outlook tools in order: steps = [{"tool": name, "params": {...}}].
         Each step's result or error is returned; with stop_on_error the first
@@ -320,7 +381,7 @@ def build(mode: str | None = None) -> Server:
                 results.append({"step": i, "tool": name, "error": str(exc)})
                 if stop_on_error:
                     break
-        return {"steps": results}
+        return compact({"steps": results})
 
     return server
 
@@ -330,7 +391,7 @@ def _direct(name: str, model: type[Params]):
         params = kwargs.get("params")
         if isinstance(params, Params):
             params = params.model_dump()
-        return await run_tool(name, params)
+        return shown(await run_tool(name, params))
     try:
         default = model()
     except ValidationError:

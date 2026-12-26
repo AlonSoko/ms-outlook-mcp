@@ -953,7 +953,7 @@ def test_a_start_and_an_event_keep_their_times():
     ("outlook_list_events", 366, {}), ("outlook_get_free_busy", 42, {"people": ["a"]}), ("outlook_find_time", 31, {"people": ["a"]}),
     ("outlook_search_events", 5 * 366, {"text": "x"})])
 def test_the_longest_range_can_end_with_a_day(fake, tool, days, args):
-    fake.list_events = fake.search_events = lambda *a: {"ok": True}
+    fake.list_events = fake.search_events = lambda *a: {"events": []}
     first, last = ("since", "until") if tool == "outlook_search_events" else ("start", "end")
     fake.get_free_busy = lambda who, *a: {"people": [{"who": w, "busy": []} for w in who]}
     until = DAY.date() + dt.timedelta(days=days)

@@ -237,7 +237,7 @@ A client sends the description of every tool it lists with every request. By def
 
 | Tool | What it does |
 |---|---|
-| `outlook_describe` | With no names, the list of all the tools, one line each. With names, their full description and arguments. |
+| `outlook_describe` | With no names, the list of the tools that work on your platform, one line each. With names, their full description and arguments. |
 | `outlook_run` | Runs one tool: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Runs several in order, in one call. |
 
@@ -268,7 +268,7 @@ Outlook guards its scripting against programs it doesn't trust. A prompt it show
 
 ## 🍎 Windows and macOS
 
-The tools, their arguments and their answers are the same on both platforms. Legacy Outlook for Mac gives scripts less than classic Outlook on Windows, so these are Windows only, and the tool says so on the Mac:
+The tools, their arguments and their answers are the same on both platforms. Legacy Outlook for Mac gives scripts less than classic Outlook on Windows, so these are Windows only. On the Mac a tool that is only for Windows is not listed, and an argument that is gets a refusal that says why:
 
 - Making, changing or cancelling meetings with attendees (the Mac answers invitations, keeps its own appointments and reads free/busy)
 - Making a recurring event, and changing or deleting one occurrence of a series (the Mac lists and reads each one, and changes the whole series)
@@ -281,7 +281,7 @@ The tools, their arguments and their answers are the same on both platforms. Leg
 - How far along a task is (`percent_complete`; the Mac knows only done or not done)
 - Which event or task is open in a window of its own (the Mac gives the window's title), a reply being written in the reading pane, and opening one occurrence of a series (the Mac opens the series)
 
-Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so there the tools say so. On the Mac, categories and signatures belong to the app, not to one account. The working week set in Outlook can be read there only if the app the server runs under has Full Disk Access; without it `outlook_find_time` takes Monday to Friday, 9:00 to 17:00, and says so.
+Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so its tools are not listed there. On the Mac, categories and signatures belong to the app, not to one account. The working week set in Outlook can be read there only if the app the server runs under has Full Disk Access; without it `outlook_find_time` takes Monday to Friday, 9:00 to 17:00, and says so.
 
 ## 📚 Every Tool
 
@@ -305,7 +305,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_update_draft`: changes an unsent draft: subject, recipients (the whole list, or one person added or taken off), importance, attachments, and the body, a few words at a time or whole
 - `outlook_send_draft`: sends a draft, only with `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
-- `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
+- `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers and the join link of an online meeting (Teams, Zoom, Google Meet, Webex, GoTo)
 - `outlook_list_calendars`, `outlook_search_events`: every calendar in the open mailboxes, and events found by words, subject, location or category across all of them, each with the calendar it is in
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: appointments, and on Windows meetings with attendees, rooms and recurrence; a meeting is saved, not sent. Each occurrence has its own id (`<series_id>@<time>`). On a meeting you were invited to, only your own copy's categories, reminder, show-as and private flag change, and no one is told. On Windows each attendee says what stands behind it: a person, room or group from the address book (a group with its member count), or an outside address; `address_book_only` refuses attendees the address book doesn't have. Events carry files too: `attachments` on create, `add_attachments` and `remove_attachments` on update, and `event` on `outlook_read_attachment` and `outlook_save_attachment`. A meeting you were invited to leaves your calendar through `outlook_delete_event` with `send_response`: false removes it without sending the organizer anything (Exchange may still show them you declined), true declines it and tells them.
 - `outlook_list_deleted_events`, `outlook_restore_event` (Windows): the events in Deleted Items, each with the folder it is in, and one of them put back in a calendar. With `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1`, `outlook_delete_event` with `permanent` removes an event from Deleted Items, and only one already there
@@ -313,7 +313,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
 - `outlook_find_time`: meeting times that suit everyone, in the working week set in Outlook unless you give another
-- `outlook_list_rooms` (Windows): the address book's room list
+- `outlook_list_rooms` (Windows): the address book's room list, with each room's seats and location; `seats` gives only the rooms for that many people, and separately those that don't tell their size
 - `outlook_find_people`, `outlook_get_person`: Outlook's recent recipients (Windows), the organization's address book and your contacts, matching any part of a name or address (`match` for large address books); each result says where it was found; a person's details (Windows), a group's members (both)
 - `outlook_resolve_recipient`: what the user typed, made into one address the way the To box does it: recent recipients first, then contacts, then the address book, saying which one answered
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: your own contacts

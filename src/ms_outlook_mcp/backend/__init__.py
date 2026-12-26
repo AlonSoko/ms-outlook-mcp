@@ -59,7 +59,7 @@ class Backend(Protocol):
     def restore_event(self, id: str, calendar: str | None) -> dict[str, Any]: ...
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]: ...
     def get_free_busy(self, people, start, end, interval) -> dict[str, Any]: ...
-    def list_rooms(self) -> dict[str, Any]: ...
+    def list_rooms(self, seats: int | None = None) -> dict[str, Any]: ...
     def find_people(self, query: str, limit: int, account: str | None, match: str) -> dict[str, Any]: ...
     def get_person(self, who: str, account: str | None) -> dict[str, Any]: ...
     def list_contacts(self, folder, query, limit, offset) -> dict[str, Any]: ...
@@ -1637,6 +1637,79 @@ def clean(d: dict) -> dict:
     return {k: v for k, v in d.items() if v not in (None, "", [], {})}
 
 
+# Where the online meeting services put a meeting: Teams, Zoom, Google Meet,
+# Webex and GoTo. Not their other pages (Zoom's local numbers, Teams' options).
+_MEETING_PAGES = (
+    r"(?:(?:gov\.|dod\.)?teams\.microsoft\.(?:com|us)|teams\.live\.com|teams\.cloud\.microsoft|teams\.microsoftonline\.cn)"
+    r"/(?:l/meetup-join|meet)/.",
+    r"(?:[\w-]+\.)*(?:zoom\.us|zoom\.com(?:\.cn)?|zoomgov\.com)/(?:(?:j|w|my)/.|wc/(?:join/)?\d)",
+    r"meet\.google\.com/(?:[a-z]{3}-[a-z]{4}-[a-z]{3}|lookup/.)",
+    r"[\w-]+(?:\.[\w-]+)*\.webex\.com/(?:(?:meet|join)/.|[^?#]*/j\.php\?.*\bMTID=)",
+    r"(?:meet\.goto\.com/\w|app\.goto\.com/meeting/.|(?:www\.)?gotomeet\.me/\w|(?:\w+\.)?gotomeeting\.com/join/\d)",
+)
+# Proofpoint's wrapper that has the address in it with some letters taken out:
+# it is given whole, as it leads to the meeting too.
+_WRAPPED_WHOLE = r"https://urldefense(?:\.proofpoint)?\.com/v3/__"
+
+
+def _unwrapped(url: str) -> str:
+    """The address inside one that a mail filter or Google put around it."""
+    from urllib.parse import parse_qs, unquote, urlsplit
+    for _ in range(3):  # one may be around another
+        try:
+            parts = urlsplit(url)
+        except ValueError:  # not an address after all
+            break
+        host, given = (parts.hostname or "").lower(), parse_qs(parts.query)
+        if host.endswith((".safelinks.protection.outlook.com", ".safelinks.protection.office365.us")):
+            url = given.get("url", [""])[0]
+        elif host in ("www.google.com", "google.com") and parts.path == "/url":
+            url = (given.get("q") or given.get("url") or [""])[0]
+        elif host == "urldefense.proofpoint.com" and parts.path == "/v2/url":
+            url = unquote(given.get("u", [""])[0].translate({ord("-"): "%", ord("_"): "/"}))
+        else:
+            break
+    return url
+
+
+def join_link(*texts: str | None, markup: str | None = None) -> str | None:
+    """The address to join an online meeting at: the first one in these texts,
+    then in this HTML. The addresses that a mail filter wraps in its own are
+    taken out of it. For a text that isn't there the Mac may give something
+    that is no text."""
+    import html
+    import re
+    pages = re.compile("https?://(?:" + "|".join(_MEETING_PAGES) + ")", re.IGNORECASE)
+    whole = re.compile(_WRAPPED_WHOLE + pages.pattern, re.IGNORECASE)
+    for text in (*texts, html.unescape(markup) if isinstance(markup, str) else None):
+        if not isinstance(text, str):
+            continue
+        # Only what an address is made of: in Chinese no space comes after one,
+        # and in Hebrew an invisible mark may.
+        for found in re.findall(r"https?://[\w!#$%&()*+,./:;=?@~-]+", text, re.IGNORECASE | re.ASCII):
+            url = found.rstrip(".,;:!?)")
+            if whole.match(url):
+                return url
+            url = _unwrapped(url).partition(";")[0]
+            if pages.match(url):
+                return url
+    return None
+
+
+# What most rows of a list would say, besides "no" and nothing at all.
+ORDINARY = {"importance": "normal", "priority": "normal", "kind": "IPM.Note", "type": "mail"}
+
+
+def lean(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of a list with only what there is to tell: a list of a hundred
+    would say a hundred times that nothing is attached. An occurrence's id has
+    its series' long id in it."""
+    row = {k: v for k, v in clean(row).items() if v is not False and ORDINARY.get(k) != v}
+    if "series_id" in row and str(row.get("id")).startswith(f"{row['series_id']}@"):
+        del row["series_id"]
+    return row
+
+
 def as_recipient(name: str | None, address: str | None) -> str:
     """A person as an answer shows them, which is how `to` takes them too:
     "Dana Levi <dana@example.com>". Only the name where there is no address, or
@@ -1720,13 +1793,14 @@ NOT_FOUND_AGAIN = ("Where there is no new id, the message is deleted but was not
                    "or be one of two copies): list that folder to find it.")
 
 
-def told_once(out: dict[str, Any], *keys: str) -> dict[str, Any]:
-    """What every result of a change to many says alike is said once, above them."""
+def told_once(out: dict[str, Any], *keys: str, rows: str = "results") -> dict[str, Any]:
+    """What every result of a change to many, or every row of a list, says alike
+    is said once, above them."""
     for key in keys:
-        values = {r.get(key) for r in out["results"]}
+        values = {r.get(key) for r in out[rows]}
         if len(values) == 1 and None not in values:
             out[key] = values.pop()
-            for r in out["results"]:
+            for r in out[rows]:
                 r.pop(key, None)
     return out
 
