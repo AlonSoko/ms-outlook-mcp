@@ -164,6 +164,7 @@ EITHER = f'<mc:AlternateContent><mc:Choice Requires="x">{para("a")}</mc:Choice><
     ("<w:tbl>" + row(para("Prices") + "<w:tbl>" + row(para("Pen"), para("5")) + row(para("Ink"), para("7")) + "</w:tbl><w:p/>", para("b")) + "</w:tbl>",
      "Prices | b\nPen | 5\nInk | 7"),
     ("<w:tbl>" + row("<w:tbl>" + row(para("Pen"), para("5")) + "</w:tbl><w:p/>", "<w:p/>") + "</w:tbl>", "Pen | 5"),
+    ("<w:tbl>" + row(para("a") + "<w:tbl>" + row(para("b")) + "</w:tbl><w:p/>") + row(para("c")) + "</w:tbl>" + para("after"), "a\nb\nc\n\nafter"),
     (EITHER, "a"), ("<w:tbl>" + row(EITHER, para("b")) + "</w:tbl>", "a | b"),
 ])
 def test_word_text_in_forms_boxes_and_nested_tables_comes_once(tmp_path, body, text):
@@ -174,6 +175,8 @@ def test_word_text_in_forms_boxes_and_nested_tables_comes_once(tmp_path, body, t
     ('<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="x"/><w:ddList><w:result w:val="1"/><w:default w:val="0"/><w:listEntry w:val="S"/>'
      '<w:listEntry w:val="M"/></w:ddList></w:ffData></w:fldChar></w:r><w:r><w:instrText>FORMDROPDOWN</w:instrText></w:r>', "M"),
     ('<w:r><w:fldChar><w:ffData><w:ddList><w:listEntry w:val="S"/></w:ddList></w:ffData></w:fldChar></w:r>', "S"),
+    *[(f'<w:r><w:t>x</w:t><w:fldChar><w:ffData><w:ddList><w:result w:val="{n}"/><w:listEntry w:val="S"/></w:ddList></w:ffData></w:fldChar></w:r>', got)
+      for n, got in (("", "xS"), ("-1", "x"), ("1", "x"), ("one", "x"), ("\u0661", "x"))],
     ("<w:r><w:fldChar><w:ffData><w:checkBox><w:default w:val=\"0\"/><w:checked/></w:checkBox></w:ffData></w:fldChar></w:r>", "☒"),
     ("<w:r><w:fldChar><w:ffData><w:checkBox><w:default w:val=\"0\"/></w:checkBox></w:ffData></w:fldChar></w:r>", "☐"),
     ("<w:r><w:t>5</w:t><w:noBreakHyphen/><w:t>10</w:t></w:r>", "5-10"),
@@ -306,6 +309,16 @@ def test_an_excel_list_with_values_left_out_is_refused(tmp_path):
     path = workbook(tmp_path / "l.xlsx", '<row><c t="str"><v>to</v></c></row><row><c r="A2"><v>1</v></c><c r="XFE2"><v>2</v></c></row>')
     with pytest.raises(OutlookError, match="holds more than this tool reads"):
         extract.table(path)
+
+
+def test_an_excel_list_beside_more_sheets_than_are_read(tmp_path):
+    """Only the first sheet is the list, and all of that was read."""
+    sheets = "".join(f'<sheet name="S{i}" sheetId="{i}" r:id="rId1"/>' for i in range(1, 1003))
+    path = workbook(tmp_path / "m.xlsx", '<row><c t="str"><v>to</v></c></row><row><c t="str"><v>a@x.com</v></c></row>',
+                    **{"xl/workbook.xml": f"<workbook {S} {R}><sheets>{sheets}</sheets></workbook>"})
+    assert extract.table(path) == [{"to": "a@x.com"}]
+    got = extract.read(path)
+    assert len(got["sheets"]) == 1000 and "not complete" in got["note"]
 
 
 def test_powerpoint_a_slide_that_is_not_there(tmp_path, monkeypatch):
@@ -447,7 +460,10 @@ def test_html_and_rtf(tmp_path):
     assert extract.read(str(tmp_path / "a.rtf"))["text"] == "Hello world\ncafé של\nend{}"
 
 
-@pytest.mark.parametrize("hidden", ["<noscript>Enable it</noscript>", "<xml><w:View>Normal</w:View></xml>", "<template>x</template>", "<noscript>never ended"])
+@pytest.mark.parametrize("hidden", ["<noscript>Enable it</noscript>", "<xml><w:View>Normal</w:View></xml>", "<template>x</template>", "<noscript>never ended",
+                                    "<template><html><BODY><p>page</p></body></html></template>", "<noscript><body>x</body></noscript>",
+                                    "<noscript>a</noscript><noscript>never ended", "<TEMPLATE><body>x</TEMPLATE>",
+                                    "<xml><template>x<body>y</template></xml>"])
 def test_html_what_a_reader_never_sees(hidden):
     assert extract.html_text(f"<html><head>{hidden}</head><body><p>Hi</p></body></html>") == "Hi"
 
@@ -456,6 +472,20 @@ def test_html_what_a_reader_never_sees(hidden):
 def test_html_whose_head_has_no_end(tmp_path, head):
     (tmp_path / "a.html").write_text(f"<html>{head}<body><p>Hello</p>there</body></html>")
     assert extract.read(str(tmp_path / "a.html"))["text"] == "Hello\nthere"
+
+
+def test_html_what_is_left_open_in_the_head_hides_nothing_when_the_body_has_one_too():
+    assert extract.html_text("<head><xml><body>a<xml>hidden</xml> b<template><p>c</p></template></body>") == "a b"
+    # what is no such element: a longer name, a comment, a script's text
+    for other in ("<template-card>b</template-card>", "<xml:x>b</xml:x>", "<!-- </xml> -->b", "<script>'</xml>'</script>b", "<p title='</xml>'>b</p>"):
+        assert extract.html_text(f"<head><xml><body>a {other}</body>").split() == ["a", "b"]
+
+
+def test_html_an_end_that_ends_nothing():
+    assert extract.html_text("<p>a</template></xml> b</p>") == "a b"
+    assert extract.html_text("<head><xml><template>x</xml>x</template></head><body>a</body>") == "a"
+    assert extract.html_text("<body><template>x</noscript>x</template>a</body>") == "a"
+    assert extract.html_text("<body><xml><template>x</xml>x</template>a</body>") == "a"
 
 
 FONTS = r"{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset177 Arial (Hebrew);}{\f2\fcharset128 MS Gothic;}{\f3\fnil Arial;}}"
@@ -478,11 +508,22 @@ FONTS = r"{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset177 Arial (Hebrew);}{\f2\f
     (r"a{\deleted x\u233?\par\deleted0  b} c\deleted x\deleted0  d\deleted x{\b x}\plain  e", "a b c d e"),
     (r"a{\shp{\*\shpinst\shpleft0{\sp{\sn x}{\sv 1}}{\shptxt \par box}}{\shprslt{\*\do box}}}{\header{\*\shpinst{\shptxt top}}}", "a\nbox"),
     (r"a\nestcell b\cell c\page d", "a\tb\tc\nd"),
+    (r"a\nestcell b\nestcell{\*\nesttableprops\trowd\nestrow}{\nonesttables\par }c\nestcell\nestrow d", "a\tb\nc\nd"),
+    (r"a{\deleted b\nestrow c}{\pict\nestrow}d", "ad"),
 ])
 def test_rtf_signs(tmp_path, body, text):
     (tmp_path / "a.rtf").write_text(r"{\rtf1\ansi\ansicpg1255\deff0" + FONTS + body + "}", newline="")
     got = extract.read(str(tmp_path / "a.rtf"))["text"]
     assert got == text and got.encode()
+
+
+@pytest.mark.parametrize("head, sign, text", [
+    (r"\ansi\ansicpg10000", "8e", "é"), (r"\mac", "8e", "é"), (r"\ansi\ansicpg10007", "80", "А"), (r"\pc", "9b", "¢"), (r"\pca", "9b", "ø"),
+    (r"\ansi\ansicpg99999", "e9", "é"), (r"\ansi\ansicpg10005", "f9", "ש"),
+])
+def test_rtf_from_a_mac_or_dos(tmp_path, head, sign, text):
+    (tmp_path / "a.rtf").write_text(rf"{{\rtf1{head} x\'{sign}}}")
+    assert extract.read(str(tmp_path / "a.rtf"))["text"] == "x" + text
 
 
 @pytest.mark.parametrize("charset, page", [("iso-8859-8-i", "cp1255"), ("ISO-8859-8-E", "cp1255"), ("windows-1255", "cp1255"),

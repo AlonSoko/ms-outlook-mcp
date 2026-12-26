@@ -532,9 +532,11 @@ def edit_html_text(document: str, edits, notes: list[str] | None = None) -> tupl
             notes.append(f"{e.find!r} is in the quoted earlier message too, which edits leave as it was.")
         find, new = (re.sub(r"\r\n?", "\n", t) for t in (e.find, e.replace))
         # The breaks at the ends of `find` match nothing, so as many in `replace` are no new lines.
-        new = re.sub(rf"\A\n{{0,{len(find) - len(find.lstrip(chr(10)))}}}", "", new)
-        new = re.sub(rf"\n{{0,{len(find) - len(find.rstrip(chr(10)))}}}\Z", "", new)
-        if "\n" in find.strip():  # a line the document's source wraps, as text between tags has no other breaks
+        blank = " \t\n"
+        before, after = find[:len(find) - len(find.lstrip(blank))].count("\n"), find[len(find.rstrip(blank)):].count("\n")
+        new = re.sub(rf"\A(?:[ \t]*\n){{0,{before}}}", "", new)
+        new = re.sub(rf"(?:\n[ \t]*){{0,{after}}}\Z", "", new)
+        if "\n" in find.strip(blank):  # a line the document's source wraps, as text between tags has no other breaks
             new = re.sub(r"(?<!\n)\n(?!\n)", " ", new)
         new = html.escape(new, quote=False).replace("\n", "<br>")
         for h in reversed(hits):

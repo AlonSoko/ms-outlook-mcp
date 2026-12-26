@@ -422,6 +422,17 @@ def test_a_large_book_is_searched_by_the_last_name_too(monkeypatch, query, found
     assert [p["name"] for p in out["people"]] == found and book.reads < 400
 
 
+def test_a_large_book_is_not_searched_on_once_there_are_enough(monkeypatch):
+    from ms_outlook_mcp.backend import win
+    monkeypatch.setattr(win, "GAL_SCAN_LIMIT", 5)
+    book = Book([Entry(f"Dana Cohen {i}", f"{i}@example.com") for i in range(50)])
+    out = win_backend(Session(book)).find_people("dana cohen", 3, None, "start")
+    first = book.reads
+    assert out["count"] == 3 and out["more"]
+    win_backend(Session(book)).find_people("dana", 3, None, "start")  # one word: no other order to look for
+    assert first == book.reads - first
+
+
 def test_a_large_book_whose_order_is_not_quite_ours(monkeypatch):
     from ms_outlook_mcp.backend import win
     monkeypatch.setattr(win, "GAL_SCAN_LIMIT", 5)

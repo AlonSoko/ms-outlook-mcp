@@ -7,6 +7,7 @@ Dates in DASL are UTC; the criteria carry local times, converted here.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
 
 SUBJECT = "urn:schemas:httpmail:subject"
@@ -44,7 +45,6 @@ MOST_WORDS = 12
 
 
 def _words(text: str | None) -> list[str]:
-    import re
     found = [" ".join(phrase.split()) or word.strip(",;:.!?()") for phrase, word in re.findall(
         rf"(?<!\w)[{_MARKS}]({_IN_PHRASE})[{_MARKS}](?!\w)|({_IN_WORD})", text or "")]
     found = [w for w in found if any(c.isalnum() for c in w)] or [w.strip(_MARKS) for w in (text or "").split()]
@@ -106,7 +106,7 @@ def dasl(c: Criteria) -> str:
         # A colleague's FROM_EMAIL is Exchange's own, "/o=ExchangeLabs/ou=Exchange
         # Administrative Group...", in which half of all words are.
         address = like(FROM_EMAIL, c.sender)
-        if not c.sender.startswith("/"):
+        if not re.search(r"^/|^(o|ou|cn)=", c.sender, re.I):  # it wasn't asked for
             address = f"""({address} AND NOT("{FROM_EMAIL}" LIKE '/o=%'))"""
         parts.append(f"({like(FROM_NAME, c.sender)} OR {address} OR {like(SENDER_SMTP, c.sender)})")
     if c.since:

@@ -14,6 +14,7 @@ import os
 import re
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from html.parser import HTMLParser
 from typing import Any
@@ -238,6 +239,7 @@ class _Office(zipfile.ZipFile):
     few cells can stand for as much."""
     left = FILE_LIMIT
     cut = False  # whether something was left out
+    more_sheets = False  # whether a workbook has more sheets than are read
 
     def __exit__(self, kind, exc, trace) -> None:
         super().__exit__(kind, exc, trace)
@@ -361,7 +363,7 @@ def _answer(z: _Office, kind: str, lines: Iterable[str], **more: Any) -> dict[st
         kept.append(line)
         left -= len(line) + 1
     out = {"kind": kind, **more, "text": "\n".join(kept)}
-    if z.cut:
+    if z.cut or z.more_sheets:
         out["note"] = ("The file holds more than this tool reads, so its text here is not complete. "
                        "Save it with outlook_save_attachment to see the rest.")
     return out
@@ -399,7 +401,8 @@ def _word_row(row: ET.Element) -> Iterator[str]:
         tables += [t for t in blocks if t.tag == W + "tbl"]
     if any(cells) or not tables:
         yield " | ".join(cells)
-    yield from _word_lines(tables)
+    for t in tables:  # no empty line after one: this table goes on
+        yield from _word_lines(_blocks(t))
 
 
 SIGNS = {W + "tab": "\t", W + "ptab": "\t", W + "br": "\n", W + "cr": "\n", W + "noBreakHyphen": "-"}
@@ -436,8 +439,8 @@ def _form_field(field: ET.Element) -> str:
     if field.tag == W + "checkBox":
         return "\u2610" if value("checked", "default") in (None, "0", "false", "off") else "\u2612"
     entries = [e.get(W + "val", "") for e in field.findall(W + "listEntry")]
-    chosen = int(value("result", "default") or 0)
-    return entries[chosen] if chosen < len(entries) else ""
+    chosen = value("result", "default") or "0"
+    return entries[int(chosen)] if re.fullmatch(r"[0-9]{1,4}", chosen) and int(chosen) < len(entries) else ""
 
 
 def _docx(path: str) -> dict[str, Any]:
@@ -476,7 +479,7 @@ def _sheets(z: _Office) -> list[tuple[str, Iterator[list[str]]]]:
         if el.tag == S + "workbookPr":
             from1904 = el.get("date1904") in ("1", "true")
         elif len(sheets) == 1000:
-            z.cut = True
+            z.more_sheets = True
             break
         else:
             sheets.append(((el.get("name") or "")[:255], rels.get(el.get(R + "id"), ("",))[0]))
@@ -797,6 +800,21 @@ def _eml(path: str) -> str:
     return "\n".join(head) + "\n\n" + text.strip()
 
 
+class _Hidden(HTMLParser):
+    """How many starts and ends of each hidden element there are."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.starts, self.ends = Counter(), Counter()
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        self.starts[tag] += 1
+
+    def handle_endtag(self, tag):
+        self.ends[tag] += 1
+
+
 class _HTML(HTMLParser):
     BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "table",
              "ul", "ol", "blockquote", "pre", "hr"}
@@ -805,13 +823,22 @@ class _HTML(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.out: list[str] = []
-        self.skip = 0
+        self.skip: list[str] = []  # the hidden elements that are open
+        self.starts, self.ends = Counter(), Counter()  # how many of each are still to come
+
+    def feed(self, data):
+        if re.search(r"</(noscript|template|xml)\b", data, re.I):
+            to_come = _Hidden(data)
+            self.starts, self.ends = to_come.starts, to_come.ends
+        super().feed(data)
 
     def handle_starttag(self, tag, attrs):
-        if tag == "body":
-            self.skip = 0
+        if tag in self.HIDDEN:
+            self.starts[tag] -= 1
+        if tag == "body":  # ends what was left open before it, but not a template with a page in it
+            self.skip = [t for t in self.skip if self.ends[t] > max(self.starts[t], 0)]
         elif tag in self.HIDDEN:
-            self.skip += 1
+            self.skip.append(tag)
         elif tag in self.BLOCK:
             self._newline()
         elif tag in ("td", "th") and self.out and not self.out[-1].endswith("\n"):
@@ -819,7 +846,9 @@ class _HTML(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag in self.HIDDEN:
-            self.skip = max(0, self.skip - 1)
+            self.ends[tag] -= 1
+            if tag in self.skip:  # else it ends nothing
+                del self.skip[len(self.skip) - 1 - self.skip[::-1].index(tag)]
         elif tag in self.BLOCK:
             self._newline()
 
@@ -852,7 +881,10 @@ RTF_SIGNS = {"tab": "\t", "cell": "\t", "nestcell": "\t", "endash": "\u2013", "e
 RTF_DROP = {"fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer",
             "headerl", "headerr", "headerf", "footerl", "footerr", "footerf",
             "themedata", "colorschememapping", "datastore", "latentstyles", "listtable",
-            "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr"}
+            "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr", "nonesttables"}
+# Code pages of a Mac by their numbers in Windows, which Python knows by name only.
+RTF_PAGES = {"10000": "mac_roman", "10001": "shift_jis", "10004": "mac_arabic", "10005": "iso8859_8", "10006": "mac_greek", "10007": "mac_cyrillic",
+             "10029": "mac_latin2", "10079": "mac_iceland", "10081": "mac_turkish"}
 RTF_TOKEN = re.compile(r"[{}]|\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)|[\r\n]+|([^\\{}\r\n]+)", re.S)
 
 
@@ -913,10 +945,12 @@ def rtf_text(rtf: str) -> str:
         elif word == "fcharset":  # in the font table
             if int(arg or 1) in RTF_CHARSETS:
                 pages[font] = RTF_CHARSETS[int(arg or 1)]
-        elif word in ("ansicpg", "cpg") and _knows(f"cp{arg}"):
-            pages[font if word == "cpg" else None] = f"cp{arg}"
-        elif word == "mac":
-            pages[None] = "mac_roman"
+        elif word in ("ansicpg", "cpg") and _knows(RTF_PAGES.get(arg, f"cp{arg}")):
+            pages[font if word == "cpg" else None] = RTF_PAGES.get(arg, f"cp{arg}")
+        elif word in ("mac", "pc", "pca"):
+            pages[None] = {"mac": "mac_roman", "pc": "cp437", "pca": "cp850"}[word]
+        elif word == "nestrow" and skip in ("", "*") and not deleted:  # a row of a table in a table, in a group that old programs skip
+            out.append("\n")
         elif word == "deff":
             font = usual = arg
         elif word == "plain":

@@ -40,8 +40,12 @@ def item_error(exc: Exception) -> str:
 def _own_words(exc: Exception) -> str | None:
     """What Outlook itself said: a COM error's excepinfo, or an Apple event's message."""
     info = getattr(exc, "excepinfo", None)
-    if isinstance(info, tuple) and len(info) > 2 and info[2]:
+    if isinstance(info, tuple) and len(info) > 2 and str(info[2] or "").strip():
         return str(info[2]).strip()
+    code = getattr(exc, "hresult", None)
+    if isinstance(code, int):  # a COM error in which Outlook says nothing
+        code = info[5] if isinstance(info, tuple) and len(info) > 5 and info[5] else code
+        return f"{str(getattr(exc, 'strerror', None) or 'an error').strip().rstrip('.')} (0x{code & 0xFFFFFFFF:08X})"
     if type(exc).__name__ == "CommandError":  # appscript: an Apple event failed
         lines = [x.strip() for x in str(exc).splitlines()]
         msg = next((x[len("MESSAGE:"):].strip() for x in lines if x.startswith("MESSAGE:")), None)

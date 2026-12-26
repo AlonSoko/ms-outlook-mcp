@@ -16,6 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 from .. import backend as be
 from .. import late
 from ..errors import OutlookError
+from ..search import MOST_WORDS
 
 
 class Params(BaseModel):
@@ -138,7 +139,7 @@ def get_message(p: GetMessage) -> dict[str, Any]:
 
 # -- search -----------------------------------------------------------------------
 class SearchMessages(Params):
-    text: str | None = Field(None, description="Words in the subject or the body, in any order; in double quotes, one phrase. A sign alone (&, -) is left out.")
+    text: str | None = Field(None, description=f"Words in the subject or the body, in any order, {MOST_WORDS} at most; in double quotes, one phrase. A sign alone (&, -) is left out.")
     subject: str | None = Field(None, description="Part of the subject.")
     sender: str | None = Field(None, description="Part of the sender's name or address.")
     since: dt.datetime | None = Field(None, description="Received at or after this local time (ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00).")
@@ -157,7 +158,7 @@ def search_messages(p: SearchMessages) -> dict[str, Any]:
     is in. At least one criterion is needed."""
     from ..search import Criteria
     from ..errors import OutlookError
-    c = Criteria(text=p.text, subject=p.subject, sender=p.sender, since=p.since, until=p.until,
+    c = Criteria(text=p.text, subject=p.subject, sender=(p.sender or "").strip() or None, since=p.since, until=p.until,
                  unread_only=p.unread_only, has_attachments=p.has_attachments, category=p.category)
     if c.is_empty():
         raise OutlookError("Give at least one criterion (text, subject, sender, since, until, "
@@ -677,7 +678,7 @@ def list_calendars(p: Params) -> dict[str, Any]:
 
 
 class SearchEvents(Params):
-    text: str | None = Field(None, description="Words in the subject or the description, in any order; in double quotes, one phrase. A sign alone (&, -) is left out.")
+    text: str | None = Field(None, description=f"Words in the subject or the description, in any order, {MOST_WORDS} at most; in double quotes, one phrase. A sign alone (&, -) is left out.")
     subject: str | None = Field(None, description="Part of the subject.")
     location: str | None = Field(None, description="Part of the location.")
     category: str | None = Field(None, description="A category name, exactly.")
@@ -855,7 +856,7 @@ class UpdateEvent(EventFields):
     remove_attendees: People = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
-    reset_changed_occurrences: bool = Field(False, description="Only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first.")
+    reset_changed_occurrences: bool = Field(False, description="Only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first. On Windows they stay as they are when the series has that time already.")
     remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first). A name of digits only is read as an index.")
 
     @field_validator("remove_attachments", mode="before")
