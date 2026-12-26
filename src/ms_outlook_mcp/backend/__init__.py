@@ -24,6 +24,10 @@ class Backend(Protocol):
     def setup_thread(self) -> None: ...
     def teardown_thread(self) -> None: ...
     def status(self) -> dict[str, Any]: ...
+    def time_zone(self) -> str | None: ...
+    def working_week(self) -> dict[str, Any] | None: ...
+    def selection(self, limit: int) -> dict[str, Any]: ...
+    def open_item(self, id: str, kind: str) -> dict[str, Any]: ...
     def list_folders(self, store: str | None, with_counts: bool, depth: int, refresh: bool = False) -> dict[str, Any]: ...
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]: ...
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
@@ -755,6 +759,53 @@ def quotes_in_html(document: str, marked: bool = False) -> list[tuple[int, int]]
         held = m and m["holder"] and bisect_left(starts, m.start()) - bisect_left(starts, start) <= 1
         at = _element_end(document, m.start()) if held else end
         found.append((start, at))
+
+
+# -- the working week ---------------------------------------------------------------
+
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def week(days, start: int, end: int) -> dict[str, Any] | None:
+    """A working week, its hours given in minutes after midnight; None when it
+    has no days or no such hours. A night shift ends before it starts."""
+    days = [d for d in DAYS if d in days]
+    if not days or not 0 <= start < 24 * 60 or not 0 <= end <= 24 * 60:
+        return None
+    end = min(end or 24 * 60, 24 * 60 - 1)  # midnight is told as 23:59
+    return {"days": days, "start": f"{start // 60:02}:{start % 60:02}", "end": f"{end // 60:02}:{end % 60:02}"}
+
+
+def week_in_xml(document: str, bias: int | None = None) -> dict[str, Any] | None:
+    """The working week in the settings a mailbox keeps (WorkHoursVersion1):
+    its days, and from the first of its hours to the last. Those are in a time
+    zone of their own, named when it isn't `bias` minutes behind UTC."""
+    from xml.etree import ElementTree
+    found: dict[str, list[str]] = {}
+    for e in ElementTree.fromstring(document).iter():
+        found.setdefault(e.tag.rpartition("}")[2], []).append((e.text or "").strip())
+
+    def minutes(name: str) -> list[int]:
+        return [int(t[:2]) * 60 + int(t[3:5]) for t in found.get(name, [])]
+    days = {d[:3].lower() for d in " ".join(found.get("WorkDays", [])).split()}
+    starts, ends = minutes("Start"), [m or 24 * 60 for m in minutes("End")]
+    out = week(days, min(starts), max(ends)) if starts and ends else None
+    its = int(found["Bias"][0]) if found.get("Bias") else bias  # the first is the zone's, the rest are of its summer time
+    if out and None not in (bias, its) and its != bias:
+        out["time_zone"] = found.get("Name", [""])[0] or f"UTC{'-' if its > 0 else '+'}{abs(its) // 60:02}:{abs(its) % 60:02}"
+    return out
+
+
+def readable(read) -> dict[str, Any]:
+    """What `read` gives of an item, or why it can't be read: the other items
+    of the answer are worth having without it."""
+    from ..errors import OutlookError, no_answer, unexpected
+    try:
+        return read()
+    except Exception as exc:  # noqa: BLE001 - deleted or moved meanwhile, or out of reach
+        if no_answer(exc):
+            raise
+        return {"error": f"This item could not be read. {exc if isinstance(exc, OutlookError) else unexpected(exc)}"}
 
 
 # -- a new text in a draft ---------------------------------------------------------

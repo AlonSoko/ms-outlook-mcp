@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->66<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
+  <strong>Outlook الخاص بكم، يقوده وكيل ذكاء اصطناعي على Windows وmacOS —<br>خادم MCP فيه <!--tools-->68<!--/tools--> أداة للبريد والتقويم والأشخاص والمهام والإعدادات.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -152,7 +152,7 @@ uv sync
 | المجال | الأدوات |
 |---|---|
 | الحسابات والمجلدات | `get_status`، ‏`list_folders`، ‏`create_folder`، ‏`rename_folder`، ‏`delete_folder` |
-| قراءة البريد | `list_messages`، ‏`search_messages`، ‏`get_message`، ‏`get_conversation` |
+| قراءة البريد | `list_messages`، ‏`search_messages`، ‏`get_message`، ‏`get_conversation`، ‏`get_selection`، ‏`open_item` |
 | المرفقات والملفات | `read_attachment`، ‏`save_attachment`، ‏`save_message` |
 | كتابة البريد | `create_draft`، ‏`reply`، ‏`forward`، ‏`update_draft`، ‏`send_draft`، ‏`discard_draft`، ‏`create_drafts` (دمج المراسلات) |
 | التنظيم | `mark_read`، ‏`flag_messages`، ‏`set_categories`، ‏`move_messages`، ‏`delete_messages`، الفئات |
@@ -280,15 +280,18 @@ uv sync
 - تأخير التسليم والإيصالات ومستوى الحساسية في المسودات، والقيمة "default" في `signature` (على Mac يُذكر التوقيع باسمه)
 - حفظ رسالة بصيغة ‎.msg (يحفظ Mac بصيغة ‎.eml)، وقراءة ملف ‎.msg مرفق
 - نسبة إنجاز المهمة (`percent_complete`؛ لا يميّز Mac إلا بين المكتملة وغير المكتملة)
+- معرفة أي حدث أو مهمة مفتوح في نافذة مستقلة (يعطي Mac عنوان النافذة) وأي رد يُكتب الآن في جزء القراءة، وفتح تكرار واحد من سلسلة (يفتح Mac السلسلة كلها)
 
-الرد التلقائي يعمل على Mac؛ أما Outlook الكلاسيكي على Windows فلا يتيح للسكربتات أي طريقة تعمل للوصول إليه، لذا تقول الأدوات ذلك هناك. على Mac، تنتمي الفئات والتواقيع إلى التطبيق لا إلى حساب بعينه.
+الرد التلقائي يعمل على Mac؛ أما Outlook الكلاسيكي على Windows فلا يتيح للسكربتات أي طريقة تعمل للوصول إليه، لذا تقول الأدوات ذلك هناك. على Mac، تنتمي الفئات والتواقيع إلى التطبيق لا إلى حساب بعينه. لا يمكن قراءة أسبوع العمل المضبوط في Outlook هناك إلا إذا كان للتطبيق الذي يعمل الخادم تحته وصول كامل إلى القرص؛ ومن دونه يعتمد `outlook_find_time` من الاثنين إلى الجمعة، من 9:00 إلى 17:00، ويقول ذلك.
 
 ## 📚 كل الأدوات
 
 <details>
-<summary>كل الأدوات الـ<!--tools-->66<!--/tools-->، مع حدودها على كل منصة</summary>
+<summary>كل الأدوات الـ<!--tools-->68<!--/tools-->، مع حدودها على كل منصة</summary>
 
-- `outlook_get_status`: نسخة Outlook وحساباتها ومخازنها
+- `outlook_get_status`: نسخة Outlook وحساباتها ومخازنها، وتاريخ اليوم، وأسبوع العمل المضبوط في Outlook
+- `outlook_get_selection`: ما حدّده المستخدم أو فتحه في Outlook («هذه الرسالة»)
+- `outlook_open_item`: يفتح رسالة أو مسودة أو حدثًا أو جهة اتصال أو مهمة في نافذة مستقلة في Outlook
 - `outlook_list_folders`: مسارات المجلدات وأنواعها، والأعداد عند الطلب؛ على Windows تُحفظ القائمة دقيقتين (`refresh` يمر عليها من جديد)، لأن المرور على صندوق بريد مشترك يستغرق ثواني
 - `outlook_list_messages`: رسائل مجلد، من الأحدث إلى الأقدم، على صفحات
 - `outlook_get_message`: رسالة واحدة كاملة (العناوين، والنص، والمرفقات، وتفاصيل الاجتماع)؛ القراءة لا تعلّمها كمقروءة
@@ -309,7 +312,7 @@ uv sync
 - `outlook_send_meeting`، ‏`outlook_cancel_meeting` (Windows): إرسال الدعوات أو تحديث، أو الإلغاء؛ يتطلبان `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: قبول أو مبدئي أو رفض؛ إبلاغ المنظِّم يتطلب `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: متى يكون الأشخاص والقاعات مشغولين، ومتى يكون الجميع متفرغين
-- `outlook_find_time`: مواعيد اجتماعات تناسب الجميع
+- `outlook_find_time`: مواعيد اجتماعات تناسب الجميع، ضمن أسبوع العمل المضبوط في Outlook ما لم تحددوا غيره
 - `outlook_list_rooms` (Windows): قائمة القاعات في دفتر العناوين
 - `outlook_find_people`، ‏`outlook_get_person`: المستلمون الأخيرون في Outlook (Windows) ودفتر عناوين المؤسسة وجهات اتصالكم، بمطابقة أي جزء من الاسم أو العنوان (‏`match` للدفاتر الكبيرة)؛ وتذكر كل نتيجة أين وُجدت؛ تفاصيل الشخص (Windows)، وأعضاء المجموعة (على المنصتين)
 - `outlook_resolve_recipient`: ما كتبه المستخدم، محوَّلًا إلى عنوان واحد كما يفعل حقل "إلى": المستلمون الأخيرون أولًا، ثم جهات الاتصال، ثم دفتر العناوين، مع ذكر المصدر الذي أجاب

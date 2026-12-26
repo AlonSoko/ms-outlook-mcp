@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->66<!--/tools--> ツールの MCP サーバー</strong>
+  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->68<!--/tools--> ツールの MCP サーバー</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | 分野 | ツール |
 |---|---|
 | アカウントとフォルダー | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| メールを読む | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| メールを読む | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | 添付ファイルとファイル | `read_attachment`, `save_attachment`, `save_message` |
 | メールを書く | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts`（差し込みメール） |
 | 整理 | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, 分類項目 |
@@ -278,15 +278,18 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - 下書きの配信タイミング、確認メッセージ、秘密度と、`signature` の "default"（Mac では署名を名前で指定します）
 - メッセージの .msg での保存（Mac は .eml で保存します）と、添付された .msg ファイルの読み取り
 - タスクの達成率（`percent_complete`。Mac は完了か未完了かだけです）
+- 別ウィンドウで開いている予定やタスクの特定（Mac ではウィンドウのタイトルだけがわかります）、閲覧ウィンドウで書きかけの返信の取得、定期的な予定の 1 回だけを開くこと（Mac では定期的な予定全体が開きます）
 
-自動応答（不在時）は Mac で動きます。Windows のクラシック Outlook ではスクリプトから使える手段がないため、ツールがそう答えます。Mac では、分類項目と署名はアカウントごとではなくアプリ全体のものです。
+自動応答（不在時）は Mac で動きます。Windows のクラシック Outlook ではスクリプトから使える手段がないため、ツールがそう答えます。Mac では、分類項目と署名はアカウントごとではなくアプリ全体のものです。Outlook で設定した稼働日と稼働時間は、サーバーを動かしているアプリにフルディスクアクセスがある場合だけ Mac で読み取れます。ない場合、`outlook_find_time` は月曜から金曜の 9:00～17:00 を使い、そのことを伝えます。
 
 ## 📚 全ツール一覧
 
 <details>
-<summary>全 <!--tools-->66<!--/tools--> ツールとプラットフォームごとの制限</summary>
+<summary>全 <!--tools-->68<!--/tools--> ツールとプラットフォームごとの制限</summary>
 
-- `outlook_get_status`: どの Outlook か、そのアカウントとストア
+- `outlook_get_status`: どの Outlook か、そのアカウントとストア、今日の日付、Outlook で設定された稼働日と稼働時間
+- `outlook_get_selection`: ユーザーが Outlook で選択しているもの、開いているもの（「このメール」）
+- `outlook_open_item`: メッセージ、下書き、予定、連絡先、タスクを Outlook の独立したウィンドウで開きます
 - `outlook_list_folders`: フォルダーのパスと種類、求めに応じて件数。共有メールボックスをたどるには数秒かかるため、Windows では一覧を 2 分間保持します（`refresh` でたどり直します）
 - `outlook_list_messages`: フォルダーのメッセージを新しい順に、ページ単位で
 - `outlook_get_message`: 1 通のメッセージの全体（アドレス、本文、添付ファイル、会議の詳細）。読んでも既読になりません
@@ -307,7 +310,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_send_meeting`, `outlook_cancel_meeting`（Windows）: 招待や更新の送信、またはキャンセル。`OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_respond_to_meeting`: 承諾、仮承諾、辞退。開催者に知らせるには `OUTLOOK_MCP_ALLOW_SEND=1` が必要です
 - `outlook_get_free_busy`: 人と会議室の予定ありの時間と、全員が空いている時間
-- `outlook_find_time`: 全員に都合のよい会議の時間
+- `outlook_find_time`: 全員に都合のよい会議の時間。指定がなければ Outlook で設定された稼働日と稼働時間の中から選びます
 - `outlook_list_rooms`（Windows）: アドレス帳の会議室の一覧
 - `outlook_find_people`, `outlook_get_person`: Outlook の最近の宛先（Windows）、組織のアドレス帳、あなたの連絡先。名前やアドレスのどの部分でも一致します（大きなアドレス帳では `match`）。各結果には見つかった場所が付きます。人の詳細（Windows）、グループのメンバー（両方）
 - `outlook_resolve_recipient`: ユーザーが入力したものを、宛先欄と同じように 1 つのアドレスにします。最近の宛先、連絡先、アドレス帳の順に調べ、どこで見つかったかを返します

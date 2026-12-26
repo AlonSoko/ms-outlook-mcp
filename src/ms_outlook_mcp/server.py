@@ -68,7 +68,8 @@ them from Outlook.
    default store, so "Inbox" works. "Sent Items", "Drafts", "Deleted Items"
    and "Junk Email" find those folders in a mailbox of any language.
    On the Mac, name the account: the default one may be the user's personal
-   mailbox.
+   mailbox. It also gives today's date and the user's working week.
+   "This email" or "the meeting I have open": outlook_get_selection.
 2. Find mail with outlook_list_messages (a folder, newest first, paged with
    `limit` and `offset`) or outlook_search_messages. Reading never marks a
    message read.

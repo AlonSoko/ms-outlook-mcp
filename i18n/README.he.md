@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->66<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
+  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->68<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -152,7 +152,7 @@ uv sync
 | תחום | כלים |
 |---|---|
 | חשבונות ותיקיות | `get_status`, ‏`list_folders`, ‏`create_folder`, ‏`rename_folder`, ‏`delete_folder` |
-| קריאת דואר | `list_messages`, ‏`search_messages`, ‏`get_message`, ‏`get_conversation` |
+| קריאת דואר | `list_messages`, ‏`search_messages`, ‏`get_message`, ‏`get_conversation`, ‏`get_selection`, ‏`open_item` |
 | קבצים מצורפים וקבצים | `read_attachment`, ‏`save_attachment`, ‏`save_message` |
 | כתיבת דואר | `create_draft`, ‏`reply`, ‏`forward`, ‏`update_draft`, ‏`send_draft`, ‏`discard_draft`, ‏`create_drafts` (מיזוג דואר) |
 | ארגון | `mark_read`, ‏`flag_messages`, ‏`set_categories`, ‏`move_messages`, ‏`delete_messages`, קטגוריות |
@@ -280,15 +280,18 @@ uv sync
 - מסירה מושהית, אישורים ורמת רגישות בטיוטות, והערך "default" של `signature` (ב־Mac מציינים את החתימה בשמה)
 - שמירה של הודעה כ־‎.msg (ה־Mac שומר ‎.eml), וקריאה של קובץ ‎.msg מצורף
 - אחוז ההשלמה של משימה (`percent_complete`; ה־Mac מבחין רק בין בוצעה ללא בוצעה)
+- זיהוי של אירוע או משימה שפתוחים בחלון נפרד (ה־Mac נותן את כותרת החלון) ושל תשובה שנכתבת כרגע בחלונית הקריאה, ופתיחה של מופע אחד בסדרה (ה־Mac פותח את הסדרה כולה)
 
-מענה אוטומטי עובד ב־Mac; ‏Outlook הקלאסי ב־Windows לא נותן לסקריפטים שום דרך שעובדת להגיע אליו, ולכן שם הכלים אומרים זאת. ב־Mac הקטגוריות והחתימות שייכות לאפליקציה, לא לחשבון מסוים.
+מענה אוטומטי עובד ב־Mac; ‏Outlook הקלאסי ב־Windows לא נותן לסקריפטים שום דרך שעובדת להגיע אליו, ולכן שם הכלים אומרים זאת. ב־Mac הקטגוריות והחתימות שייכות לאפליקציה, לא לחשבון מסוים. את שבוע העבודה שהוגדר ב־Outlook אפשר לקרוא שם רק אם לאפליקציה שתחתיה השרת רץ יש גישה מלאה לדיסק; בלעדיה `outlook_find_time` מניח ימים שני עד שישי, 9:00 עד 17:00, ואומר זאת.
 
 ## 📚 כל הכלים
 
 <details>
-<summary>כל <!--tools-->66<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
+<summary>כל <!--tools-->68<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
 
-- `outlook_get_status`: איזה Outlook, החשבונות והמאגרים שלו
+- `outlook_get_status`: איזה Outlook, החשבונות והמאגרים שלו, התאריך של היום ושבוע העבודה שהוגדר ב־Outlook
+- `outlook_get_selection`: מה שהמשתמש בחר או פתח ב־Outlook ("המייל הזה")
+- `outlook_open_item`: פותח הודעה, טיוטה, אירוע, איש קשר או משימה בחלון נפרד ב־Outlook
 - `outlook_list_folders`: נתיבי התיקיות והסוגים שלהן, וספירות לפי בקשה; ב־Windows הרשימה נשמרת לשתי דקות (`refresh` עובר עליהן שוב), כי מעבר על תיבת דואר משותפת לוקח שניות
 - `outlook_list_messages`: ההודעות בתיקייה, מהחדשה לישנה, בעמודים
 - `outlook_get_message`: הודעה אחת במלואה (כתובות, גוף, קבצים מצורפים, פרטי פגישה); קריאה לא מסמנת אותה כנקראה
@@ -309,7 +312,7 @@ uv sync
 - `outlook_send_meeting`, ‏`outlook_cancel_meeting` (Windows): שליחת ההזמנות או עדכון, או ביטול; דורשים `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: אישור, טנטטיבי או דחייה; עדכון המארגן דורש `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: מתי אנשים וחדרים תפוסים, ומתי כולם פנויים
-- `outlook_find_time`: מועדי פגישה שמתאימים לכולם
+- `outlook_find_time`: מועדי פגישה שמתאימים לכולם, בתוך שבוע העבודה שהוגדר ב־Outlook אלא אם ציינתם אחר
 - `outlook_list_rooms` (Windows): רשימת החדרים בפנקס הכתובות
 - `outlook_find_people`, ‏`outlook_get_person`: הנמענים האחרונים של Outlook (Windows), פנקס הכתובות של הארגון ואנשי הקשר שלכם, לפי כל חלק של שם או כתובת (‎`match`‎ לפנקסים גדולים); כל תוצאה מציינת היכן נמצאה; הפרטים של אדם (Windows), חברי קבוצה (בשתיהן)
 - `outlook_resolve_recipient`: מה שהמשתמש הקליד, ככתובת אחת, כמו בשדה "אל": קודם הנמענים האחרונים, אחר כך אנשי הקשר ואז פנקס הכתובות, עם ציון המקור שענה

@@ -718,7 +718,8 @@ def test_a_reply_says_when_outlook_added_no_signature(quote, after, note):
 
 @pytest.fixture
 def fake():
-    f = NS(platform="fake", setup_thread=lambda: None, teardown_thread=lambda: None)
+    f = NS(platform="fake", setup_thread=lambda: None, teardown_thread=lambda: None,
+           working_week=lambda: {"days": ["mon", "tue", "wed", "thu", "fri"], "start": "09:00", "end": "17:00"})
     be.use(f, Worker(budget=2, queue_wait=2))
     yield f
     be.worker().stop()

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->66<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
+  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->68<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | Domaine | Outils |
 |---|---|
 | Comptes et dossiers | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| Lire le courrier | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| Lire le courrier | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | Pièces jointes et fichiers | `read_attachment`, `save_attachment`, `save_message` |
 | Écrire du courrier | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts` (publipostage) |
 | Organiser | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, catégories |
@@ -278,15 +278,18 @@ Les outils, leurs arguments et leurs réponses sont les mêmes sur les deux plat
 - La remise différée, les accusés et le niveau de confidentialité sur les brouillons, et la valeur « default » de `signature` (sur Mac, la signature se demande par son nom)
 - Enregistrer un message en .msg (le Mac enregistre en .eml) et lire un fichier .msg joint
 - Le pourcentage d'avancement d'une tâche (`percent_complete` ; le Mac ne distingue que terminée ou non)
+- Savoir quel événement ou quelle tâche est ouvert dans sa propre fenêtre (le Mac donne le titre de la fenêtre) et quelle réponse est en cours de rédaction dans le volet de lecture, et ouvrir une seule occurrence d'une série (le Mac ouvre la série)
 
-L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre aux scripts aucun moyen fiable d'y accéder, et les outils le signalent donc sur cette plateforme. Sur Mac, les catégories et les signatures appartiennent à l'application, pas à un compte.
+L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre aux scripts aucun moyen fiable d'y accéder, et les outils le signalent donc sur cette plateforme. Sur Mac, les catégories et les signatures appartiennent à l'application, pas à un compte. La semaine de travail réglée dans Outlook n'y est lisible que si l'application sous laquelle tourne le serveur a l'accès complet au disque ; sans lui, `outlook_find_time` prend du lundi au vendredi, de 9 h à 17 h, et le signale.
 
 ## 📚 Tous les outils
 
 <details>
-<summary>Les <!--tools-->66<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
+<summary>Les <!--tools-->68<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
 
-- `outlook_get_status` : quel Outlook, ses comptes et ses magasins
+- `outlook_get_status` : quel Outlook, ses comptes et ses magasins, la date du jour et la semaine de travail réglée dans Outlook
+- `outlook_get_selection` : ce que l'utilisateur a sélectionné ou ouvert dans Outlook (« cet e-mail »)
+- `outlook_open_item` : ouvre un message, un brouillon, un événement, un contact ou une tâche dans sa propre fenêtre d'Outlook
 - `outlook_list_folders` : chemins et types des dossiers, nombres de messages sur demande ; sous Windows la liste est conservée deux minutes (`refresh` la reparcourt), car parcourir une boîte aux lettres partagée prend plusieurs secondes
 - `outlook_list_messages` : les messages d'un dossier, du plus récent au plus ancien, par pages
 - `outlook_get_message` : un message complet (adresses, corps, pièces jointes, détails de réunion) ; le lire ne le marque pas comme lu
@@ -307,7 +310,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows) : envoient les invitations ou une mise à jour, ou annulent ; nécessitent `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting` : accepter, provisoire ou refuser ; prévenir l'organisateur nécessite `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy` : quand les personnes et les salles sont occupées, et quand toutes sont libres
-- `outlook_find_time` : créneaux de réunion qui conviennent à tous
+- `outlook_find_time` : créneaux de réunion qui conviennent à tous, dans la semaine de travail réglée dans Outlook sauf si vous en donnez une autre
 - `outlook_list_rooms` (Windows) : la liste des salles du carnet d'adresses
 - `outlook_find_people`, `outlook_get_person` : les destinataires récents d'Outlook (Windows), le carnet d'adresses de l'organisation et vos contacts, sur n'importe quelle partie d'un nom ou d'une adresse (`match` pour les grands carnets) ; chaque résultat indique où il a été trouvé ; les coordonnées d'une personne (Windows), les membres d'un groupe (les deux)
 - `outlook_resolve_recipient` : ce que l'utilisateur a saisi, ramené à une seule adresse comme le fait le champ À : d'abord les destinataires récents, puis les contacts, puis le carnet d'adresses, en indiquant lequel a répondu

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->66<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
+  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->68<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | Área | Herramientas |
 |---|---|
 | Cuentas y carpetas | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| Leer correo | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| Leer correo | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | Adjuntos y archivos | `read_attachment`, `save_attachment`, `save_message` |
 | Escribir correo | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts` (combinación de correspondencia) |
 | Organizar | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, categorías |
@@ -278,15 +278,18 @@ Las herramientas, sus argumentos y sus respuestas son los mismos en las dos plat
 - La entrega retrasada, las confirmaciones y la confidencialidad en los borradores, y el valor "default" de `signature` (en el Mac, la firma se pide por su nombre)
 - Guardar un mensaje como .msg (el Mac guarda .eml) y leer un archivo .msg adjunto
 - El porcentaje completado de una tarea (`percent_complete`; el Mac solo distingue completada o no)
+- Saber qué evento o tarea está abierto en su propia ventana (el Mac da el título de la ventana) y qué respuesta se está escribiendo en el panel de lectura, y abrir una sola repetición de una serie (el Mac abre la serie)
 
-La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Windows no da a los scripts ninguna forma de llegar a ella que funcione, así que ahí las herramientas lo dicen. En el Mac, las categorías y las firmas pertenecen a la app, no a una cuenta.
+La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Windows no da a los scripts ninguna forma de llegar a ella que funcione, así que ahí las herramientas lo dicen. En el Mac, las categorías y las firmas pertenecen a la app, no a una cuenta. La semana laboral configurada en Outlook solo se puede leer allí si la app desde la que se ejecuta el servidor tiene acceso total al disco; sin él, `outlook_find_time` usa de lunes a viernes, de 9:00 a 17:00, y lo dice.
 
 ## 📚 Todas las herramientas
 
 <details>
-<summary>Las <!--tools-->66<!--/tools--> herramientas, con sus límites por plataforma</summary>
+<summary>Las <!--tools-->68<!--/tools--> herramientas, con sus límites por plataforma</summary>
 
-- `outlook_get_status`: qué Outlook es, sus cuentas y sus almacenes
+- `outlook_get_status`: qué Outlook es, sus cuentas y sus almacenes, la fecha de hoy y la semana laboral configurada en Outlook
+- `outlook_get_selection`: lo que el usuario tiene seleccionado o abierto en Outlook («este correo»)
+- `outlook_open_item`: abre un mensaje, borrador, evento, contacto o tarea en su propia ventana de Outlook
 - `outlook_list_folders`: rutas y tipos de carpetas, recuentos si se piden; en Windows la lista se conserva dos minutos (`refresh` la vuelve a recorrer), ya que recorrer un buzón compartido tarda segundos
 - `outlook_list_messages`: los mensajes de una carpeta, del más reciente al más antiguo, por páginas
 - `outlook_get_message`: un mensaje completo (direcciones, cuerpo, adjuntos, detalles de la reunión); leerlo no lo marca como leído
@@ -307,7 +310,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): envían las invitaciones o una actualización, o cancelan; necesitan `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: aceptar, provisional o rechazar; avisar al organizador necesita `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: cuándo están ocupadas las personas y las salas, y cuándo están todas libres
-- `outlook_find_time`: horarios de reunión que convienen a todos
+- `outlook_find_time`: horarios de reunión que convienen a todos, dentro de la semana laboral configurada en Outlook si no indicas otra
 - `outlook_list_rooms` (Windows): la lista de salas de la libreta de direcciones
 - `outlook_find_people`, `outlook_get_person`: los destinatarios recientes de Outlook (Windows), la libreta de direcciones de la organización y tus contactos, buscando cualquier parte de un nombre o una dirección (`match` para libretas grandes); cada resultado dice dónde se encontró; los datos de una persona (Windows), los miembros de un grupo (ambas)
 - `outlook_resolve_recipient`: lo que escribió el usuario, convertido en una sola dirección como lo hace el campo Para: primero los destinatarios recientes, luego los contactos y luego la libreta, indicando cuál respondió
