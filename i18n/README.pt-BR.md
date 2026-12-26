@@ -198,7 +198,7 @@ Basta descrever o que você quer em linguagem comum.
 
 ### ✍️ Rascunhos, alterados no lugar
 
-`outlook_create_draft`, `outlook_reply` e `outlook_forward` aceitam texto simples (linhas em branco entre os parágrafos) ou HTML. `signature` coloca a sua assinatura abaixo do texto ("default", ou um nome de `outlook_list_signatures`). Quando você pede alterações, `outlook_update_draft` altera o mesmo rascunho: `edits` para algumas palavras (a formatação fica), `body` para reescrever o seu texto. Nos dois casos, o original citado e a assinatura ficam. No Windows, os rascunhos também podem ter entrega atrasada, confirmações de leitura e de entrega e confidencialidade.
+`outlook_create_draft`, `outlook_reply` e `outlook_forward` aceitam texto simples (linhas em branco entre os parágrafos) ou HTML. `signature` coloca a sua assinatura abaixo do texto ("default", ou um nome de `outlook_list_signatures`). Quando você pede alterações, `outlook_update_draft` altera o mesmo rascunho: `edits` para algumas palavras (a formatação fica), `body` para reescrever o seu texto. Nos dois casos, o original citado e a assinatura ficam. No Windows, os rascunhos também podem ter entrega atrasada, confirmações de leitura e de entrega e confidencialidade. `from_mailbox` escreve em nome de uma caixa de correio compartilhada, ou de alguém que deu permissão a você; o rascunho de uma resposta a uma mensagem de uma caixa compartilhada tem essa caixa como remetente, a menos que você peça outra coisa.
 
 ### 🧵 Conversas
 
@@ -276,6 +276,7 @@ As ferramentas, os argumentos e as respostas são os mesmos nas duas plataformas
 - O calendário de outra pessoa pelo nome ou endereço (`owner`), e o status `working_elsewhere`
 - Regras, a lista de salas, os destinatários recentes do Outlook, e o cargo, os telefones, o gerente e os subordinados de uma pessoa
 - Entrega atrasada, confirmações e confidencialidade nos rascunhos, e o valor "default" de `signature` (no Mac, a assinatura é pedida pelo nome)
+- Escrever em nome de uma caixa de correio compartilhada ou de outra pessoa (`from_mailbox`)
 - Salvar uma mensagem como .msg (o Mac salva .eml) e ler um arquivo .msg anexado
 - A porcentagem concluída de uma tarefa (`percent_complete`; o Mac só distingue concluída ou não)
 - Saber qual evento ou tarefa está aberto em uma janela própria (o Mac dá o título da janela) e qual resposta está sendo escrita no painel de leitura, e abrir uma única ocorrência de uma série (o Mac abre a série)

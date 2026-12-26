@@ -437,11 +437,18 @@ def sending_allowed() -> bool:
 Sensitivity = Literal["normal", "personal", "private", "confidential"]
 
 
+FROM_HELP = ("Whom the message is from, when not the user: a shared mailbox, or a person or group the user may send for "
+             "(an address, or a name in the address book), or another of the user's accounts. \"me\": the user, through the "
+             "account the draft has. `from` in the answer says whom it is from, unless that is the user's default account. "
+             "Whether the user may send for someone, only Exchange knows, once it is sent. Windows only.")
+
+
 class SendOptions(Params):
     send_at: dt.datetime | None = Field(None, description="Delay delivery: once sent, the message waits until this local time (ISO 8601) before it goes out. Windows only.")
     read_receipt: bool | None = Field(None, description="Ask for a read receipt. Windows only.")
     delivery_receipt: bool | None = Field(None, description="Ask for a delivery receipt. Windows only.")
     sensitivity: Sensitivity | None = Field(None, description="Outlook's sensitivity label (not encryption). Windows only.")
+    from_mailbox: str | None = Field(None, min_length=1, description=FROM_HELP)
 
 
 def _check_options(p: SendOptions) -> None:
@@ -605,6 +612,8 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     if commas:
         out["taken_as_one_person"] = commas
         out["taken_as_one_person_note"] = "A comma in a name does not separate people. If these are several, use ';'."
+    if p.from_mailbox:
+        out |= be.backend().writes_for(p.from_mailbox, p.account)
     if p.preview:
         out["preview"] = [{k: d[k] for k in ("row", "to", "subject", "body")} for d in drafts[:3]]
         out["note"] = "Nothing was made. Call again without preview to make the drafts."
@@ -616,7 +625,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
                              body_format=p.body_format, attachments=p.attachments + d["attachments"],
                              importance=p.importance, account=p.account, signature=p.signature,
                              send_at=p.send_at, read_receipt=p.read_receipt,
-                             delivery_receipt=p.delivery_receipt, sensitivity=p.sensitivity)
+                             delivery_receipt=p.delivery_receipt, sensitivity=p.sensitivity, from_mailbox=p.from_mailbox)
         try:
             r = be.backend().create_draft(params)
             made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
@@ -644,6 +653,7 @@ class Respond(Params):
     body: str = Field("", description="Your text, placed above the original message.")
     body_format: BodyFormat = "text"
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files to attach.")
+    from_mailbox: str | None = Field(None, min_length=1, description="For a message in a shared mailbox, that mailbox if left out. " + FROM_HELP)
 
 
 class Reply(Respond):
@@ -715,10 +725,10 @@ def update_draft(p: UpdateDraft) -> dict[str, Any]:
     if not any([p.subject is not None, p.to is not None, p.cc is not None, p.bcc is not None,
                 p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments,
                 p.send_at, p.read_receipt is not None, p.delivery_receipt is not None,
-                p.sensitivity, p.cancel_delay]):
+                p.sensitivity, p.cancel_delay, p.from_mailbox]):
         raise OutlookError("Nothing to change: give at least one of subject, to, cc, bcc, "
                            "importance, body, edits, attach, remove_attachments, send_at, "
-                           "cancel_delay, read_receipt, delivery_receipt or sensitivity.")
+                           "cancel_delay, read_receipt, delivery_receipt, sensitivity or from_mailbox.")
     if p.send_at and p.cancel_delay:
         raise OutlookError("Give either `send_at` or `cancel_delay`, not both.")
     _check_files(p.attach)

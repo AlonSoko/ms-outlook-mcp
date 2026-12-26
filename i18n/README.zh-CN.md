@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，就地修改
 
-`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（格式保持不变），`body` 用于重写你自己的文字。两种方式都会保留引用的原文和签名。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。
+`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（格式保持不变），`body` 用于重写你自己的文字。两种方式都会保留引用的原文和签名。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。`from_mailbox` 可以代表共享邮箱，或代表授权给你的人写邮件；回复共享邮箱里的邮件时，草稿的发件人默认是该邮箱，除非你另有要求。
 
 ### 🧵 会话
 
@@ -276,6 +276,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - 按姓名或地址读取他人的日历（`owner`），以及状态 `working_elsewhere`
 - 规则、会议室列表、Outlook 的最近收件人，以及某人的职务、电话、经理和下属
 - 草稿的延迟传递、回执和敏感度，以及 `signature` 的 "default"（Mac 按名称使用签名）
+- 代表共享邮箱或其他人写邮件（`from_mailbox`）
 - 把邮件保存为 .msg（Mac 保存为 .eml），以及读取附带的 .msg 文件
 - 任务的完成百分比（`percent_complete`；Mac 只区分已完成和未完成）
 - 识别在单独窗口中打开的是哪个日程或任务（Mac 只给出窗口标题）、读取阅读窗格中正在撰写的答复，以及打开系列中的某一次（Mac 会打开整个系列）

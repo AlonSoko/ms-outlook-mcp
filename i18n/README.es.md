@@ -198,7 +198,7 @@ Describe lo que quieres con tus propias palabras.
 
 ### ✍️ Borradores, cambiados en su sitio
 
-`outlook_create_draft`, `outlook_reply` y `outlook_forward` aceptan texto sin formato (con líneas en blanco entre párrafos) o HTML. `signature` pone tu firma debajo del texto ("default", o un nombre de `outlook_list_signatures`). Cuando pides cambios, `outlook_update_draft` cambia el mismo borrador: `edits` para unas pocas palabras (el formato se mantiene), `body` para reescribir tu texto. En ambos casos se mantienen el original citado y la firma. En Windows, los borradores también pueden llevar entrega retrasada, confirmaciones de lectura y de entrega, y confidencialidad.
+`outlook_create_draft`, `outlook_reply` y `outlook_forward` aceptan texto sin formato (con líneas en blanco entre párrafos) o HTML. `signature` pone tu firma debajo del texto ("default", o un nombre de `outlook_list_signatures`). Cuando pides cambios, `outlook_update_draft` cambia el mismo borrador: `edits` para unas pocas palabras (el formato se mantiene), `body` para reescribir tu texto. En ambos casos se mantienen el original citado y la firma. En Windows, los borradores también pueden llevar entrega retrasada, confirmaciones de lectura y de entrega, y confidencialidad. `from_mailbox` escribe en nombre de un buzón compartido o de alguien que te haya dado permiso; el borrador de una respuesta a un mensaje de un buzón compartido tiene ese buzón como remitente, salvo que pidas otra cosa.
 
 ### 🧵 Conversaciones
 
@@ -276,6 +276,7 @@ Las herramientas, sus argumentos y sus respuestas son los mismos en las dos plat
 - El calendario de otra persona por su nombre o dirección (`owner`), y el estado `working_elsewhere`
 - Las reglas, la lista de salas, los destinatarios recientes de Outlook, y el cargo, los teléfonos, el jefe y los subordinados de una persona
 - La entrega retrasada, las confirmaciones y la confidencialidad en los borradores, y el valor "default" de `signature` (en el Mac, la firma se pide por su nombre)
+- Escribir en nombre de un buzón compartido o de otra persona (`from_mailbox`)
 - Guardar un mensaje como .msg (el Mac guarda .eml) y leer un archivo .msg adjunto
 - El porcentaje completado de una tarea (`percent_complete`; el Mac solo distingue completada o no)
 - Saber qué evento o tarea está abierto en su propia ventana (el Mac da el título de la ventana) y qué respuesta se está escribiendo en el panel de lectura, y abrir una sola repetición de una serie (el Mac abre la serie)
