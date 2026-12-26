@@ -778,11 +778,17 @@ class EventFields(Params):
     @classmethod
     def _whole_days(cls, data):
         """An all-day event is on the days written, whatever offset stands by
-        them: midnight UTC would be another time, or day, here."""
+        them: midnight UTC would be another time, or day, here. With times it
+        takes the whole of each day it touches: Outlook would keep the times."""
         if not isinstance(data, dict) or not _reads_as(bool, data.get("all_day")):
             return data
         times = {f: _reads_as(dt.datetime, data.get(f)) for f in ("start", "end")}
-        return {**data, **{f: t.replace(tzinfo=None) for f, t in times.items() if t is not None}}
+        days = {f: dt.datetime.combine(t, dt.time()) for f, t in times.items() if t is not None}
+        if len(days) == 2 and times["end"].replace(tzinfo=None) < times["start"].replace(tzinfo=None):
+            return data  # refused as it is
+        if "end" in days and times["end"].time() != dt.time():
+            days["end"] += dt.timedelta(days=1)
+        return {**data, **days}
 
 
 # What only a meeting's organizer can change, attachments included. On a
@@ -849,7 +855,7 @@ class UpdateEvent(EventFields):
     remove_attendees: People = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
-    reset_changed_occurrences: bool = Field(False, description="Windows, only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first.")
+    reset_changed_occurrences: bool = Field(False, description="Only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first.")
     remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first). A name of digits only is read as an index.")
 
     @field_validator("remove_attachments", mode="before")
@@ -894,7 +900,8 @@ def send_meeting(p: EventId) -> dict[str, Any]:
     off since the last send get a cancellation (`told_removed`). The result's
     `reach` counts the people and rooms, gives each group with its number of
     members, and lists the outside addresses."""
-    _need_send("the invitation")
+    if be.backend().platform != "macos":  # which can't, allowed or not, and says so
+        _need_send("the invitation")
     return be.backend().send_meeting(p.id)
 
 
@@ -905,10 +912,13 @@ class CancelMeeting(EventId):
 @tool("outlook_cancel_meeting", CancelMeeting, read_only=False)
 def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
     """Cancel a meeting you organized: attendees get a cancellation and it
-    leaves your calendar. Windows only. Needs sending to be allowed. A meeting you were
-    invited to is not yours to cancel: outlook_delete_event removes it from
-    your calendar, quietly or telling the organizer."""
-    _need_send("the cancellation")
+    leaves your calendar. Windows only. Needs sending to be allowed. If its
+    invitations were never sent, no one is told of it (`told` is empty):
+    outlook_delete_event does the same, whether sending is allowed or not. A
+    meeting you were invited to is not yours to cancel: outlook_delete_event
+    removes it from your calendar, quietly or telling the organizer."""
+    if be.backend().platform != "macos":  # which can't, allowed or not, and says so
+        _need_send("the cancellation")
     return be.backend().cancel_meeting(p.id, p.message)
 
 
@@ -1015,7 +1025,8 @@ class FreeBusy(Params):
 @tool("outlook_get_free_busy", FreeBusy)
 def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     """When each person (or room) is busy between two times, as Outlook sees it,
-    with the times everyone is free."""
+    with the times everyone is free. Outlook for Windows shows no meetings in the
+    time someone is working elsewhere: `may_hide_meetings` marks it."""
     from ..errors import OutlookError
     start, end = p.start, p.end
     if start >= end:
@@ -1076,7 +1087,7 @@ def find_time(p: FindTime) -> dict[str, Any]:
     fb = be.backend().get_free_busy(everyone, grid, end, 15)
     found = {who: entry for who, entry in zip(everyone, fb["people"])}
     # "working elsewhere" is working time, just not at the office: free to meet.
-    # Outlook for Windows can't tell it from a meeting inside it: "unknown".
+    # Where it may hide a meeting, as in Outlook for Windows, it counts as busy.
     blocking = {"busy", "out_of_office", "unknown"} | (set() if p.tentative_is_free else {"tentative"})
 
     def busy(who: str) -> list[tuple[dt.datetime, dt.datetime]] | None:
@@ -1084,7 +1095,7 @@ def find_time(p: FindTime) -> dict[str, Any]:
         if e is None or "error" in e:
             return None
         return [(dt.datetime.fromisoformat(b["start"]), dt.datetime.fromisoformat(b["end"]))
-                for b in e["busy"] if b["status"] in blocking]
+                for b in e["busy"] if b["status"] in blocking or b.get("may_hide_meetings")]
 
     def name(who: str) -> str:
         e = found.get(who) or {}
@@ -1164,10 +1175,12 @@ def find_time(p: FindTime) -> dict[str, Any]:
     if not chosen:
         out["note"] = ("No time fits. Try a longer range, a shorter meeting, other working "
                        "hours or days, or tentative_is_free.")
-        unsure = [name(w) for w in need if any(b["status"] == "unknown" for b in found[w]["busy"])]
-        if unsure:
-            out["note"] += (" Outlook can't tell whether " + ", ".join(unsure) + " is free for some of this time, which "
-                            "counts as busy here: often they are \"working elsewhere\". Ask them.")
+        for unsure, why in (([name(w) for w in need if any(b.get("may_hide_meetings") for b in found[w]["busy"])],
+                             "some of this time is marked \"working elsewhere\", where Outlook shows no meetings"),
+                            ([name(w) for w in need if any(b["status"] == "unknown" for b in found[w]["busy"])],
+                             "Outlook doesn't say whether they are free for some of this time")):
+            if unsure:
+                out["note"] += " For " + ", ".join(unsure) + ", " + why + ", so it counts as busy here: ask them."
     return out
 
 

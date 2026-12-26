@@ -873,10 +873,13 @@ def test_an_invitations_html_is_its_text_and_says_so(monkeypatch):
 DAY = dt.datetime.combine(dt.date.today() + dt.timedelta(days=7 - dt.date.today().weekday()), dt.time())  # a Monday
 
 
+HIDES = {"elsewhere": {"status": "working_elsewhere", "may_hide_meetings": True}, "silent": {"status": "unknown"}}
+
+
 def find(fake, people, **more):
     fake.get_free_busy = lambda who, start, end, step: {"people": [
         {"who": w, "error": "not found"} if w in ("lost", "gone") else
-        {"who": w, "busy": [{"start": start.isoformat(), "end": end.isoformat(), "status": "unknown"}]} if w == "elsewhere" else
+        {"who": w, "busy": [{"start": start.isoformat(), "end": end.isoformat(), **HIDES[w]}]} if w in HIDES else
         {"who": w, "busy": []} for w in who]}
     return call("outlook_find_time", {"people": people, "start": DAY.isoformat(), "end": DAY.date().isoformat(), **more})
 
@@ -901,7 +904,9 @@ def test_someone_working_elsewhere_is_not_taken_as_free(fake):
     """Outlook for Windows hides their meetings: no time is sure."""
     out = find(fake, ["ana", "elsewhere"])
     assert out["suggestions"] == [] and "unknown" not in out
-    assert "can't tell whether elsewhere is free" in out["note"] and "ana" not in out["note"]
+    assert "For elsewhere, some of this time is marked \"working elsewhere\"" in out["note"] and "ana" not in out["note"]
+    out = find(fake, ["ana", "silent"])
+    assert out["suggestions"] == [] and "For silent, Outlook doesn't say whether" in out["note"] and "marked" not in out["note"]
     fake.get_free_busy = lambda who, start, end, step: {"people": [{"who": w, "busy": [
         {"start": start.isoformat(), "end": end.isoformat(), "status": "busy"}]} for w in who]}
     out = call("outlook_find_time", {"people": ["ana"], "start": DAY.isoformat(), "end": DAY.date().isoformat()})

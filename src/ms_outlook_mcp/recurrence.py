@@ -29,8 +29,9 @@ Line = tuple[str, dict, str]  # name, parameters, value
 
 
 def _components(text: str) -> tuple[list[list[Line]], dict[str, str]]:
-    """The lines of each event in the text, without those of what is inside it
-    (an alarm), and each time zone's name in the system's own list."""
+    """The lines of each event in the text, those of what is inside it named
+    after it ("VALARM/TRIGGER"), and each time zone's name in the system's own
+    list."""
     events, zones, within, tzid = [], {}, [], None
     for line in re.split(r"\r\n|\r|\n", re.sub(r"(?:\r\n|\r|\n)[ \t]", "", text)):
         m = re.match(r'([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^";:])*)*):(.*)$', line, re.DOTALL)
@@ -43,7 +44,8 @@ def _components(text: str) -> tuple[list[list[Line]], dict[str, str]]:
                 events.append([])
         elif name == "END":
             del within[-1:]
-        elif within[-1:] == ["VEVENT"]:
+        elif "VEVENT" in within:
+            name = "/".join([*within[within.index("VEVENT") + 1:], name])
             params = {k.upper(): v.strip('"') for k, v in re.findall(r';([\w-]+)=("[^"]*"|[^";:]*)', m[2])}
             events[-1].append((name, params, value))
         elif within[-1:] == ["VTIMEZONE"]:
@@ -169,6 +171,48 @@ def _days(first: dt.date, rule: dict[str, str]) -> Iterator[dt.date]:
         if day >= first:
             yield day
         n += step
+
+
+# Of an occurrence's own lines, what says nothing of a change: Outlook writes them all for one that was only looked at.
+_NO_CHANGE = {"UID", "X-ENTOURAGE_UUID", "DTSTAMP", "LAST-MODIFIED", "CREATED", "SEQUENCE", "X-MICROSOFT-CDO-INSTTYPE", "RECURRENCE-ID", "RRULE",
+              "EXDATE", "DTSTART", "DTEND", *(f"X-MICROSOFT-CDO-{x}" for x in ("APPT-SEQUENCE", "OWNERAPPTID", "REPLYTIME",
+              "OWNER-CRITICAL-CHANGE", "ATTENDEE-CRITICAL-CHANGE"))}
+
+
+def changed(text: str) -> int:
+    """How many occurrences of a series were moved, changed or deleted. Raises
+    Unclear when the text has no series. A line that isn't known to differ by
+    itself counts as a change: better to ask than to lose one."""
+    events, zones = _components(text)
+
+    def line(event: list[Line], name: str) -> Line | None:
+        return next((x for x in event if x[0] == name), None)
+
+    def rest(event: list[Line]) -> dict[str, list[str]]:
+        return {name: [v for n, _, v in event if n == name] for name, _, _ in event if name not in _NO_CHANGE}
+
+    def since_start(event: list[Line], name: str) -> dt.timedelta:
+        one, other = line(event, "DTSTART"), line(event, name)
+        if one[1].get("TZID") == other[1].get("TZID"):  # whichever zone that is
+            one, other = (("", {}, x[2]) for x in (one, other))
+        (start, zone), (then, of) = _time(one, zones), _time(other, zones)
+        return _in_zone(then, of, zone) - start
+
+    def as_planned(event: list[Line]) -> bool:
+        whole, own = rest(series), rest(event)
+        if "X-MICROSOFT-CDO-BUSYSTATUS" not in own:  # left out of one that has the series' own
+            whole.pop("X-MICROSOFT-CDO-BUSYSTATUS", None)
+        try:
+            return (not since_start(event, "RECURRENCE-ID") and since_start(event, "DTEND") == since_start(series, "DTEND")
+                    and own == whole)
+        except (Unclear, TypeError):  # can't be told, so it may be changed
+            return False
+
+    series = next((e for e in events if line(e, "RECURRENCE-ID") is None), None)
+    if series is None:
+        raise Unclear("the text has no series")
+    return (len({day for n, _, v in series if n == "EXDATE" for day in v.split(",")})
+            + sum(not as_planned(e) for e in events if line(e, "RECURRENCE-ID")))
 
 
 def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.datetime | None = None) -> list[tuple[dt.datetime, dt.datetime]]:

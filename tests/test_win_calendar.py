@@ -9,6 +9,7 @@ import weakref
 
 import pytest
 
+from ms_outlook_mcp.backend import slot_codes
 from ms_outlook_mcp.backend.win import PROP_FINVITED, PROP_LAST_SENT, PROP_REMOVED, WinBackend
 from ms_outlook_mcp.errors import OutlookError
 from ms_outlook_mcp.tools import UpdateEvent
@@ -92,7 +93,7 @@ def test_no_answer_at_all_is_an_error_and_working_elsewhere_is_not():
     b.session = lambda: type("NS", (), {"CreateRecipient": lambda _s, w: who[w]})()
     none, away = b.get_free_busy(["none", "away"], D(2027, 4, 5, 9), D(2027, 4, 5, 10), 30)["people"]
     assert none == {"who": "Ana", "error": "no free/busy information for this time"}
-    assert [x["status"] for x in away["busy"]] == ["unknown"]
+    assert away["busy"] == [{"start": "2027-04-05T09:00", "end": "2027-04-05T10:00", "status": "working_elsewhere", "may_hide_meetings": True}]
     # nor does a meeting earlier that day make it an answer
     class Early(Person):
         def FreeBusy(self, start, step, complete):
@@ -104,8 +105,16 @@ def test_no_answer_at_all_is_an_error_and_working_elsewhere_is_not():
 def test_busy_wins_in_a_slot_and_working_elsewhere_is_not_called_free():
     ana = Person([(D(2027, 4, 8, 9), D(2027, 4, 8, 9, 10), "2"), (D(2027, 4, 8, 9, 10), D(2027, 4, 8, 11), "5")])
     busy, free = free_busy(ana, D(2027, 4, 8, 9), D(2027, 4, 8, 11))
-    assert busy == [("2027-04-08T09:00", "2027-04-08T09:30", "busy"), ("2027-04-08T09:30", "2027-04-08T11:00", "unknown")]
+    assert busy == [("2027-04-08T09:00", "2027-04-08T09:30", "busy"), ("2027-04-08T09:30", "2027-04-08T11:00", "working_elsewhere")]
     assert free == []
+    ana = Person([(D(2027, 4, 8, 9), D(2027, 4, 8, 9, 10), "5"), (D(2027, 4, 8, 9, 10), D(2027, 4, 8, 10), "1")])  # may still hide one
+    assert [x[2] for x in free_busy(ana, D(2027, 4, 8, 9), D(2027, 4, 8, 10))[0]] == ["working_elsewhere", "tentative"]
+    nine = D(2027, 4, 8, 9), D(2027, 4, 8, 9, 30)
+    for order in ("0415923", "3295140"):  # 9 is none that is known: it may be any
+        for i, a in enumerate(order):
+            for b in order[i + 1:]:
+                wins = max(a, b, key="0415923".index)
+                assert slot_codes([(*nine, a), (*nine, b)], *nine, 30) == wins.replace("9", "?")
 
 
 @pytest.mark.parametrize("start, day", [(D(2027, 3, 20), 30), (D(2027, 3, 26), 26), (D(2027, 3, 26), 30)])
@@ -198,7 +207,7 @@ class Outlook:
     them, but only on a copy that was opened after it; else everyone in it."""
 
     def __init__(self, *people):
-        self.saved, self.props, self.sent = list(people), {PROP_FINVITED: True, PROP_LAST_SENT: 0}, []
+        self.saved, self.props, self.sent, self.answers = list(people), {PROP_FINVITED: True, PROP_LAST_SENT: 0}, [], {}
         self.open, self.fail, self.book = None, None, {}  # book: who a name is found as
 
     def item(self, id):
@@ -219,7 +228,8 @@ class Meeting:
     @property
     def Recipients(self):
         people = self.people
-        person = lambda p: type("R", (), {"Name": p, "Address": p, "Type": 1, "Resolved": True, "Resolve": lambda _s: True})()  # noqa: E731
+        person = lambda p: type("R", (), {"Name": p, "Address": p, "Type": 1, "Resolved": True, "Resolve": lambda _s: True,
+                                          "MeetingResponseStatus": self.box.answers.get(p, 0)})()  # noqa: E731
 
         class Recipients(list):
             Count = property(len)
@@ -341,6 +351,50 @@ def test_cancelling_the_meeting_tells_those_removed_before_too():
     b.update_event(UpdateEvent(id="1", remove_attendees=["chen"]))
     out = b.cancel_meeting("1", "")
     assert out["told"] == ["ben"] and out["told_removed"] == ["chen"] and box.sent[0] == ("cancelled", ["chen"])
+
+
+def test_a_meeting_never_sent_is_cancelled_without_telling_anyone(monkeypatch):
+    """Outlook would send a cancellation of a meeting they never heard of."""
+    box, b = meeting("ben")
+    box.props[PROP_FINVITED] = False
+    out = b.cancel_meeting("1", "Sorry")
+    assert out["cancelled"] and out["told"] == [] and out["note"].endswith("no one was told. The event is in Deleted Items.")
+    assert box.sent == [] and box.saved is None
+    box, b = meeting("ben")
+    box.props[PROP_FINVITED] = False
+    monkeypatch.setattr(Meeting, "RecurrenceState", 3)  # one occurrence
+    assert "Only this occurrence is gone: it does not go to Deleted Items" in b.cancel_meeting("1", "")["note"]
+    box, b = meeting("ben")
+    for unsure in ({}, {PROP_FINVITED: None}, {PROP_FINVITED: 0}, {PROP_FINVITED: False}):  # not known: from another program
+        box, b = meeting("ben")
+        del box.props[PROP_FINVITED]
+        box.props.update(unsure)
+        box.answers = {"ben": 3} if unsure.get(PROP_FINVITED) is False else {}  # said to be unsent, but accepted
+        out = b.cancel_meeting("1", "")
+        assert out["told"] == ["ben"] and "note" not in out and len(box.sent) == 1
+
+
+@pytest.mark.parametrize("given, refused", [({"start": "2027-05-03T10:00", "end": "2027-05-03T11:00"}, True), ({"end": "2027-05-04T11:00"}, True),
+                                            ({"start": "2027-05-03", "end": "2027-05-05"}, False), ({"subject": "x"}, False),
+                                            ({"all_day": False, "start": "2027-05-03T10:00", "end": "2027-05-03T11:00"}, False),
+                                            ({"all_day": True, "start": "2027-05-03T10:00", "end": "2027-05-03T11:00"}, False)])
+def test_an_all_day_event_takes_only_days(given, refused):
+    """Outlook keeps an all-day event all-day, from 00:00 to 11:00."""
+    done, b = [], object.__new__(WinBackend)
+    event = type("A", (), {"RecurrenceState": 0, "MeetingStatus": 0, "AllDayEvent": True, "Recipients": type("R", (), {"Count": 0})(),
+                           "Attachments": type("F", (), {"Count": 0})(), "Save": lambda self: done.append("saved")})()
+    b._appointment, b._event_result, b._apply_fields = lambda id: event, lambda a, note=None, invited=False: {}, lambda a, p: done.append((p.start, p.end))
+    if refused:
+        with pytest.raises(OutlookError, match="all-day event: give `start` and `end` as dates.*nothing was changed"):
+            b.update_event(UpdateEvent(id="1", **given))
+    else:
+        b.update_event(UpdateEvent(id="1", **given))
+    assert bool(done) != refused
+    if given.get("all_day"):
+        assert done[0] == (D(2027, 5, 3), D(2027, 5, 4))
+    type(event).AllDayEvent = False
+    b.update_event(UpdateEvent(id="1", **given))
+    assert done[-1] == "saved"
 
 
 def test_the_last_attendee_of_a_sent_meeting_is_not_removed():

@@ -489,7 +489,7 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   from 2026-12 to 2029-12 (Jerusalem).
 - "Working elsewhere" comes back as 5, not the 4 of the documentation, and it
   wins over everything in the same time: an all-day one hides the meetings of
-  that day. So 5 is "unknown", not free.
+  that day. So the server marks it `may_hide_meetings`, and it is not free.
 - A whole series refuses `Start`, `End` and `AllDayEvent` ("The object does not
   support this method"). Its pattern takes `StartTime` and `Duration`, also
   past midnight. Saving a new time puts every changed occurrence back as
@@ -592,6 +592,12 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - In an Exchange mailbox `GetDefaultFolder` takes about 20 ms, a shared one
   too; going through the names of a shared mailbox's top folders takes 3 s.
 
+## Whether an invitation was sent (2026-12-26)
+
+- `PidLidFInvited` (0x8229) is false on a meeting only saved, and true once it
+  was sent. An occurrence of a series, also a moved one whose change was not
+  sent, has what its series has.
+
 ## Series on the Mac (2026-12-25, Outlook 16.118)
 
 - A series is one event, at its first time. `get occurrence of <series> at
@@ -607,6 +613,10 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   first day that the rule doesn't name is not one of COUNT.
 - Times are in the series' own time zone. `X-ENTOURAGE-CFTIMEZONE` in its
   VTIMEZONE is the name the system knows ("US/Eastern").
+- An occurrence only looked at has the lines of its series in that text, but for
+  `X-MICROSOFT-CDO-BUSYSTATUS`, `INSTTYPE` and its own times.
+- `all day flag` set alone changes neither the hours of an event nor the changed
+  occurrences of a series (tried 2026-12-26).
 - Setting `start time` leaves the end where it was, and an end before the start
   is accepted without an error.
 - `default calendar`, `default address book` and `default task folder` of an
