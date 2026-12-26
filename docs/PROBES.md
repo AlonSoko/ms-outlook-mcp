@@ -674,3 +674,15 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   0.2 s.
 - **On the Mac** a contact's business address is five fields. Setting the street
   leaves the city, state, postal code and country as they were.
+
+## On My Computer, and a second "Inbox" (2026-12-26)
+
+- **Mac**: `on_my_computer` is a mail folder of its own (id 7) with the name
+  "On My Computer". Its folders have it as `container` and no `account`. A folder
+  made `at` it, and a message moved to one, stay on this computer; the message gets
+  a new id. A reply to it is made like any other and moved to an account's Drafts.
+- **Windows**: `GetDefaultFolder(6)` of a data file added a moment ago gives a
+  folder whose `Name` is empty, even when "Inbox" is among its folders.
+- A mailbox whose own Inbox is called something else ("Postvak IN") may have
+  another folder "Inbox" at its top. A path couldn't tell them apart, so that one
+  is written "%49nbox". Not tried in such a mailbox: we have none.

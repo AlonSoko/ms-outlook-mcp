@@ -15,6 +15,7 @@ from ms_outlook_mcp.errors import OutlookError
 @pytest.mark.parametrize("name, path", [
     ("Projects", "Projects"), ("A/B", "A%2FB"), ("50% off", "50% off"), ("a%2Fb", "a%252Fb"), ("back\\slash", "back%5Cslash"),
     ("100%25", "100%2525"), ("%", "%"), ("דוחות 1/2", "דוחות 1%2F2"),
+    ("%49nbox", "%2549nbox"), ("Q%49", "Q%49"), ("%49nbox 2", "%49nbox 2"), ("a%49nbox", "a%49nbox"),
 ])
 def test_a_name_in_a_path_and_back(name, path):
     assert name_in_path(name) == path and name_from_path(path) == name
@@ -88,9 +89,9 @@ def backend(*stores):
 
 @pytest.fixture(autouse=True)
 def no_twins():
-    win._TWINS, win._look, win._looked = {}, None, float("-inf")
+    win._TWINS, win._look, win._looked, win._SEEN, win._INBOX = {}, None, float("-inf"), {}, {}
     yield
-    win._TWINS, win._look = {}, None
+    win._TWINS, win._look, win._SEEN, win._INBOX = {}, None, {}, {}
 
 
 def mine():
@@ -359,6 +360,119 @@ def test_a_store_called_inbox_is_not_the_inbox():
     assert win.path_of(odd.root.Folders[0]) == "Inbox (inbox.pst)/x" and b._folder("Inbox (inbox.pst)/x") is odd.root.Folders[0]
 
 
+def test_a_folder_of_the_users_own_called_inbox():
+    """In a mailbox whose own Inbox is "Postvak IN", "Inbox" in a path is that one."""
+    mbox = Store("1", Folder("ana@x.com", Folder("Postvak IN", Folder("Q")), Folder("Inbox", Folder("Inbox"), Folder("A/B")), Folder("Deleted Items")))
+    b = backend(mbox)
+    own, made = mbox.root.Folders[:2]
+    for counts in (False, True):
+        paths = [f["path"] for f in b.list_folders(None, counts, 5)["folders"]]
+        assert paths == ["ana@x.com/" + p for p in ("Postvak IN", "Postvak IN/Q", "%49nbox", "%49nbox/Inbox", "%49nbox/A%2FB", "Deleted Items")]
+        assert [win.path_of(b._folder(p)) for p in paths] == paths
+    assert b._folder("Inbox") is own and b._folder("ana@x.com/Inbox/Q") is own.Folders[0]
+    assert b._folder("%49nbox") is made and b._folder("ana@x.com/%49NBOX/inbox") is made.Folders[0]
+    own.Name = "Inbox"  # now in English, and the other one renamed
+    made.Name = "Mine"
+    for counts in (True, False):
+        win._INBOX["1"] = float("inf"), False  # as it was asked a moment ago
+        assert [f["path"] for f in b.list_folders(None, counts, 1, refresh=True)["folders"]][:2] == ["ana@x.com/Inbox", "ana@x.com/Mine"]
+    assert win.path_of(own.Folders[0]) == "ana@x.com/Inbox/Q"
+
+
+def test_a_store_without_an_inbox_writes_the_name_as_it_is():
+    data = Store("2", Folder("Old", Folder("Inbox", Folder("x"))))  # GetDefaultFolder fails
+    b = backend(mine(), data)
+    assert win.path_of(data.root.Folders[0].Folders[0]) == "Old/Inbox/x"
+
+
+def test_a_folder_list_that_is_kept_asks_the_store_only_for_its_name(monkeypatch):
+    mbox = mine()
+    b = backend(mbox)
+    first = b.list_folders(None, False, 5)
+    asked = mbox.asked
+    monkeypatch.setattr(mbox, "GetDefaultFolder", None, raising=False)  # nor what its Inbox is called: no path here hangs on it
+    assert b.list_folders(None, False, 5) == first and mbox.asked == asked + 1 and win._INBOX == {}
+    monkeypatch.undo()
+    b.list_folders(None, False, 5, refresh=True)
+    assert mbox.asked == asked + 3
+    later(monkeypatch, b.FOLDER_CACHE_SECONDS + 1)
+    b.list_folders(None, False, 5)
+    assert mbox.asked == asked + 5
+
+
+def test_a_kept_folder_list_follows_a_store_that_is_renamed():
+    """Its old name may be another store's by now."""
+    old = Store("2", Folder("Archive", Folder("Clients")), r"C:\a.pst")
+    b = backend(mine(), old)
+    assert b.list_folders("Archive", False, 1)["folders"][0]["path"] == "Archive/Clients"
+    old.root.Name = "Archive 2025"
+    assert b.list_folders("Archive 2025", False, 1)["folders"][0]["path"] == "Archive 2025/Clients"
+    new = Store("3", Folder("Archive", Folder("Clients")), r"C:\b.pst")
+    b.session().Stores.append(new)
+    paths = [f["path"] for f in b.list_folders(None, False, 1)["folders"]][-2:]
+    assert paths == ["Archive 2025/Clients", "Archive/Clients"] and [b._folder(p) for p in paths] == [old.root.Folders[0], new.root.Folders[0]]
+
+
+def test_a_store_renamed_to_the_name_of_another_gets_a_label_at_once():
+    a, c = Store("2", Folder("Archive", Folder("x")), r"C:\a.pst"), Store("3", Folder("Old", Folder("y")), r"C:\c.pst")
+    b = backend(mine(), a, c)
+    b.list_folders(None, False, 1)
+    c.root.Name = "Archive"
+    assert win.path_of(c.root.Folders[0]) == "Archive (c.pst)/y" and b._folder("Archive (c.pst)/y") is c.root.Folders[0]
+
+
+def test_a_store_that_does_not_say_what_its_inbox_is_called(monkeypatch):
+    mbox = Store("1", Folder("ana@x.com", Folder("Postvak IN"), Folder("Inbox", Folder("Q"))))
+    b, made, asked, says = backend(mbox), mbox.root.Folders[1], [], mbox.GetDefaultFolder
+
+    def busy(kind):
+        asked.append(kind)
+        raise RuntimeError("busy")
+    monkeypatch.setattr(mbox, "GetDefaultFolder", busy, raising=False)
+    monkeypatch.setattr(b, "_renamed_defaults", lambda s: {})
+    assert [f["path"] for f in b.list_folders(None, False, 5)["folders"]][1:] == ["ana@x.com/Inbox", "ana@x.com/Inbox/Q"]
+    for _ in range(5):
+        win.path_of(made.Folders[0])
+    assert len(asked) == 1  # not again for every path
+    walks = []
+    flags = b._flags
+    monkeypatch.setattr(b, "_flags", lambda f: walks.append(f) or flags(f))
+    b.list_folders(None, False, 5)
+    assert walks == []  # kept all the same: a walk may take seconds
+    monkeypatch.setattr(mbox, "GetDefaultFolder", says, raising=False)
+    later(monkeypatch, 61)
+    # but no longer than that, as now it would open the other folder
+    assert [f["path"] for f in b.list_folders(None, False, 5)["folders"]][1:] == ["ana@x.com/%49nbox", "ana@x.com/%49nbox/Q"] and walks
+    monkeypatch.setattr(mbox, "GetDefaultFolder", busy, raising=False)
+    later(monkeypatch, 122)
+    assert win.path_of(made.Folders[0]) == "ana@x.com/%49nbox/Q" and len(asked) == 2  # what it said last
+
+
+def test_a_new_data_file_whose_inbox_has_no_name_yet(monkeypatch):
+    mbox = Store("1", Folder("ana@x.com", Folder(""), Folder("Inbox", Folder("Q"))))
+    b, made = backend(mbox), mbox.root.Folders[1]
+    monkeypatch.setattr(mbox, "GetDefaultFolder", lambda kind: mbox.root.Folders[0], raising=False)
+    assert win.path_of(made) == "ana@x.com/Inbox"
+    mbox.root.Folders[0].Name = "Postvak IN"
+    later(monkeypatch, 61)
+    assert win.path_of(made) == "ana@x.com/%49nbox" and b._folder("ana@x.com/%49nbox") is made
+
+
+def test_a_store_not_opened_yet_goes_by_the_name_in_the_folder_pane():
+    """An answer from another store must not name this one's, though Outlook's
+    display name for it says something else."""
+    a = Store("2", Folder("Archive", Folder("x")), r"C:\a.pst")
+    c = Store("3", Folder("Archive", Folder("y")), r"C:\c.pst", shown="c.pst")
+    b = backend(mine(), a, c)
+    b._store("ana@x.com")
+    b._named = {sid: hit for sid, hit in b._named.items() if sid != "3"}  # c was opened since
+    del win._SEEN["3"]
+    b._look_at_stores()  # a moment ago, when nothing told the name of c
+    assert win._TWINS == {}
+    assert win.path_of(c.root.Folders[0]) == "Archive (c.pst)/y" and win.path_of(a.root.Folders[0]) == "Archive (a.pst)/x"
+    assert b._folder("Archive (c.pst)/y") is c.root.Folders[0]
+
+
 class Mail:
     MessageClass, Sent, Subject, ConversationTopic = "IPM.Note", True, "plan", "plan"
 
@@ -526,7 +640,7 @@ class Account(MacFolder):
 def mac(*accounts, **things):
     pytest.importorskip("appscript")
     from ms_outlook_mcp.backend.mac import MacBackend
-    b = object.__new__(MacBackend)
+    b = MacBackend()
     b._accounts = lambda: [("exchange", a) for a in accounts]
     b.app = lambda: NS(default_account=Prop(accounts[0]), calendars=Prop([]), address_books=Prop([]), task_folders=Prop([]),
                        **{}) if not things else NS(**{"default_account": Prop(accounts[0]), "calendars": Prop([]), "address_books": Prop([]),
@@ -651,13 +765,15 @@ def test_a_folder_name_that_is_there_already():
 
 def test_mac_conversation_keeps_its_newest_messages():
     pytest.importorskip("appscript")
+    from appscript import k
     from ms_outlook_mcp.backend.mac import MacBackend
 
     def headers(n):
         return (f"Message-ID: <{n}@x>\rReferences: <0@x>\r" + ("" if n in (2, 5) else f"Date: {n + 1} Dec 2026 09:00:00 +0200\r")) if n else \
             "Message-ID: <0@x>\rDate: 1 Dec 2026 09:00:00 +0200\r"
     order = [3, 0, 5, 1, 4, 2]  # folder by folder, in no order; 5 is a draft, without a date
-    found = NS(id=Prop(order), subject=Prop(["plan"] * 6), headers=Prop([headers(n) for n in order]))
+    came = lambda **times: Prop([times.get(f"m{n}", k.missing_value) for n in order])  # noqa: E731
+    found = NS(id=Prop(order), subject=Prop(["plan"] * 6), headers=Prop([headers(n) for n in order]), time_received=came())
     folder = NS(id=Prop(9), messages={}, mail_folders=Prop([]))
     folder.messages = type("M", (), {"__getitem__": lambda _s, _t: found})()
     acct = NS(deleted_items=Prop(NS(id=Prop(8))), mail_folders=Prop([folder]))
@@ -668,16 +784,216 @@ def test_mac_conversation_keeps_its_newest_messages():
     out = b.conversation("4", 3)
     assert [i["id"] for i in out["items"]] == ["5", "4", "3"] and out["left_out"] == 3 and out["items"][0]["draft"]
     assert [i["id"] for i in b.conversation("0", 3)["items"]] == ["5", "4", "0"]  # the one asked about stays in
+    # A sender's clock may be off: message 1 came in last, whatever its Date header says.
+    found.time_received = came(m1=dt.datetime(2026, 12, 20), m4=dt.datetime(2026, 11, 1))
+    assert [i["id"] for i in b.conversation("4", 4)["items"]] == ["5", "1", "3", "4"]
+    slow = type("CommandError", (Exception,), {"errornumber": -1712})
+    found.time_received = type("Slow", (), {"get": lambda _s: (_ for _ in ()).throw(slow())})()
+    with pytest.raises(slow):
+        b.conversation("4", 4)
+    assert len(b.conversation("4", 6)["items"]) == 6  # not asked when none is left out
+    found.time_received = came()
+    known = b.app
+    b.app = lambda: NS(messages=NS(ID=lambda n: NS(was_sent=Prop(True), time_sent=found.time_received if n != 2 else type("Slow", (), {"get": lambda _s: (_ for _ in ()).throw(slow())})())))
+    with pytest.raises(slow):  # not asked again for every message, each a minute
+        b.conversation("4", 4)
+    b.app = known
     acct.deleted_items = Prop(NS(id=Prop(9)))  # all of it is in Deleted Items
     out = b.conversation("4", 3)
     assert out["left_out"] == 0 and out["deleted_left_out"] == 3
     trash = NS(id=Prop(8), mail_folders=Prop([]), messages=type("M", (), {"__getitem__": lambda _s, _t: NS(
-        id=Prop([7]), subject=Prop(["plan"]), headers=Prop([headers(7)]))})())
+        id=Prop([7]), subject=Prop(["plan"]), headers=Prop([headers(7)]), time_received=Prop([k.missing_value]))})())
     acct.deleted_items, acct.mail_folders = Prop(NS(id=Prop(8))), Prop([trash, folder])
     out = b.conversation("4", 6)
     assert "7" not in [i["id"] for i in out["items"]] and (out["left_out"], out["deleted_left_out"]) == (0, 1)  # the newest, but deleted
     out = b.conversation("4", 6, True)
     assert "7" in [i["id"] for i in out["items"]] and (out["left_out"], out["deleted_left_out"]) == (1, 0)
+
+
+class Here(MacFolder):
+    """On My Computer: a folder without an account, whose own ones have fixed ids."""
+
+    def __init__(self, name, *inside):
+        super().__init__(name, *inside)
+        self.mail_folders = type("Folders", (), {"get": lambda _s: list(inside), "id": Prop([f.id.get() for f in inside])})()
+        for f in inside:
+            f.join(self, k_missing())
+
+    def at(self, n):
+        return next(f for f in self.mail_folders.get() if f.id.get() == n)
+
+
+def k_missing():
+    from appscript import k
+    return k.missing_value
+
+
+def here_folder(n, name, *inside, messages=0):
+    f = MacFolder(name, *inside)
+    f.id, f.count, f.unread_count = Prop(n), lambda each: messages, Prop(0)
+    return f
+
+
+def with_here(acct, here):
+    b = mac(acct, on_my_computer=here)
+    app = b.app()
+    app.mail_folders = NS(ID=lambda n: Prop(here.at(n)))
+    app.version = Prop("16")
+    b.app = lambda: app
+    return b
+
+
+def test_mac_folders_on_my_computer_go_by_path():
+    pytest.importorskip("appscript")
+    own = [here_folder(n, name) for n, name in ((1, "Posteingang"), (4, "Entwürfe"), (5, "Deleted Items"))]
+    mine_ = here_folder(120, "Old/2020", here_folder(121, "Q"))
+    here = Here("Auf meinem Computer", *own, mine_)
+    acct = Account("Ben", "ben@x.com", MacFolder("Inbox"))
+    b = with_here(acct, here)
+    for name in ("On My Computer", "on my computer", "Auf meinem Computer"):
+        got, f = b._folder(name + "/Old%2F2020/q")
+        assert f is mine_.mail_folders.get()[0] and b._folder_path(f) == "Auf meinem Computer/Old%2F2020/Q" and got.place is here
+        paths = [x["path"] for x in b.list_folders(name, False, 5)["folders"]]
+        assert paths == ["Auf meinem Computer/" + p for p in ("Posteingang", "Entwürfe", "Deleted Items", "Old%2F2020", "Old%2F2020/Q")]
+        assert [b._folder_path(b._folder(p)[1]) for p in paths] == paths
+    assert b._folder("On My Computer/Inbox")[1] is own[0] and b._folder("On My Computer/Drafts")[1] is own[1]
+    assert [x["path"] for x in b.list_folders(None, False, 1)["folders"]][:2] == ["Ben/Inbox", "Auf meinem Computer/Posteingang"]
+    assert b.list_folders("On My Computer", False, 1)["folders"][0]["default"] == "Inbox"
+    for path in ("On My Computer/Inbox", "On My Computer/Deleted Items"):
+        with pytest.raises(OutlookError, match="one of Outlook's own folders"):
+            b.rename_folder(path, "x")
+    with pytest.raises(OutlookError, match="Name a folder inside"):
+        b._folder("On My Computer")
+    made = []
+    b.app().make = lambda new, at, with_properties: made.append(at) or here_folder(9, "x")
+    b.create_folder("On My Computer", "x")
+    b.create_folder("On My Computer/Old%2F2020", "x")
+    assert made == [here, mine_]
+    with pytest.raises(OutlookError, match="already stands for 'Auf meinem Computer/Posteingang'"):
+        b.create_folder("On My Computer", "Inbox")
+
+
+def test_mac_an_account_goes_before_on_my_computer():
+    pytest.importorskip("appscript")
+    acct = Account("On My Computer", "ben@x.com", MacFolder("Inbox"))
+    b = with_here(acct, Here("On My Computer", here_folder(1, "Inbox")))
+    assert b._folder("On My Computer/Inbox")[1] is acct.inbox.get() and b._this_mac("On My Computer") is None
+    b = with_here(acct, Here("On My Computer", here_folder(1, "Inbox", messages=3)))  # its paths would open the account's
+    assert len(b.status()["stores"]) == 1 and [f["path"] for f in b.list_folders(None, False, 1)["folders"]] == ["On My Computer/Inbox"]
+
+
+@pytest.mark.parametrize("inside, listed", [((), False), (((1, "Inbox", 0),), False), (((1, "Inbox", 2),), True), (((1, "Inbox", 0), (77, "Mine", 0)), True)])
+def test_mac_on_my_computer_is_listed_when_mail_is_kept_there(inside, listed):
+    pytest.importorskip("appscript")
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("On My Computer", *(here_folder(n, name, messages=m) for n, name, m in inside)))
+    assert [s["name"] for s in b.status()["stores"]] == ["Ben"] + ["On My Computer"] * listed
+    assert any(f["path"].startswith("On My") for f in b.list_folders(None, False, 1)["folders"]) is listed
+
+
+def test_mac_on_my_computer_is_listed_for_a_folder_in_one_of_outlooks():
+    pytest.importorskip("appscript")
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("On My Computer", here_folder(1, "Inbox", here_folder(77, "Archive", messages=3))))
+    assert [f["path"] for f in b.list_folders(None, False, 2)["folders"]] == ["Ben/Inbox", "On My Computer/Inbox", "On My Computer/Inbox/Archive"]
+
+
+def test_mac_a_refreshed_list_asks_what_the_inbox_is_called():
+    own = MacFolder("Postvak IN")
+    b = mac(Account("Ben", "ben@x.com", own, MacFolder("Inbox")))
+    assert b.list_folders(None, False, 1)["folders"][1]["path"] == "Ben/%49nbox"
+    own.name = Prop("Eingang")
+    b._inboxes = dict.fromkeys(b._inboxes, (float("inf"), True))
+    assert b.list_folders(None, False, 1)["folders"][1]["path"] == "Ben/Inbox"
+    assert b.list_folders(None, False, 1, refresh=True)["folders"][1]["path"] == "Ben/%49nbox"
+
+
+def test_mac_a_folder_deleted_while_on_my_computer_is_looked_at():
+    pytest.importorskip("appscript")
+    gone = here_folder(1, "Inbox")
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("On My Computer", gone))
+    raising = lambda number: type("Gone", (), {"get": lambda _s: (_ for _ in ()).throw(type("CommandError", (Exception,), {"errornumber": number})())})()  # noqa: E731
+    gone.mail_folders = raising(-1728)
+    assert [s["name"] for s in b.status()["stores"]] == ["Ben", "On My Computer"]
+    gone.mail_folders = raising(-1712)
+    with pytest.raises(Exception) as got:
+        b.status()
+    assert got.value.errornumber == -1712
+
+
+def test_mac_a_path_that_names_no_place_asks_little_about_on_my_computer(monkeypatch):
+    pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend import mac as module
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox"), MacFolder("Clients")), Here("On My Computer", here_folder(1, "Inbox")))
+    looked, real = [], module.ThisMac
+    monkeypatch.setattr(module, "ThisMac", lambda app: looked.append(1) or real(app))  # with its folders
+    assert b._folder("Clients")[1].name.get() == "Clients" and looked == []
+    assert b._this_mac("Clients") is None and looked == [] and b._this_mac("On My Computer") and looked == [1]
+
+
+def test_mac_a_path_whose_way_up_breaks_off_loses_no_folder():
+    pytest.importorskip("appscript")
+    q = here_folder(121, "Q")
+    old = here_folder(120, "Old", q)
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("Auf meinem Computer", old))
+    assert b._folder_path(q) == "Auf meinem Computer/Old/Q"
+    old.container = type("Busy", (), {"get": lambda _s: 1 / 0})()
+    assert b._folder_path(q) == "Auf meinem Computer/Old/Q"
+
+
+def test_mac_a_message_kept_on_my_computer_is_answered_from_the_default_account():
+    pytest.importorskip("appscript")
+    acct = Account("Ben", "ben@x.com", MacFolder("Inbox"))
+    b = with_here(acct, Here("On My Computer", here_folder(1, "Inbox")))
+    kept, normal = NS(account=Prop(k_missing())), NS(account=Prop(acct))
+    assert b._writes_from(kept) is acct is b._writes_from(normal) is b._home_of(normal)
+    assert b._home_of(kept).name.get() == "On My Computer"
+    del b.app().on_my_computer  # as in an Outlook without one
+    assert b._home_of(kept) == k_missing() and b._used_here() == []
+
+
+def test_mac_an_outlook_that_stopped_answering_is_not_one_without_on_my_computer():
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("On My Computer"))
+    slow = type("CommandError", (Exception,), {"errornumber": -1712})
+    b.app().on_my_computer = type("Slow", (), {"get": lambda _s: (_ for _ in ()).throw(slow())})()
+    for ask in (lambda: b._folder("On My Computer/x"), b._this_mac, b._here):
+        with pytest.raises(slow):
+            ask()
+    assert b._folder("Inbox")[1].name.get() == "Inbox"  # which is not asked about it
+
+
+def test_mac_a_folder_of_the_users_own_called_inbox():
+    own, made = MacFolder("Postvak IN", MacFolder("Q")), MacFolder("Inbox", MacFolder("Inbox"))
+    acct = Account("Ben", "ben@x.com", own, made)
+    b = mac(acct)
+    paths = [f["path"] for f in b.list_folders(None, False, 5)["folders"]]
+    assert paths == ["Ben/Postvak IN", "Ben/Postvak IN/Q", "Ben/%49nbox", "Ben/%49nbox/Inbox"]
+    assert [b._folder_path(b._folder(p)[1]) for p in paths] == paths
+    assert b._folder("Ben/Inbox")[1] is own and b._folder("Ben/%49nbox")[1] is made
+
+
+def test_mac_a_folder_called_inbox_on_my_computer():
+    pytest.importorskip("appscript")
+    own, made = here_folder(1, "Posteingang", messages=1), here_folder(120, "Inbox", here_folder(121, "Q"))
+    b = with_here(Account("Ben", "ben@x.com", MacFolder("Inbox")), Here("Auf meinem Computer", own, made))
+    paths = [f["path"] for f in b.list_folders("On My Computer", False, 5)["folders"]]
+    assert paths == ["Auf meinem Computer/" + p for p in ("Posteingang", "%49nbox", "%49nbox/Q")]
+    assert [b._folder_path(b._folder(p)[1]) for p in paths] == paths
+    assert b._folder("On My Computer/Inbox")[1] is own and b._folder("On My Computer/%49nbox")[1] is made
+
+
+def test_mac_what_the_inbox_is_called_is_not_asked_for_every_message(monkeypatch):
+    from ms_outlook_mcp.backend import mac as module
+    acct = Account("Ben", "ben@x.com", MacFolder("Postvak IN"), MacFolder("Inbox"))
+    b, asked = mac(acct), []
+    look = b._default_folder
+    monkeypatch.setattr(b, "_default_folder", lambda a, name: asked.append(name) or look(a, name))
+    made = acct.mail_folders.get()[1]
+    assert [b._folder_path(made) for _ in range(5)] == ["Ben/%49nbox"] * 5 and len(asked) == 1
+    now = module.time.monotonic()
+    monkeypatch.setattr(module, "time", NS(monotonic=lambda: now + 61))
+    assert b._folder_path(made) == "Ben/%49nbox" and len(asked) == 2
+    monkeypatch.setattr(b, "_default_folder", lambda a, name: asked.append(name))  # busy
+    b._inboxes.clear()
+    assert [b._folder_path(made) for _ in range(2)] == ["Ben/Inbox"] * 2 and len(asked) == 4  # not kept
 
 
 def test_mac_status_names_accounts_as_paths_do():

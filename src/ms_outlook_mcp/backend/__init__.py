@@ -151,14 +151,21 @@ def name_in_path(name: str) -> str:
     """A folder's or store's name as our paths write it: a slash in it becomes
     %2F (a backslash %5C), or it would read as two names."""
     import re
-    name = re.sub(r"%(?=2F|5C|25)", "%25", name.strip(), flags=re.IGNORECASE)
+    name = re.sub(r"%(?=2F|5C|25)|^%(?=49nbox$)", "%25", name.strip(), flags=re.IGNORECASE)
     return name.replace("/", "%2F").replace("\\", "%5C")
+
+
+def other_inbox(name: str) -> str:
+    """The path name of a folder "Inbox" at the top of a mailbox whose own Inbox
+    has another name. "Inbox" there means the mailbox's own, so this one's
+    first letter is written %49."""
+    return "%49" + name_in_path(name)[1:]
 
 
 def name_from_path(part: str) -> str:
     """The name that a part of a path stands for."""
     import re
-    return re.sub(r"%(2F|5C|25)", lambda m: {"2F": "/", "5C": "\\", "25": "%"}[m[1].upper()], part, flags=re.IGNORECASE)
+    return re.sub(r"%(2F|5C|25|(?<=^%)49(?=nbox$))", lambda m: {"2F": "/", "5C": "\\", "25": "%", "49": "I"}[m[1].upper()], part, flags=re.IGNORECASE)
 
 
 def same_name(name, part: str) -> bool:

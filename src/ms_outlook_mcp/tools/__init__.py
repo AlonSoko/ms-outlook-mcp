@@ -103,7 +103,10 @@ def list_folders(p: ListFolders) -> dict[str, Any]:
     """The folders of one store or all of them, as paths ("<store>/Inbox/Projects")
     with their type (mail, calendar, contacts, tasks, notes). `default` says which
     is the Inbox, Sent Items, Drafts, Deleted Items, Junk Email or Outbox where
-    it has another name. A slash inside a folder's name is written %2F in its path."""
+    it has another name. A slash inside a folder's name is written %2F in its path,
+    and "%49nbox" is a folder somebody named Inbox beside the mailbox's own one,
+    which has another name. On the Mac, On My Computer is a store too: listed when
+    mail is kept there."""
     return be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)
 
 
@@ -200,7 +203,8 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
             if quoted:
                 out["quoted_removed"] = True
         messages.append((out, it.get("start")))
-    messages.sort(key=lambda m: m[0].get("sent") or m[0].get("received") or "9999")
+    # By when they came in: the date of sending is the sender's, whose clock may be off.
+    messages.sort(key=lambda m: m[0].get("received") or m[0].get("sent") or "9999")
     dropped = max(0, len(messages) - p.limit)
     asked = [m for m, start in messages[:dropped] if start]  # an old one, which the limit would leave out
     shown = [*asked, *(m for m, _start in messages[dropped + len(asked):])]
