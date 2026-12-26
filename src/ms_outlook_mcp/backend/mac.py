@@ -67,10 +67,27 @@ def iso(value: Any) -> str | None:
     return None
 
 
-def _spans(places: list[int], apart: int = 200) -> list[tuple[int, int]]:
+def _flag(value) -> str | None:
+    import appscript
+    return "follow_up" if value == appscript.k.not_completed else "complete" if value in (appscript.k.completed, _flag_done()) else None
+
+
+# What a list tells of a message is made of these, and of its text.
+LISTED = ("subject", "sender", "is_read", "category", "priority", "todo_flag", "due_date", "replied_to", "replied_to_all", "forwarded")
+PEOPLE = "to_recipients.email_address", "cc_recipients.email_address", "bcc_recipients.email_address"
+
+
+def _ask(ref, prop: str):
+    """A property of a message, or of all in `ref`; "a.b" is b of its a."""
+    for name in prop.split("."):
+        ref = getattr(ref, name)
+    return ref.get()
+
+
+def _spans(places: list[int], apart: int = 6) -> list[tuple[int, int]]:
     """Stretches (first, one past the last) that hold all these ascending
-    places. Two that are less than `apart` from each other share one: reading
-    200 messages more takes Outlook less time than one more question."""
+    places. Two with fewer than `apart` others between them share one: each of
+    those takes Outlook 6 ms (0.4 ms for each question), and a message by itself 33."""
     out: list[tuple[int, int]] = []
     for i in places:
         if out and i - out[-1][1] < apart:
@@ -537,9 +554,9 @@ class MacBackend:
                     continue
         return {"folders": out}
 
-    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]:
+    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool, preview: int = 0) -> dict[str, Any]:
         acct, f = self._folder(folder)
-        total, rows = self._steady(lambda: self._newest(f.messages, limit, offset, unread_only))
+        total, rows = self._steady(lambda: self._newest(f, limit, offset, unread_only, preview))
         return {"folder": self._folder_path(f), "total": total, "offset": offset, "messages": rows}
 
     @staticmethod
@@ -552,14 +569,13 @@ class MacBackend:
                 return got
         raise OutlookError("The folder kept changing while it was read, as when much mail comes in. Try again in a moment.")
 
-    def _newest(self, msgs, limit: int, offset: int, unread_only: bool):
+    def _newest(self, f, limit: int, offset: int, unread_only: bool, preview: int):
         """(how many there are, a page of them) newest first; None if the folder
         changed meanwhile. One property of a whole folder is one question to
         Outlook, but takes 0.5 s for 10,000 messages, so only the times are
         read so; the rest is read for the page alone, by its place in the
         folder."""
-        import appscript
-        k = appscript.k
+        msgs = f.messages
         times = msgs.time_received.get()
         read = msgs.is_read.get() if unread_only else [False] * len(times)
         if unread_only and (len(read) != len(times) or msgs.time_received.get() != times):  # one came and one went
@@ -567,36 +583,76 @@ class MacBackend:
         order = [i for i in range(len(times)) if not read[i]]
         order.sort(key=lambda i: iso(times[i]) or "", reverse=True)  # Outlook's own order, but for messages without a time
         page = order[offset:offset + limit]
-        names, rows, spans = self._category_names(), dict.fromkeys(page), _spans(sorted(page))
         whole = None
         # Where neighbours have the same time, or none as drafts do, the times
         # don't show that messages moved up or down a place; their ids do.
-        if any(len({iso(x) for x in near}) < len(near) for near in (times[max(a - 1, 0):z + 1] for a, z in spans)):
+        if any(len({iso(x) for x in near}) < len(near) for near in (times[max(a - 1, 0):z + 1] for a, z in _spans(sorted(page)))):
             whole = msgs.id.get()
             if len(whole) != len(times):
                 return None
-        for first, last in spans:
+        rows = self._rows_at(f, page, preview, self._category_names(), times, whole)
+        if rows is None or unread_only and not all(rows[i]["unread"] for i in page):  # read meanwhile
+            return None
+        return len(order), [rows[i] for i in page]
+
+    def _rows_at(self, f, places: list[int], preview: int, names, was: list | None, whole: list | None) -> dict[int, dict[str, Any]] | None:
+        """The messages at these places of a folder, by place, as a list tells
+        them; None if the folder changed since `was`, the times of all of them,
+        or `whole`, their ids, was read. Those near each other are read by their
+        places, with a question for each property; the others one by one."""
+        msgs, rows = f.messages, {}
+        groups = [[i for i in places if first <= i < last] for first, last in _spans(sorted(places))]
+        alone = [i for g in groups if len(g) <= 3 for i in g]
+        if whole is None and len(alone) * 1500 > len(was):  # the ids of 1,500 take the time a stretch loses
+            whole = msgs.id.get()
+            if len(whole) != len(was):
+                return None
+        if whole is not None and alone:
+            there = f.id.get()
+            for i in alone:
+                row = self._look(whole[i], there, preview, names)
+                if row is None or (was and row["received"] != iso(was[i])):
+                    return None
+                rows[i] = row
+        for here in map(sorted, groups):
+            first, last = here[0], here[-1] + 1
+            if first in rows:
+                continue
             part = msgs[first + 1:last]  # counted from 1, and the last one is in it
+            texts: dict[int, Any] = {}
             try:
-                ids, subjects, senders, received, unread, cats, again = (
-                    part.id.get(), part.subject.get(), part.sender.get(), part.time_received.get(),
-                    [not r for r in part.is_read.get()], part.category.get(), part.id.get())
+                ids, times, to, files, *cols = (_ask(part, prop) for prop in ("id", "time_received", PEOPLE[0], "attachments", *LISTED))
+                # A long text takes 5 ms: not of those between two on the page.
+                for a, z in _spans(here, 1) if preview else ():
+                    texts.update(zip(range(a, z), msgs[a + 1:z].plain_text_content.get()))
+                again = part.id.get()
             except Exception as exc:  # noqa: BLE001
                 if getattr(exc, "errornumber", None) == -1719:  # no such place any more
                     return None
                 raise
-            if ids != again or received != times[first:last] or (whole and ids != whole[first:last]):
+            if ids != again or any(len(c) != len(ids) for c in (times, to, files, *cols)):
                 return None
-            if unread_only and not all(unread[i - first] for i in page if first <= i < last):  # read meanwhile
+            if (was and times != was[first:last]) or (whole and ids != whole[first:last]):
                 return None
-            for n, i in enumerate(range(first, last)):
-                if i not in rows:  # between two that are on the page
-                    continue
-                s = self._address(senders[n])
-                rows[i] = {"id": str(ids[n]), "subject": subjects[n] if subjects[n] != k.missing_value else "",
-                           "from": s["name"] or s["email"] or "", "received": iso(received[n]), "unread": unread[n],
-                           "categories": [names(c) for c in (cats[n] or [])]}
-        return len(order), [rows[i] for i in page]
+            for i in here:
+                n = i - first
+                rows[i] = self._row(ids[n], times[n], {p: c[n] for p, c in zip(LISTED, cols)}, to[n], files[n], texts.get(i), preview, names)
+        return rows
+
+    def _row(self, id, received, p: dict, to, files, text, preview: int, names) -> dict[str, Any]:
+        """A message as a list tells it, from its properties by their names."""
+        import appscript
+
+        from . import clean, names_in_row, preview_of, told
+        s, people = self._address(p["sender"]), [self._address(r) for r in to or []]
+        sender, due = s["name"] or s["email"] or "", p["due_date"]
+        out = {"id": str(id), "subject": p["subject"] if p["subject"] != appscript.k.missing_value else "", "from": sender,
+               "received": iso(received), "unread": not p["is_read"], "categories": [names(c) for c in p["category"] or []],
+               **clean({"importance": _priority(p["priority"]).replace("normal", ""), "has_attachments": bool(files) or None}),
+               **told(sender, s["email"], names_in_row([r["name"] or r["email"] for r in people]),
+                      preview_of(text if isinstance(text, str) else "", preview), p["replied_to"] is True or p["replied_to_all"] is True,
+                      p["forwarded"] is True, _flag(p["todo_flag"]), due.date().isoformat() if isinstance(due, dt.datetime) else None)}
+        return out
 
     def _columns(self, ref, *props: str, sure: bool = True) -> tuple[list, ...]:
         """The ids of some messages and these properties of each. `sure` asks
@@ -604,18 +660,22 @@ class MacBackend:
         test that takes Outlook a second or two more."""
         def read():
             ids = ref.id.get()
-            cols = [getattr(ref, prop).get() for prop in props] if ids else [[] for _ in props]
+            cols = [_ask(ref, prop) for prop in props] if ids else [[] for _ in props]
             return (ids, *cols) if all(len(x) == len(ids) for x in cols) and (not sure or ref.id.get() == ids) else None
         return self._steady(read)
 
-    @staticmethod
-    def _look(m, folder: int) -> tuple | None:
-        """One message's subject, sender and whether it is read; None when it
-        isn't in the folder with this id any more."""
+    def _look(self, id, folder: int, preview: int, names) -> dict[str, Any] | None:
+        """One message as a list tells it; None when it isn't in the folder with
+        this id any more."""
+        import appscript
+        k = appscript.k
+        m = self.app().messages.ID(id)
         try:
             if m.folder.id.get() != folder:
                 return None
-            return m.subject.get(), m.sender.get(), m.is_read.get()
+            p = m.properties.get()
+            return self._row(id, p.get(k.time_received), {name: p.get(getattr(k, name)) for name in LISTED}, _ask(m, PEOPLE[0]),
+                             m.attachments.get(), p.get(k.plain_text_content), preview, names)
         except Exception as exc:  # noqa: BLE001
             if getattr(exc, "errornumber", None) != -1728:
                 raise
@@ -692,10 +752,11 @@ class MacBackend:
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
-        from . import cut
+        from . import cut, told
         k = appscript.k
         m = self._message(id)
         p = m.properties.get()
+        due = p.get(k.due_date)
 
         def people(ref):
             try:
@@ -724,6 +785,8 @@ class MacBackend:
             "unread": not p.get(k.is_read, True),
             "importance": {k.priority_low: "low", k.priority_high: "high"}.get(p.get(k.priority), "normal"),
             "categories": [c.name.get() for c in (p.get(k.category) or [])],
+            **told(None, None, "", "", p.get(k.replied_to) is True or p.get(k.replied_to_all) is True, p.get(k.forwarded) is True,
+                   _flag(p.get(k.todo_flag)), due.date().isoformat() if isinstance(due, dt.datetime) else None),
             "attachments": atts,
         }
         if p.get(k.is_partially_downloaded):
@@ -813,9 +876,10 @@ class MacBackend:
         return {"topic": t, "items": items, "how": "headers", "left_out": sum(not found[k]["deleted"] for k in out),
                 "deleted_left_out": sum(found[k]["deleted"] for k in out)}
 
-    def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
+    def search_messages(self, criteria, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]:
         import appscript
-        its, k = appscript.its, appscript.k
+        from . import whole_address
+        its = appscript.its
         acct, rest = self._top_of(split_path(folder)) if scope == "store" else (None, None)
         if acct is None or rest:
             acct, start = self._folder(folder)
@@ -849,50 +913,74 @@ class MacBackend:
             if c.unread_only:
                 cond = both(cond, its.is_read == False)  # noqa: E712 - an Apple Event test
         asked = [("is_read", c.unread_only and cond is None), ("sender", c.sender), ("category", c.category),
-                 ("attachments", c.has_attachments)]
+                 ("attachments", c.has_attachments), ("todo_flag", c.flag), ("priority", c.importance),
+                 *((prop, c.recipient) for prop in PEOPLE)]
         asked = [prop for prop, wanted in asked if wanted]
         names = self._category_names()
+
+        def of(who: str, person) -> bool:
+            return any(who.casefold() in (v or "").casefold() for v in self._address(person).values())
+
+        def to(who: str, person) -> bool:  # "li@x.com" is not "ali@x.com"
+            return who.casefold() in [(v or "").strip("'").casefold() for v in self._address(person).values()] if whole_address(who) else of(who, person)
 
         def fits(received, row: dict) -> bool:
             if (since or until) and not isinstance(received, dt.datetime):  # a draft has none
                 return False
             if (since and received < since) or (until and received >= until) or row.get("is_read"):
                 return False
-            if c.sender and not any(c.sender.casefold() in (v or "").casefold() for v in self._address(row["sender"]).values()):
+            if c.sender and not of(c.sender, row["sender"]):
+                return False
+            if c.recipient and not any(to(c.recipient, r) for prop in PEOPLE for r in row[prop] or []):
+                return False
+            if (c.flag and _flag(row["todo_flag"]) != c.flag) or (c.importance and _priority(row["priority"]) != c.importance):
                 return False
             if c.category and c.category not in [names(x) for x in (row["category"] or [])]:
                 return False
             return bool(row["attachments"]) if c.has_attachments else True
         found = []
         for f in folders:
-            ref = f.messages if cond is None else f.messages[cond]
-            ids, *cols = self._columns(ref, "time_received", *asked, sure=cond is None)
-            for i, mid in enumerate(ids):
-                received, *rest = (col[i] for col in cols)
-                if fits(received, dict(zip(asked, rest))):
-                    found.append((iso(received), mid, f, ref))
+            if cond is None:
+                ids, times, *cols = self._columns(f.messages, "time_received", *asked)
+                rest = dict(zip(ids, zip(*cols)))
+            else:
+                ids, times = self._columns(f.messages[cond], "time_received", sure=False)
+                every, *cols = self._columns(f.messages, *asked) if ids and asked else ([],)
+                rest = dict(zip(every, zip(*cols)))
+            for mid, received in zip(ids, times):
+                if asked and mid not in rest:  # it came or went in between
+                    continue
+                if fits(received, dict(zip(asked, rest.get(mid, ())))):
+                    found.append((iso(received), mid, f))
         found.sort(key=lambda hit: hit[0] or "", reverse=True)
-        # One message takes 25 ms, so many are read with their whole folder.
-        many, details, paths = 50 if cond is None else 250, {}, {}
-        for f, ref in {id(f): (f, ref) for _, _, f, ref in found[:limit]}.values():
-            if sum(hit[2] is f for hit in found[:limit]) > many:
-                ids, *cols = self._columns(ref, "subject", "sender", "is_read")
-                details.update(zip(ids, zip(*cols)))
-        messages, everything, looked = [], self.app().messages, 0
-        for looked, (received, mid, f, _) in enumerate(found, 1):
+        # One message takes 33 ms, so many of one folder are read by their places.
+        details, paths = {}, {}
+        for f in {id(f): f for _, _, f in found[offset:offset + limit]}.values():
+            wanted = {mid for _, mid, g in found[offset:offset + limit] if g is f}
+            if len(wanted) > 20:
+                details.update(self._steady(lambda: self._by_place(f, wanted, preview, names)))
+        messages, looked = [], offset
+        for looked, (_, mid, f) in enumerate(found[offset:], offset + 1):
             if id(f) not in paths:
                 paths[id(f)] = self._folder_path(f), f.id.get()
             path, there = paths[id(f)]
-            subject, sender, read = details.get(mid) or self._look(everything.ID(mid), there) or (None,) * 3
-            if read is None:  # moved or deleted since it was found
+            m = details.get(mid) or self._look(mid, there, preview, names)
+            if m is None:  # moved or deleted since it was found
                 continue
-            who, unread = self._address(sender), not read
-            messages.append({"id": str(mid), "folder": path, "subject": subject if subject != k.missing_value else "",
-                             "from": who["name"] or who["email"], "received": received, "unread": unread})
+            messages.append({"id": m.pop("id"), "folder": path, **m})
             if len(messages) == limit:
                 break
-        return {"folders_searched": len(folders), "count": len(messages),
+        return {"folders_searched": len(folders), "total": len(found), "offset": offset, "count": len(messages),
                 "more": looked < len(found), "messages": messages}
+
+    def _by_place(self, f, wanted: set, preview: int, names) -> dict | None:
+        """Those of these messages of a folder that are near each other in it, by
+        id; None if the folder changed meanwhile."""
+        ids = f.messages.id.get()
+        places = [i for i, mid in enumerate(ids) if mid in wanted]
+        near = [[i for i in places if a <= i < z] for a, z in _spans(places)]
+        rows = self._rows_at(f, [i for group in near if len(group) > 3 for i in group], preview, names, None, ids)
+        return None if rows is None else {ids[i]: row for i, row in rows.items()}
 
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,

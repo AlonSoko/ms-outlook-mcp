@@ -18,6 +18,9 @@ SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 RECEIVED = "urn:schemas:httpmail:datereceived"
 READ = "urn:schemas:httpmail:read"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
+IMPORTANCE = "urn:schemas:httpmail:importance"
+FLAG = "http://schemas.microsoft.com/mapi/proptag/0x10900003"
+TO, CC, BCC = (f"http://schemas.microsoft.com/mapi/proptag/0x0E0{n}001F" for n in (4, 3, 2))
 CATEGORIES = "urn:schemas-microsoft-com:office:office#Keywords"
 
 
@@ -31,10 +34,14 @@ class Criteria:
     unread_only: bool = False
     has_attachments: bool = False
     category: str | None = None
+    recipient: str | None = None     # in To, Cc or Bcc: a whole address, or part of a name or address
+    names: tuple[str, ...] = ()      # what Outlook may show the recipient's address as, whole
+    flag: str | None = None          # "follow_up" or "complete"
+    importance: str | None = None    # "low", "normal" or "high"
 
     def is_empty(self) -> bool:
         return not any((_words(self.text), self.subject, self.sender, self.since, self.until,
-                        self.unread_only, self.has_attachments, self.category))
+                        self.unread_only, self.has_attachments, self.category, self.recipient, self.flag, self.importance))
 
 
 # Double quotes, as people and Outlook write them: straight, curly, low, angle and Hebrew.
@@ -119,4 +126,19 @@ def dasl(c: Criteria) -> str:
         parts.append(f'"{HAS_ATTACHMENT}" = 1')
     if c.category:
         parts.append(f'"{CATEGORIES}" = {quote(c.category)}')
+    if c.recipient:
+        from .backend import whole_address
+        # Each is one text, "Ben Cohen; Chen Wei": a name that is whole is one of
+        # its parts. So is a whole address, or it is in signs: "Ben (ben@x.com)".
+        one = whole_address(c.recipient)
+        forms = [a + c.recipient + z for a, z in ("()", "<>", "''")] if one else [c.recipient]
+        names = (c.recipient, *c.names) if one else c.names
+        anywhere = [like(f, form) for f in (TO, CC, BCC) for form in forms]
+        whole = [f'"{f}" {test}' for f in (TO, CC, BCC) for n in names for test in (
+            f"= {quote(n)}", f"LIKE {quote(n + '; %')}", f"LIKE {quote('%; ' + n)}", f"LIKE {quote('%; ' + n + '; %')}")]
+        parts.append("(" + " OR ".join(anywhere + whole) + ")")
+    if c.flag:  # Outlook finds nothing for "= 2", what it says itself of a flagged message
+        parts.append(f'"{FLAG}" = 1' if c.flag == "complete" else f'"{FLAG}" <> 0 AND "{FLAG}" <> 1')
+    if c.importance:
+        parts.append(f'"{IMPORTANCE}" = {["low", "normal", "high"].index(c.importance)}')
     return " AND ".join(parts)

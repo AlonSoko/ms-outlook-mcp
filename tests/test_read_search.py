@@ -60,7 +60,7 @@ class Recorder:
     def teardown_thread(self):
         pass
 
-    def search_messages(self, criteria, folder, scope, limit):
+    def search_messages(self, criteria, folder, scope, limit, offset, preview):
         self.calls.append((criteria, folder, scope, limit))
         return {"messages": []}
 

@@ -291,10 +291,10 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_get_selection`: lo que el usuario tiene seleccionado o abierto en Outlook («este correo»)
 - `outlook_open_item`: abre un mensaje, borrador, evento, contacto o tarea en su propia ventana de Outlook
 - `outlook_list_folders`: rutas y tipos de carpetas, recuentos si se piden; en Windows la lista se conserva dos minutos (`refresh` la vuelve a recorrer), ya que recorrer un buzón compartido tarda segundos
-- `outlook_list_messages`: los mensajes de una carpeta, del más reciente al más antiguo, por páginas
+- `outlook_list_messages`: los mensajes de una carpeta, del más reciente al más antiguo, por páginas, cada uno con la dirección del remitente, los primeros destinatarios, el comienzo del texto, su marca de seguimiento y si lo respondiste o reenviaste
 - `outlook_get_message`: un mensaje completo (direcciones, cuerpo, adjuntos, detalles de la reunión); leerlo no lo marca como leído
 - `outlook_get_conversation`: el hilo completo de un mensaje desde todas las carpetas, del más antiguo al más reciente, cada mensaje solo con el texto que añadió
-- `outlook_search_messages`: por texto, asunto, remitente, fechas, no leídos, adjuntos, categoría; en una carpeta, sus subcarpetas o un almacén entero
+- `outlook_search_messages`: por texto, asunto, remitente, destinatario, fechas, no leídos, adjuntos, categoría, marca de seguimiento, importancia; por páginas; en una carpeta, sus subcarpetas o un almacén entero
 - `outlook_save_attachment`: un adjunto a una carpeta de este equipo
 - `outlook_save_message`: un mensaje completo a un archivo: .msg (Windows), .eml (Mac), o HTML, texto o PDF con sus líneas De/Para/Asunto
 - `outlook_read_attachment`: un adjunto leído donde está, sin guardar nada

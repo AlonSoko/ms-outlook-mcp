@@ -291,10 +291,10 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_get_selection`：用戶喺 Outlook 揀咗或者打開咗乜（「呢封電郵」）
 - `outlook_open_item`：喺 Outlook 用獨立視窗打開郵件、草稿、活動、聯絡人或者工作
 - `outlook_list_folders`：資料夾路徑同類型，要嘅話連數量；喺 Windows 張清單會保留兩分鐘（`refresh` 會重新行一次），因為行一個共用郵箱要幾秒
-- `outlook_list_messages`：一個資料夾入面嘅郵件，由新到舊，分頁傳返
+- `outlook_list_messages`：一個資料夾入面嘅郵件，由新到舊，分頁傳返；每封都有寄件者地址、頭幾個收件者、內文開頭、標幟，同埋你有冇回覆或者轉寄過
 - `outlook_get_message`：一封郵件嘅完整內容（地址、內文、附件、會議詳情）；讀咗都唔會標做已讀
 - `outlook_get_conversation`：一封郵件所屬嘅成個對話串，來自所有資料夾，由舊到新，每封只留佢新加嘅內容
-- `outlook_search_messages`：按文字、主旨、寄件者、日期、未讀、附件、類別搜尋；範圍可以係一個資料夾、佢嘅子資料夾或者成個儲存區
+- `outlook_search_messages`：按文字、主旨、寄件者、收件者、日期、未讀、附件、類別、標幟、重要性搜尋，分頁傳返；範圍可以係一個資料夾、佢嘅子資料夾或者成個儲存區
 - `outlook_save_attachment`：將一個附件儲存去呢部電腦嘅某個資料夾
 - `outlook_save_message`：將成封郵件存做檔案：.msg（Windows）、.eml（Mac），或者連 From/To/Subject 行嘅 HTML、純文字或 PDF
 - `outlook_read_attachment`：原地讀一個附件，乜都唔會儲存

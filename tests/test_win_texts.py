@@ -6,6 +6,7 @@ import datetime as dt
 from types import SimpleNamespace as NS
 
 import pytest
+from test_lists import Table
 
 from ms_outlook_mcp.backend import win
 from ms_outlook_mcp.backend.win import KEYWORDS, WinBackend, categories_of, set_categories_of
@@ -230,33 +231,13 @@ def test_completed_and_percent_must_agree(percent, completed):
         call("outlook_update_task", {"id": "7", "percent_complete": percent, "completed": completed})
 
 
-class Row(dict):
-    __call__ = dict.get
-
-
-class Table:
-    def __init__(self, *rows):
-        self.rows, self.Columns = list(rows), NS(Add=self.add)
-        self.added, self.GetRowCount = [], lambda: len(rows)
-
-    def add(self, name):
-        assert name != "Categories"  # its text depends on the region
-        self.added.append(name)
-
-    Sort = MoveToStart = lambda self, *a: None
-    EndOfTable = property(lambda self: not self.rows)
-
-    def GetNextRow(self):
-        return self.rows.pop(0)
-
-
 def test_lists_and_searches_read_the_categories_as_a_list():
     from ms_outlook_mcp.search import Criteria
-    b, row = object.__new__(WinBackend), Row({"EntryID": "1", "UnRead": False, KEYWORDS: ("Red", "Blue")})
+    b, row = object.__new__(WinBackend), ({"EntryID": "1", "UnRead": False, KEYWORDS: ("Red", "Blue")})
     for look in (lambda: b.list_messages("Inbox", 5, 0, False), lambda: b.search_messages(Criteria(text="x"), "Inbox", "folder", 5)):
-        table = Table(row, Row({"EntryID": "2", "UnRead": False}))
-        b._folder = lambda path: NS(GetTable=lambda flt: table, FolderPath="\\\\Ana\\Inbox")
-        assert [m["categories"] for m in look()["messages"]] == [["Red", "Blue"], []] and KEYWORDS in table.added
+        table = Table([row, {"EntryID": "2", "UnRead": False}])
+        b._folder = lambda path: NS(DefaultItemType=0, GetTable=lambda flt: table, FolderPath="\\\\Ana\\Inbox")
+        assert [m["categories"] for m in look()["messages"]] == [["Red", "Blue"], []] and KEYWORDS in table.names
 
 
 class Loose(Item):

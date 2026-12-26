@@ -159,7 +159,7 @@ RULE = {"name": "r", "subject_contains": ["x"], "run_now": True}
 @pytest.mark.parametrize("first", [True, False])
 def test_a_rule_run_on_the_inbox_counts_with_the_other_steps(fake, inbox, rule, others, asks, first):  # noqa: F811
     made, asked = [], []
-    fake.list_messages = lambda folder, limit, offset, unread: asked.append(folder) or {"folder": folder, "total": inbox, "messages": []}
+    fake.list_messages = lambda folder, limit, offset, unread, *_: asked.append(folder) or {"folder": folder, "total": inbox, "messages": []}
     fake.create_rule = lambda p: made.append("rule") or {"name": p.name}
     fake.delete_messages = lambda ids: made.append(len(ids)) or {"done": len(ids)}
     steps = [{"tool": "outlook_create_rule", "params": {**RULE, "store": "Team/Mail", **rule}}]
@@ -182,7 +182,7 @@ def in_steps(*steps):
 def test_a_rule_that_failed_may_have_taken_its_messages(fake):  # noqa: F811
     def slow(p):
         raise OutlookError("Outlook did not answer within 60 s")
-    fake.list_messages = lambda folder, limit, offset, unread: {"folder": folder, "total": 8, "messages": []}
+    fake.list_messages = lambda folder, limit, offset, unread, *_: {"folder": folder, "total": 8, "messages": []}
     fake.create_rule = slow
     fake.folder_contents = lambda folder: {"folder": folder, "items": 8, "subfolders": 0}
     fake.delete_folder = lambda folder: pytest.fail("deleted")
@@ -191,7 +191,7 @@ def test_a_rule_that_failed_may_have_taken_its_messages(fake):  # noqa: F811
 
 
 def test_a_refused_rule_makes_no_room_for_the_next_one(fake):  # noqa: F811
-    fake.list_messages = lambda folder, limit, offset, unread: {"folder": folder, "total": 8, "messages": []}
+    fake.list_messages = lambda folder, limit, offset, unread, *_: {"folder": folder, "total": 8, "messages": []}
     fake.create_rule = lambda p: pytest.fail("made")
     fake.delete_messages = lambda ids: {"done": len(ids)}
     rules = [("outlook_create_rule", {**RULE, "name": n, "delete": True}) for n in "ab"]
@@ -201,7 +201,7 @@ def test_a_refused_rule_makes_no_room_for_the_next_one(fake):  # noqa: F811
 
 def test_an_inbox_is_counted_once_and_not_when_the_user_agreed(fake):  # noqa: F811
     gone = []
-    fake.list_messages = lambda folder, limit, offset, unread: {"folder": folder, "total": 6, "messages": []}
+    fake.list_messages = lambda folder, limit, offset, unread, *_: {"folder": folder, "total": 6, "messages": []}
     fake.create_rule = lambda p: {"name": p.name}
     fake.folder_contents = lambda folder: {"folder": folder, "items": 6, "subfolders": 0}
     fake.delete_folder = lambda folder: gone.append(folder) or {"deleted": folder}
@@ -224,7 +224,7 @@ def test_nobody_is_asked_to_agree_to_a_rule_that_can_t_be_made(fake, rule, platf
 
 
 def test_a_rule_and_a_folder_in_one_run(fake):  # noqa: F811
-    fake.list_messages = lambda folder, limit, offset, unread: {"folder": folder, "total": 6, "messages": []}
+    fake.list_messages = lambda folder, limit, offset, unread, *_: {"folder": folder, "total": 6, "messages": []}
     fake.create_rule = lambda p: {"name": p.name}
     fake.folder_contents = lambda folder: {"folder": folder, "items": 6, "subfolders": 0}
     fake.delete_folder = lambda folder: pytest.fail("deleted")

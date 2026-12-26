@@ -291,10 +291,10 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_get_selection` : ce que l'utilisateur a sélectionné ou ouvert dans Outlook (« cet e-mail »)
 - `outlook_open_item` : ouvre un message, un brouillon, un événement, un contact ou une tâche dans sa propre fenêtre d'Outlook
 - `outlook_list_folders` : chemins et types des dossiers, nombres de messages sur demande ; sous Windows la liste est conservée deux minutes (`refresh` la reparcourt), car parcourir une boîte aux lettres partagée prend plusieurs secondes
-- `outlook_list_messages` : les messages d'un dossier, du plus récent au plus ancien, par pages
+- `outlook_list_messages` : les messages d'un dossier, du plus récent au plus ancien, par pages, chacun avec l'adresse de l'expéditeur, les premiers destinataires, le début du texte, son indicateur de suivi et si vous y avez répondu ou l'avez transféré
 - `outlook_get_message` : un message complet (adresses, corps, pièces jointes, détails de réunion) ; le lire ne le marque pas comme lu
 - `outlook_get_conversation` : le fil complet d'un message depuis tous les dossiers, du plus ancien au plus récent, chaque message réduit au texte qu'il a ajouté
-- `outlook_search_messages` : par texte, objet, expéditeur, dates, non lus, pièces jointes, catégorie ; dans un dossier, ses sous-dossiers ou tout un magasin
+- `outlook_search_messages` : par texte, objet, expéditeur, destinataire, dates, non lus, pièces jointes, catégorie, indicateur de suivi, importance ; par pages ; dans un dossier, ses sous-dossiers ou tout un magasin
 - `outlook_save_attachment` : une pièce jointe vers un dossier de cet ordinateur
 - `outlook_save_message` : un message complet vers un fichier : .msg (Windows), .eml (Mac), ou HTML, texte ou PDF avec ses lignes De/À/Objet
 - `outlook_read_attachment` : une pièce jointe lue sur place, sans rien enregistrer

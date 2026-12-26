@@ -164,18 +164,27 @@ def list_folders(p: ListFolders) -> dict[str, Any]:
 
 
 # -- messages -----------------------------------------------------------------
+PREVIEW = "Show the start of each message's own text, up to this many characters; 0 leaves it out, for a shorter answer."
+
+
 class ListMessages(Params):
     folder: str = Field("Inbox", description="A folder path: \"Inbox\", or \"<store>/Inbox/Projects\". \"Sent Items\", \"Drafts\", \"Deleted Items\" and \"Junk Email\" work in a mailbox of any language.")
     limit: int = Field(25, ge=1, le=500, description="How many messages to return, newest first.")
     offset: int = Field(0, ge=0, description="How many of the newest to skip, to page through a folder.")
     unread_only: bool = Field(False, description="Only unread messages.")
+    preview_chars: int = Field(100, ge=0, le=250, description=PREVIEW)
 
 
 @tool("outlook_list_messages", ListMessages)
 def list_messages(p: ListMessages) -> dict[str, Any]:
-    """Messages in a folder, newest first: subject, sender, time received, read
-    state, categories. `total` is how many match, for paging with `offset`."""
-    return be.backend().list_messages(p.folder, p.limit, p.offset, p.unread_only)
+    """Messages in a folder, newest first: subject, sender (`from`, and the
+    address as `email`), time received, read state, categories, the first people
+    in To and the start of the text; `importance` and `has_attachments`, on the
+    Mac only when high or low and when there are any. Told only where there is
+    something to tell: `replied` and `forwarded` (Windows keeps only the last of
+    the two), `flag` ("follow_up", with its `due` date, or "complete"). `total`
+    is how many match, for paging with `offset`."""
+    return be.backend().list_messages(p.folder, p.limit, p.offset, p.unread_only, p.preview_chars)
 
 
 # -- one message ----------------------------------------------------------------
@@ -189,7 +198,8 @@ class GetMessage(Params):
 def get_message(p: GetMessage) -> dict[str, Any]:
     """One message in full: sender and recipients with their addresses, times,
     body, attachments (with the index outlook_save_attachment takes), categories,
-    and for meeting messages the meeting's time and place."""
+    flag, whether it was replied to or forwarded (Windows keeps only the last of
+    the two), and for meeting messages the meeting's time and place."""
     return be.backend().get_message(p.id, p.body, p.max_body_chars)
 
 
@@ -203,26 +213,35 @@ class SearchMessages(Params):
     unread_only: bool = False
     has_attachments: bool = False
     category: str | None = Field(None, description="A category name, exactly.")
+    recipient: str | None = Field(None, description="Part of a name in To, Cc or Bcc, or one person's address. For mail the user sent, search in \"Sent Items\".")
+    flag: Literal["follow_up", "complete"] | None = Field(None, description="Only messages flagged for follow-up, or whose flag is marked complete.")
+    importance: Literal["low", "normal", "high"] | None = None
     folder: str = Field("Inbox", description="Where to search: a folder path, or a store name with scope \"store\".")
     scope: Literal["folder", "subfolders", "store"] = Field("folder", description="Only the folder, the folder and its subfolders, or every mail folder of the folder's store. Shared mailboxes are read live from the server: \"store\" there is slow.")
     limit: int = Field(25, ge=1, le=500, description="How many to return, newest first.")
+    offset: int = Field(0, ge=0, description="How many of the newest to skip, to page through what was found.")
+    preview_chars: int = Field(100, ge=0, le=250, description=PREVIEW)
 
 
 @tool("outlook_search_messages", SearchMessages)
 def search_messages(p: SearchMessages) -> dict[str, Any]:
-    """Messages matching every criterion given, newest first, with the folder each
-    is in. At least one criterion is needed."""
-    from ..search import Criteria
+    """Messages matching every criterion given, newest first, each as in
+    outlook_list_messages and with the folder it is in. `total` is how many match.
+    At least one criterion is needed."""
+    from ..backend import parse_recipient
     from ..errors import OutlookError
+    from ..search import Criteria
+    name, recipient = parse_recipient(p.recipient or "")
     c = Criteria(text=p.text, subject=p.subject, sender=(p.sender or "").strip() or None, since=p.since, until=p.until,
-                 unread_only=p.unread_only, has_attachments=p.has_attachments, category=p.category)
+                 unread_only=p.unread_only, has_attachments=p.has_attachments, category=p.category,
+                 recipient=recipient or None, names=(name,) if name else (), flag=p.flag, importance=p.importance)
     if c.is_empty():
-        raise OutlookError("Give at least one criterion (text, subject, sender, since, until, "
-                           "unread_only, has_attachments or category); to list a folder use "
+        raise OutlookError("Give at least one criterion (text, subject, sender, recipient, since, until, "
+                           "unread_only, has_attachments, category, flag or importance); to list a folder use "
                            "outlook_list_messages.")
     if p.since and p.until and p.since >= p.until:
         raise OutlookError("`since` must be before `until`.")
-    return be.backend().search_messages(c, p.folder, p.scope, p.limit)
+    return be.backend().search_messages(c, p.folder, p.scope, p.limit, p.offset, p.preview_chars)
 
 
 class GetConversation(Params):

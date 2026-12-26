@@ -36,8 +36,8 @@ class FakeBackend:
         self.calls.append(("folders", store, with_counts, depth))
         return {"folders": [{"path": "Mine/Inbox", "type": "mail"}]}
 
-    def list_messages(self, folder, limit, offset, unread_only):
-        self.calls.append(("messages", folder, limit, offset, unread_only))
+    def list_messages(self, folder, limit, offset, unread_only, preview):
+        self.calls.append(("messages", folder, limit, offset, unread_only, preview))
         if folder == "Mine/Nope":
             raise OutlookError("No folder 'Nope' there. Folders: 'Inbox'.")
         return {"folder": folder, "total": 0, "offset": offset, "messages": []}
@@ -124,7 +124,7 @@ def test_a_second_stuck_call_is_abandoned_too():
 # -- tools --------------------------------------------------------------------
 def test_tools_validate_and_pass_their_arguments(fake):
     assert call("outlook_list_messages", {"folder": "Mine/Inbox", "limit": 5})["folder"] == "Mine/Inbox"
-    assert fake.calls[-1] == ("messages", "Mine/Inbox", 5, 0, False)
+    assert fake.calls[-1] == ("messages", "Mine/Inbox", 5, 0, False, 100)
     call("outlook_list_folders", {})
     assert fake.calls[-1] == ("folders", None, False, 10)
 
@@ -158,7 +158,7 @@ def test_catalog_mode_offers_three_tools_and_reaches_all():
     assert names == {"outlook_describe", "outlook_run", "outlook_run_steps"}
     assert {d["name"] for d in describe()} == set(TOOLS)
     detail = describe(["outlook_list_messages"])[0]
-    assert set(detail["arguments"]) == {"folder", "limit", "offset", "unread_only"}
+    assert set(detail["arguments"]) == {"folder", "limit", "offset", "unread_only", "preview_chars"}
 
 
 def test_full_mode_registers_every_tool():

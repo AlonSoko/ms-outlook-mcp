@@ -291,10 +291,10 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_get_selection`: was in Outlook ausgewählt oder geöffnet ist („diese E-Mail“)
 - `outlook_open_item`: öffnet eine Nachricht, einen Entwurf, einen Termin, einen Kontakt oder eine Aufgabe in Outlook in einem eigenen Fenster
 - `outlook_list_folders`: Ordnerpfade und -typen, auf Wunsch mit Anzahlen; unter Windows wird die Liste zwei Minuten lang behalten (`refresh` durchläuft sie neu), da das Durchlaufen eines freigegebenen Postfachs Sekunden dauert
-- `outlook_list_messages`: die Nachrichten eines Ordners, neueste zuerst, seitenweise
+- `outlook_list_messages`: die Nachrichten eines Ordners, neueste zuerst, seitenweise, jeweils mit Absenderadresse, den ersten Empfängern, dem Textanfang, der Kennzeichnung und ob Sie geantwortet oder weitergeleitet haben
 - `outlook_get_message`: eine Nachricht vollständig (Adressen, Text, Anhänge, Besprechungsdetails); Lesen markiert sie nicht als gelesen
 - `outlook_get_conversation`: der ganze Thread einer Nachricht aus allen Ordnern, älteste zuerst, jede Nachricht nur mit dem Text, den sie hinzugefügt hat
-- `outlook_search_messages`: nach Text, Betreff, Absender, Datum, ungelesen, Anhängen, Kategorie; in einem Ordner, seinen Unterordnern oder einem ganzen Speicher
+- `outlook_search_messages`: nach Text, Betreff, Absender, Empfänger, Datum, ungelesen, Anhängen, Kategorie, Kennzeichnung, Wichtigkeit; seitenweise; in einem Ordner, seinen Unterordnern oder einem ganzen Speicher
 - `outlook_save_attachment`: einen Anhang in einen Ordner auf diesem Computer
 - `outlook_save_message`: eine ganze Nachricht in eine Datei: .msg (Windows), .eml (Mac) oder HTML, Text oder PDF mit den Zeilen Von/An/Betreff
 - `outlook_read_attachment`: einen Anhang direkt lesen, ohne etwas zu speichern
