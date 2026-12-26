@@ -301,8 +301,8 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_save_message`: uma mensagem inteira para um arquivo: .msg (Windows), .eml (Mac), ou HTML, texto ou PDF com as linhas De/Para/Assunto
 - `outlook_read_attachment`: um anexo lido no lugar, sem salvar nada
 - `outlook_create_drafts`: mala direta, um rascunho para cada linha de uma lista, de um arquivo CSV ou de uma pasta de trabalho do Excel
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: só rascunhos (no Windows também: entrega atrasada `send_at`, confirmações de leitura e de entrega, confidencialidade). Uma confirmação de leitura é apenas solicitada: se ela volta depende do Outlook de quem lê
-- `outlook_update_draft`: altera um rascunho não enviado: assunto, destinatários, prioridade, anexos e o corpo, algumas palavras por vez ou inteiro
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: só rascunhos (no Windows também: entrega atrasada `send_at`, confirmações de leitura e de entrega, confidencialidade). Uma confirmação de leitura é apenas solicitada: se ela volta depende do Outlook de quem lê. A resposta mostra o endereço de todos os destinatários do rascunho e de quem ele é
+- `outlook_update_draft`: altera um rascunho não enviado: assunto, destinatários (a lista inteira, ou uma pessoa a mais ou a menos), prioridade, anexos e o corpo, algumas palavras por vez ou inteiro
 - `outlook_send_draft`: envia um rascunho, só com `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: exclui um rascunho não enviado (para Itens Excluídos)
 - `outlook_list_events`, `outlook_get_event`: os eventos de um calendário num intervalo de tempo e um evento completo, com as respostas dos participantes
@@ -317,7 +317,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_find_people`, `outlook_get_person`: os destinatários recentes do Outlook (Windows), o catálogo de endereços da organização e os seus contatos, com qualquer parte de um nome ou endereço (`match` para catálogos grandes); cada resultado diz onde foi encontrado; os dados de uma pessoa (Windows), os membros de um grupo (ambos)
 - `outlook_resolve_recipient`: o que o usuário digitou, transformado em um só endereço como faz o campo Para: primeiro os destinatários recentes, depois os contatos, depois o catálogo, dizendo qual respondeu
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: os seus próprios contatos
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: até 100 mensagens por chamada, com resposta mensagem por mensagem
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: até 100 mensagens por chamada, com resposta mensagem por mensagem. Ao mover e excluir, ela diz também de que pasta cada uma veio, para poder ser devolvida
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: no Mac, renomear ou excluir chega também às mensagens; no Windows, as mensagens mantêm o nome antigo
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: pastas de e-mail que você criou; as pastas do próprio Outlook são recusadas
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): resposta de ausência ligada ou desligada, agendamento, respostas internas e externas

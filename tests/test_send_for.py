@@ -17,7 +17,7 @@ from ms_outlook_mcp.tools import call
 
 class People(list):
     def Add(self, address):
-        self.append(NS(Name=address, Type=1, Resolved=True))
+        self.append(NS(Name=address, Address=address, AddressEntry=None, Type=1, Resolved=True))
         return self[-1]
 
     def Remove(self, n):
@@ -34,6 +34,7 @@ class People(list):
 class Mail:
     """A message as far as writing one goes. `takes` is what Outlook makes of a new sender."""
     MessageClass, Sent, EntryID, Importance, ConversationIndex, Body = "IPM.Note", False, "d1", 1, "", ""
+    Saved = True  # what is told of a change that is not: test_draft_people.py
     DeferredDeliveryTime = SendUsingAccount = None
     ReadReceiptRequested = OriginatorDeliveryReportRequested = Sensitivity = 0
     Categories = ""
@@ -125,7 +126,8 @@ def outlook(monkeypatch):
     return b
 
 
-TEAM = {"name": "Team Support", "email": "support@example.com"}
+TEAM, ANA_S, OTHER = "Team Support <support@example.com>", "Ana <ana@example.com>", "Old <old@example.com>"
+READ = {"name": "Team Support", "email": "support@example.com"}  # as outlook_get_message gives it
 
 
 def draft(**given):
@@ -145,8 +147,8 @@ def test_a_draft_is_from_the_mailbox_by_its_address(outlook, who):
     assert [sender for sender, _ in outlook.new.saved] == ["support@example.com"] and outlook.new.SendUsingAccount is None
 
 
-def test_a_draft_of_the_users_own_says_nothing_of_it(outlook):
-    assert "from" not in draft() and "from" not in draft(from_mailbox="me")
+def test_a_draft_of_the_users_own_is_from_their_account(outlook):
+    assert draft()["from"] == draft(from_mailbox="me")["from"] == ANA_S and "account" not in draft()
     assert outlook.new.saved[-1][0] == ""
 
 
@@ -155,12 +157,12 @@ def test_an_open_mailbox_that_the_address_book_hides_goes_by_its_name(outlook):
     draft(from_mailbox="night desk")
     assert outlook.new.saved[-1][0] == "night@example.com"
     outlook.mail.answer = Mail("Night Desk")
-    assert call("outlook_reply", {"id": "m"})["from"] == {"name": "Night Desk", "email": "night@example.com"}
+    assert call("outlook_reply", {"id": "m"})["from"] == "Night Desk <night@example.com>"
 
 
 def test_a_name_that_only_begins_like_another_s_is_told_as_outlook_has_it(outlook):
     outlook.mail.answer = Mail("Team Sup")
-    assert call("outlook_reply", {"id": "m"})["from"] == {"name": "Team Sup", "email": None}
+    assert call("outlook_reply", {"id": "m"})["from"] == "Team Sup"
 
 
 @pytest.mark.parametrize("who", ["Nobody", "archive", "Dana (home)", "someone@host"])
@@ -178,10 +180,7 @@ def test_who_has_no_mailbox_is_refused_before_anything_is_made(outlook, who):
 def test_an_address_the_book_does_not_have_is_taken_and_pointed_out(outlook):
     for out in (draft(from_mailbox="hidden@example.com"), call("outlook_reply", {"id": "m", "from_mailbox": "hidden@example.com"}),
                 call("outlook_update_draft", {"id": "d", "from_mailbox": "hidden@example.com"})):
-        assert out["from"]["email"] == "hidden@example.com" and "does not know hidden@example.com" in " ".join(out["notes"])
-
-
-OTHER = {"name": "Old", "email": "old@example.com"}
+        assert out["from"] == "hidden@example.com" and "does not know hidden@example.com" in " ".join(out["notes"])
 
 
 @pytest.mark.parametrize("who", ["old@example.com", "Old", "Ana Admin", "alias@example.com"])
@@ -195,15 +194,16 @@ def test_another_account_of_the_users_sends_it_itself(outlook, who):
 @pytest.mark.parametrize("who", ["ana@example.com", "Ana Ruiz"])
 def test_the_user_by_name_is_the_user(outlook, who):
     out = call("outlook_reply", {"id": "m", "from_mailbox": who})
-    assert "from" not in out and outlook.mail.answer.saved[-1][0] == "" and outlook.mail.answer.SendUsingAccount is Session.Accounts[0]
+    assert out["from"] == ANA_S and outlook.mail.answer.saved[-1][0] == "" and outlook.mail.answer.SendUsingAccount is Session.Accounts[0]
 
 
 def test_an_account_chosen_before_is_told_as_long_as_it_stays(outlook):
     call("outlook_update_draft", {"id": "d", "from_mailbox": "old@example.com"})
     assert call("outlook_update_draft", {"id": "d", "from_mailbox": "me"})["from"] == OTHER
-    assert call("outlook_update_draft", {"id": "d", "from_mailbox": "Team Support"})["from"] == {**TEAM, "account": "old@example.com"}
+    out = call("outlook_update_draft", {"id": "d", "from_mailbox": "Team Support"})
+    assert (out["from"], out["account"]) == (TEAM, "old@example.com")
     out = call("outlook_update_draft", {"id": "d", "from_mailbox": "ana@example.com"})
-    assert "from" not in out and outlook.new.SendUsingAccount is Session.Accounts[0]
+    assert out["from"] == ANA_S and "account" not in out and outlook.new.SendUsingAccount is Session.Accounts[0]
     assert draft(account="old@example.com")["from"] == OTHER
 
 
@@ -232,7 +232,7 @@ def test_a_forwarded_invitation_is_the_users_own(outlook):
     for who in (None, "me", "ana@example.com", "old@example.com"):
         outlook.mail.answer = Invitation()
         out = call("outlook_forward", {**given, **({"from_mailbox": who} if who else {})})
-        assert out.get("from") == (OTHER if who == "old@example.com" else None)
+        assert out["from"] == (OTHER if who == "old@example.com" else ANA_S)
     outlook.mail.answer = Invitation()
     with pytest.raises(OutlookError, match="choose no sender.*no draft was made"):
         call("outlook_forward", {**given, "from_mailbox": "Team Support"})
@@ -242,7 +242,7 @@ def test_a_forwarded_invitation_is_the_users_own(outlook):
 def test_a_reply_in_a_shared_mailbox_says_whom_it_is_from(outlook):
     """Outlook makes it that mailbox's by itself."""
     assert call("outlook_reply", {"id": "m", "body": "At nine."})["from"] == TEAM
-    assert "from" not in call("outlook_reply", {"id": "m", "body": "At nine.", "from_mailbox": "me"})
+    assert call("outlook_reply", {"id": "m", "body": "At nine.", "from_mailbox": "me"})["from"] == ANA_S
     assert outlook.mail.answer.saved[-1][0] == ""
 
 
@@ -250,9 +250,9 @@ def test_a_reply_to_all_says_that_the_mailbox_gets_it_too(outlook):
     """Outlook leaves it among the recipients, as the message was to it."""
     outlook.mail.answer.Recipients.Add("Ana Ruiz")
     assert "notes" not in call("outlook_reply", {"id": "m", "reply_all": True})
-    outlook.mail.answer.Recipients.Add("Team Support").Type = 2
+    outlook.mail.answer.Recipients.Add("support@example.com").__dict__.update(Type=2, Name="Team Support")
     out = call("outlook_reply", {"id": "m", "reply_all": True})
-    assert out["cc"] == ["Team Support"] and "copy of its own reply" in out["notes"][0]
+    assert out["cc"] == [TEAM] and "copy of its own reply" in out["notes"][0]
     assert "notes" not in call("outlook_reply", {"id": "m", "reply_all": True, "from_mailbox": "me"})
 
 
@@ -267,7 +267,7 @@ def test_a_draft_changes_hands_and_keeps_the_rest(outlook):
     assert out["changed"] == ["from"] and out["from"] == TEAM and "notes" not in out
     assert outlook.new.HTMLBody == "<html><body><p>Old</p></body></html>"
     out = call("outlook_update_draft", {"id": "d", "from_mailbox": "me"})
-    assert out["changed"] == ["from"] and "from" not in out and outlook.new.saved[-1][0] == ""
+    assert out["changed"] == ["from"] and out["from"] == ANA_S and outlook.new.saved[-1][0] == ""
 
 
 @pytest.mark.parametrize("takes", ["refuses", "ignores"])
@@ -281,7 +281,7 @@ def test_a_sender_outlook_does_not_take_is_said(outlook, takes):
         draft(from_mailbox="Team Support")
     with pytest.raises(OutlookError, match=words + ".*no draft was made"):
         call("outlook_forward", {"id": "m", "to": ["ben@example.com"], "from_mailbox": "Team Support"})
-    with pytest.raises(OutlookError, match=words + ".*nothing was changed"):
+    with pytest.raises(OutlookError, match=words + ".*Nothing was changed"):
         call("outlook_update_draft", {"id": "d", "subject": "New", "from_mailbox": "Team Support"})
     assert not outlook.new.saved and not outlook.mail.answer.saved and outlook.new.Subject == "Hours"
 
@@ -293,7 +293,7 @@ def test_capitals_in_an_address_are_no_other_sender(outlook):
 
 def test_an_account_that_does_not_take_leaves_the_draft_as_it_was(outlook, monkeypatch):
     monkeypatch.setattr(win, "set_ref", lambda *a: None)
-    with pytest.raises(OutlookError, match="'old@example.com'.*nothing was changed"):
+    with pytest.raises(OutlookError, match="'old@example.com'.*Nothing was changed"):
         call("outlook_update_draft", {"id": "d", "from_mailbox": "old@example.com"})
 
 
@@ -304,24 +304,24 @@ def test_what_is_sent_for_another_says_that_it_may_come_back(outlook):
     out = call("outlook_send_draft", {"id": "d"})
     assert outlook.new.handed == ["support@example.com"] and out["from"] == TEAM
     assert "may not send for Team Support" in out["note"] and "Undeliverable" in out["note"]
-    for sender, account, told in (("", None, None), ("Ana Ruiz", None, None), ("", Session.Accounts[1], OTHER)):
+    for sender, account, told in (("", None, ANA_S), ("Ana Ruiz", None, ANA_S), ("", Session.Accounts[1], OTHER)):
         outlook.new = Mail(sender)
         outlook.new.SendUsingAccount = account
         outlook.new.Recipients.Add("ben@example.com")
         out = call("outlook_send_draft", {"id": "d"})
-        assert out.get("from") == told and "Undeliverable" not in out["note"]
+        assert out["from"] == told and "Undeliverable" not in out["note"]
 
 
 def test_a_draft_that_is_read_says_whom_it_is_from(outlook):
     outlook.new = Mail("Team Support")
-    assert call("outlook_get_message", {"id": "d"})["from"] == TEAM
+    assert call("outlook_get_message", {"id": "d"})["from"] == READ
     outlook.new = Mail("Somebody gone")
     assert call("outlook_get_message", {"id": "d"})["from"] == {"name": "Somebody gone", "email": None}
     outlook.new = Mail()
     assert call("outlook_get_message", {"id": "d"})["from"] is None
     outlook.new = Mail("Team Support")
     outlook.new.SenderName = "Ana Ruiz"  # as another program may save it
-    assert call("outlook_get_message", {"id": "d"})["from"] == TEAM
+    assert call("outlook_get_message", {"id": "d"})["from"] == READ
 
 
 def test_a_list_of_drafts_for_a_shared_mailbox(outlook):
@@ -332,15 +332,15 @@ def test_a_list_of_drafts_for_a_shared_mailbox(outlook):
     out = call("outlook_create_drafts", {**given, "from_mailbox": "Team Support"})
     assert out["made"] == 1 and out["from"] == TEAM and outlook.new.saved[-1][0] == "support@example.com"
     out = call("outlook_create_drafts", {**given, "from_mailbox": "hidden@example.com"})
-    assert len(out["notes"]) == 1 and out["from"]["email"] == "hidden@example.com"
-    for who, told in (("me", {"name": "Ana", "email": "ana@example.com"}), ("old@example.com", OTHER)):
+    assert len(out["notes"]) == 1 and out["from"] == "hidden@example.com"
+    for who, told in (("me", ANA_S), ("old@example.com", OTHER)):
         assert call("outlook_create_drafts", {**given, "from_mailbox": who, "preview": True})["from"] == told
     out = call("outlook_create_drafts", {**given, "from_mailbox": "me", "account": "old@example.com"})
     assert out["from"] == OTHER and outlook.new.SendUsingAccount is Session.Accounts[1]
     for preview in (True, False):
         with pytest.raises(OutlookError, match="knows no Exchange mailbox 'Tema Support'"):
             call("outlook_create_drafts", {**given, "from_mailbox": "Tema Support", "preview": preview})
-    assert "from" not in call("outlook_create_drafts", given)
+    assert call("outlook_create_drafts", given)["from"] == ANA_S
 
 
 def test_a_mailbox_whose_owner_cant_be_read_has_none(outlook):

@@ -303,8 +303,8 @@ uv sync
 - `outlook_save_message`: رسالة كاملة إلى ملف: ‎.msg (Windows)، أو ‎.eml (Mac)، أو HTML أو نص أو PDF مع أسطر From/To/Subject الخاصة بها
 - `outlook_read_attachment`: مرفق واحد يُقرأ في مكانه، دون حفظ أي شيء
 - `outlook_create_drafts`: دمج المراسلات، مسودة واحدة لكل صف في قائمة أو ملف CSV أو مصنف Excel
-- `outlook_create_draft`، ‏`outlook_reply`، ‏`outlook_forward`: مسودات فقط (وعلى Windows أيضًا: تأخير التسليم `send_at`، وإيصالات القراءة والتسليم، ومستوى الحساسية). إيصال القراءة يُطلب فقط: أما وصوله فيعود إلى Outlook لدى القارئ
-- `outlook_update_draft`: يغيّر مسودة لم تُرسل: الموضوع، والمستلمين، والأهمية، والمرفقات، والنص، ببضع كلمات في كل مرة أو كاملًا
+- `outlook_create_draft`، ‏`outlook_reply`، ‏`outlook_forward`: مسودات فقط (وعلى Windows أيضًا: تأخير التسليم `send_at`، وإيصالات القراءة والتسليم، ومستوى الحساسية). إيصال القراءة يُطلب فقط: أما وصوله فيعود إلى Outlook لدى القارئ. وتعرض الإجابة عنوان كل مستلم في المسودة وممن هي
+- `outlook_update_draft`: يغيّر مسودة لم تُرسل: الموضوع، والمستلمين (القائمة كاملة، أو إضافة شخص واحد أو إزالته)، والأهمية، والمرفقات، والنص، ببضع كلمات في كل مرة أو كاملًا
 - `outlook_send_draft`: يرسل مسودة، فقط مع `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: يحذف مسودة لم تُرسل (إلى العناصر المحذوفة)
 - `outlook_list_events`، ‏`outlook_get_event`: أحداث تقويم في نطاق زمني، وحدث واحد كاملًا، مع ردود الحضور
@@ -319,7 +319,7 @@ uv sync
 - `outlook_find_people`، ‏`outlook_get_person`: المستلمون الأخيرون في Outlook (Windows) ودفتر عناوين المؤسسة وجهات اتصالكم، بمطابقة أي جزء من الاسم أو العنوان (‏`match` للدفاتر الكبيرة)؛ وتذكر كل نتيجة أين وُجدت؛ تفاصيل الشخص (Windows)، وأعضاء المجموعة (على المنصتين)
 - `outlook_resolve_recipient`: ما كتبه المستخدم، محوَّلًا إلى عنوان واحد كما يفعل حقل "إلى": المستلمون الأخيرون أولًا، ثم جهات الاتصال، ثم دفتر العناوين، مع ذكر المصدر الذي أجاب
 - `outlook_list_contacts`، ‏`outlook_get_contact`، ‏`outlook_create_contact`، ‏`outlook_update_contact`، ‏`outlook_delete_contact`: جهات اتصالكم الخاصة
-- `outlook_mark_read`، ‏`outlook_flag_messages`، ‏`outlook_set_categories`، ‏`outlook_move_messages`، ‏`outlook_delete_messages`: حتى 100 رسالة في الاستدعاء، مع إجابة عن كل رسالة
+- `outlook_mark_read`، ‏`outlook_flag_messages`، ‏`outlook_set_categories`، ‏`outlook_move_messages`، ‏`outlook_delete_messages`: حتى 100 رسالة في الاستدعاء، مع إجابة عن كل رسالة. وعند النقل والحذف تذكر أيضًا المجلد الذي جاءت منه كل رسالة، لتمكن إعادتها إليه
 - `outlook_list_categories`، ‏`outlook_create_category`، ‏`outlook_update_category`، ‏`outlook_delete_category`: على Mac تصل إعادة التسمية أو الحذف إلى الرسائل أيضًا؛ وعلى Windows تحتفظ الرسائل بالاسم القديم
 - `outlook_create_folder`، ‏`outlook_rename_folder`، ‏`outlook_delete_folder`: مجلدات البريد التي أنشأتموها؛ ومجلدات Outlook نفسه تُرفض
 - `outlook_get_auto_reply`، ‏`outlook_set_auto_reply` (Mac): الرد التلقائي تشغيلًا أو إيقافًا، والجدول الزمني، والردود داخل المؤسسة وخارجها

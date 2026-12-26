@@ -483,6 +483,7 @@ def test_moving_many_reads_a_big_folder_once():
     out = b.move_messages([str(i) for i in range(1, 41)] + ["99", "500"], "Done")
     assert [r["new_id"] for r in out["results"]] == [str(i) for i in range(1, 41)] + ["99"] and out["results"][-1]["note"] == "already there"
     assert out["failed"][0]["id"] == "500" and asked == ["all ids"] and out["folder"] == "Ben/Done"
+    assert {r.get("from_folder") for r in out["results"]} == {"Ben/Done", None}  # (every folder here has that path); not of the one already there
 
 
 @mac_only
@@ -493,6 +494,7 @@ def test_moving_that_changes_the_ids_finds_the_new_ones():
     assert [r["new_id"] for r in out["results"]] == ["101", "2", "103", "104"] and len(asked) == 7
     out = mover({1: 1, 2: 1}, {1: 101, 2: 102}, asked, arriving=[900]).move_messages(["1", "2"], "Done")
     assert [r["new_id"] for r in out["results"]] == [None, "102"] and "could not be told apart" in out["results"][0]["note"]
+    assert out["from_folder"] == "Ben/Done" and "from_folder" not in out["results"][0]
     out = mover({1: 1, 2: 1, 3: 1}, {1: 101, 2: 102, 3: 103}, asked, meanwhile=[900, 901]).move_messages(["1", "2", "3"], "Done")
     assert [r["new_id"] for r in out["results"]] == ["101", "102", "103"]
     b = mover({1: 1, 2: 1, 3: 1}, {1: 101, 2: 102, 3: 103}, asked, meanwhile=[900, 901], other="Ben")  # as out of "Temporary Items"

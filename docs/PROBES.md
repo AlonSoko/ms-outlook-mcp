@@ -846,3 +846,50 @@ classic Outlook with Exchange Online.
   mailbox. A name that only begins like an entry's resolves to it ("team sup").
 - Not tried: legacy Outlook for Mac, whose dictionary has a `sender` of a message
   that isn't marked read-only. It takes an account that can connect.
+
+## Changing a draft, and undoing a delete (2026-12-26)
+
+Windows, Exchange Online, in the mailboxes of the test tenant and a PST:
+
+- **A change that fails halfway stays in Outlook's memory, and the next one saves
+  it.** With `Recipients` and `Subject` changed and `Attachments.Add` failing on a
+  200 MB file, `GetItemFromID` gives the same item with the changes in it, for as
+  long as something refers to it: a window (`GetInspector` makes one that is never
+  shown), or the traceback of the error. The next `Save` then wrote the other
+  recipient too. `Close(1)` (olDiscard) takes it back once nothing else here has
+  the item, and closes the window; `Display(False)` opens it again.
+- An item that is never saved (a new message whose attachment failed) stays in its
+  hidden window until `Close(1)`.
+- `IsWindowVisible` of the inspector's `IOleWindow` tells a window the user has
+  from a hidden one, minimized too.
+- What the user typed in the window is in the same item, `Saved` False, before
+  they save it. To discard would drop that too. A `Save` by a program saves it
+  with the rest. A new subject shows in the window's `CurrentItem` alone until then,
+  and not even there while the cursor is still in the box; `Saved` is False from the
+  first letter all the same.
+- `Saved` turns False with any one change: the subject, a recipient more or less,
+  the importance, the sender.
+- Setting a recipient's `Type` moves them to another field, with the address they
+  have, and the others keep their place. Removed and added again by name they would
+  be looked up afresh. A `Recipient` taken by its number stays that person when one
+  before it is removed.
+- `Recipients.Add` puts someone there as often as asked: three times the same
+  person are three recipients. One that didn't resolve has `Address` "", and its
+  `AddressEntry` is an error ("The operation failed."). A contact group of the
+  user's own has `Address` "" too, and an entry of type `MAPIPDL`.
+- After `Delete` or `Move` the old id opens nothing. `Move` returns the item, and
+  `Delete` nothing. The search key (0x300B0102) stays the same; a filter on it in
+  Deleted Items finds nothing, and a table sorted by `LastModificationTime` has it
+  in the first rows at once (17 ms). A copy has the same key as its original.
+- **A message deleted in the shared mailbox goes to the user's own Deleted Items**,
+  one deleted in a PST to the PST's.
+
+Legacy Outlook for Mac 16.118, drafts in On My Computer (no account was
+connected, so not tried in one):
+
+- One recipient can be deleted alone (`to_recipients[n].delete()`), and one more
+  added. There is no unsaved state: each change is made at once, so a change that
+  fails halfway can only be told, not taken back.
+- A deleted message keeps its id, and `folder` says where it is.
+- A recipient that Outlook did not resolve has no address in its record. The record
+  of one can be given to `make` as it is, for another field: name and address stay.

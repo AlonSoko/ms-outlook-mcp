@@ -53,6 +53,7 @@ PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-
 # promises only until Outlook closes. This column has the one the item itself
 # gives; a data file has none.
 PR_LONG_ID = "http://schemas.microsoft.com/mapi/proptag/0x66700102"
+PR_SEARCH_KEY = PROPTAG + "300B0102"  # a message keeps it wherever it goes, unlike its id; its copies have it too
 DASL_EMAIL1_SHOWN = PSETID_ADDRESS + "8080001F"
 # What a rule can look for and do, by Outlook's numbers (olConditionType, olRuleActionType).
 RULE_CONDITIONS = dict(enumerate((
@@ -397,6 +398,72 @@ def why_not_attached(me: Process, outlooks: list[Process]) -> str | None:
     if all(o.hung for o in level):
         return NOT_ANSWERING
     return None
+
+
+class Gone:
+    """Messages being deleted, to be found again: Outlook gives each a new id,
+    which it does not tell, and may put it in the Deleted Items of another
+    mailbox (what is deleted in a shared one goes to the user's own). They are
+    known by a key that a message keeps, among those that came there last. A
+    copy has the same key, so what was there before is left out."""
+
+    def __init__(self, backend, count: int):
+        self.b, self.rows = backend, count + 20
+        self.bins: dict[str, tuple[Any, str, set[str]]] = {}  # the folder, its path, what was there before
+        self.keys: list[tuple[str, bytes | None]] = []
+        self._watch(lambda: backend.session().DefaultStore)
+
+    def _watch(self, store) -> None:
+        try:
+            bin_ = self.b._deleted_items(store())
+            if bin_ is not None and bin_.EntryID not in self.bins:
+                self.bins[bin_.EntryID] = bin_, path_of(bin_), {id for id, _ in self._last(bin_)}
+        except Exception:  # noqa: BLE001 - what is deleted there is not found again, and that is said
+            pass
+
+    def _last(self, bin_) -> list[tuple[str, bytes]]:
+        table = bin_.GetTable()
+        table.Columns.RemoveAll()
+        for name in ("EntryID", PR_LONG_ID, PR_SEARCH_KEY):
+            table.Columns.Add(name)
+        table.Sort("[LastModificationTime]", True)
+        return [(bytes(long).hex().upper() if long else short, bytes(key or b"")) for short, long, key in table.GetArray(self.rows) or ()]
+
+    def delete(self, m, id: str) -> dict[str, Any]:
+        came = m.Parent
+        out = {"from_folder": path_of(came)}
+        self._watch(lambda: came.Store)
+        try:
+            key = bytes(m.PropertyAccessor.GetProperty(PR_SEARCH_KEY))
+        except Exception:  # noqa: BLE001 - as above
+            key = None
+        m.Delete()
+        self.keys.append((id, key))
+        return out
+
+    def found(self) -> dict[str, dict[str, Any]]:
+        """The new id of each, and the folder it is in now."""
+        out = {id: {"where": "Deleted Items", "new_id": None} for id, _ in self.keys}
+        left: dict[bytes, list[str]] = {}
+        for id, key in reversed(self.keys):  # the last deleted is the first in the folder
+            if key:
+                left.setdefault(key, []).append(id)
+        for wait in (0, 0.2, 0.4, 0.8):  # at once in the test mailboxes; Exchange may take a moment
+            if not left:
+                break
+            time.sleep(wait)
+            for bin_, where, before in self.bins.values():
+                came: dict[bytes, list[str]] = {}
+                try:
+                    for new, key in self._last(bin_):
+                        if new not in before:
+                            came.setdefault(key, []).append(new)
+                except Exception:  # noqa: BLE001 - not there to read yet
+                    continue
+                for key, new in came.items():
+                    if len(new) == len(left.get(key, ())):  # of two copies, one that is there alone may be either
+                        out |= {id: {"where": where, "new_id": n} for id, n in zip(left.pop(key), new)}
+        return out
 
 
 class WinBackend:
@@ -1079,7 +1146,8 @@ class WinBackend:
         try:
             address = recipient.PropertyAccessor.GetProperty(PR_SMTP_ADDRESS)
         except Exception:  # noqa: BLE001 - not on every recipient
-            address = self._smtp(recipient.AddressEntry, recipient.Address)
+            with contextlib.suppress(Exception):  # one that Outlook didn't find has no entry: an error
+                address = self._smtp(recipient.AddressEntry, recipient.Address)
         return {"name": recipient.Name, "email": address}
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
@@ -1678,24 +1746,98 @@ class WinBackend:
             r = m.Recipients.Add(address)
             r.Type = kind
 
-    def _finish(self, m, attachments: list[str]) -> dict[str, Any]:
+    def _add_more(self, m, people: list[str], kind: int) -> list[str]:
+        """Add people to a draft's own; a note for each who is on it already,
+        and Outlook would put there twice."""
+        from . import FIELDS, already_on, fitting, parse_recipient, person_key
+        there: list[dict[str, Any]] = []
+        fields, notes = [], []
+        for r in m.Recipients:
+            if not r.Resolved:  # given in the same call
+                r.Resolve()
+            if r.Type in (1, 2, 3):
+                there.append(self._person(r))
+                fields.append(FIELDS[r.Type - 1])
+        for text in people:
+            at = next(iter(fitting(text, there, part=False)), None)
+            if at is None:
+                r = m.Recipients.Add(parse_recipient(text)[1])
+                r.Type = kind
+                r.Resolve()
+                person = self._person(r)
+                at = next((i for i, x in enumerate(there) if person_key(x) == person_key(person)), None)
+                if at is None:
+                    there.append(person)
+                    fields.append(FIELDS[kind - 1])
+                    continue
+                r.Delete()
+            notes.append(already_on(there[at], fields[at]))
+        return notes
+
+    def _people_on(self, m) -> dict[str, list[str]]:
+        """Who is in To, Cc and Bcc, with the address Outlook found for each: the
+        name alone does not show that it took another Dana."""
+        from . import FIELDS, as_recipient
+        out: dict[str, list[str]] = {field: [] for field in FIELDS}
+        for r in m.Recipients:
+            if r.Type in (1, 2, 3):
+                person = self._person(r)
+                out[FIELDS[r.Type - 1]].append(as_recipient(person["name"], person["email"]))
+        return out
+
+    def _from_whom(self, m, who: dict[str, Any] | None) -> dict[str, str]:
+        """The `from` of an answer about a draft, `who` being what `_written_for`
+        says; and `account`, where one of the user's other accounts sends it for
+        someone else."""
+        from . import as_recipient
+        if who is None:
+            try:
+                acct = m.SendUsingAccount or self._first_account()
+                who = {"name": str(acct.DisplayName), "email": str(acct.SmtpAddress)}
+            except Exception:  # noqa: BLE001 - Outlook has no account
+                return {}
+        return {"from": as_recipient(who["name"], who["email"]), **({"account": who["account"]} if "account" in who else {})}
+
+    @staticmethod
+    def _save(m, attachments: list[str]) -> list[str]:
+        """Attach, look everyone up, and save. Who was not found."""
         for path in attachments:
             m.Attachments.Add(path)
-        unresolved = []
-        for r in m.Recipients:
-            if not r.Resolved and not r.Resolve():
-                unresolved.append(r.Name)
+        unresolved = [r.Name for r in m.Recipients if not r.Resolved and not r.Resolve()]
         m.Save()
-        out = {"id": m.EntryID, "folder": path_of(m.Parent), "subject": m.Subject,
-               "to": [r.Name for r in m.Recipients if r.Type == 1],
-               "cc": [r.Name for r in m.Recipients if r.Type == 2],
-               "bcc": [r.Name for r in m.Recipients if r.Type == 3],
-               "attachments": m.Attachments.Count, "sent": False, **self._send_options(m)}
-        if sender := self._written_for(m):
-            out["from"] = sender
+        return unresolved
+
+    def _saved(self, m, unresolved: list[str]) -> dict[str, Any]:
+        """The answer about a draft that was just saved. An error now would read as
+        if it was not, and the same call again would make another."""
+        out = {"id": m.EntryID, "sent": False}
+        try:
+            out |= {"folder": path_of(m.Parent), "subject": m.Subject, **self._from_whom(m, self._written_for(m)),
+                    **self._people_on(m), "attachments": m.Attachments.Count, **self._send_options(m)}
+        except Exception as exc:  # noqa: BLE001 - told
+            out["note"] = f"The draft is saved, but Outlook did not tell what is in it ({unexpected(exc)}). Read it with outlook_get_message."
         if unresolved:
             out["unresolved"] = unresolved
         return out
+
+    def _finish(self, m, attachments: list[str]) -> dict[str, Any]:
+        return self._saved(m, self._save(m, attachments))
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _new(m):
+        """A new message that fails on the way is dropped: Outlook would keep it,
+        never saved, in a window that nobody sees. The text of a forwarded
+        invitation has it saved before the rest: that one goes to Deleted Items."""
+        try:
+            yield
+        except Exception:
+            with contextlib.suppress(Exception):
+                m.Close(1)  # olDiscard
+            with contextlib.suppress(Exception):
+                if m.EntryID:
+                    m.Delete()
+            raise
 
     NO_DATE = dt.datetime(4501, 1, 1)  # Outlook's "none" for a date
     SENSITIVITY = ("normal", "personal", "private", "confidential")
@@ -1947,15 +2089,18 @@ class WinBackend:
         raise OutlookError(f"Outlook knows no Exchange mailbox {who!r}, or more than one. Give its address "
                            "(outlook_find_people lists who matches). Nothing was made or changed.")
 
-    def writes_for(self, who: str, account: str | None) -> dict[str, Any]:
+    def writes_for(self, who: str | None, account: str | None) -> dict[str, Any]:
         """Whom drafts would be from, before any is made."""
-        acct, address, note = self._sender(who)
+        from . import as_recipient
+        acct, address, note = self._sender(who or "me")
         if acct is None and not address:
             acct = self._account(account) if account else self._first_account()
+            if acct is None:
+                return {}
         name, address = (acct.DisplayName, acct.SmtpAddress) if acct is not None else (self._mailbox(address) or (address, address))
-        return {"from": {"name": name, "email": address}, **({"notes": [note]} if note else {})}
+        return {"from": as_recipient(name, address), **({"notes": [note]} if note else {})}
 
-    def _write_for(self, m, sender: tuple[Any, str, str | None], left: str = "no draft was made") -> None:
+    def _write_for(self, m, sender: tuple[Any, str, str | None], left: str = "; no draft was made") -> None:
         """Make a draft one from whom `_sender` found."""
         acct, address, _ = sender
         if acct is not None:
@@ -1966,10 +2111,10 @@ class WinBackend:
             m.SentOnBehalfOfName = address
             now = m.SentOnBehalfOfName or ""
         except Exception as exc:  # noqa: BLE001 - a forwarded invitation, again
-            raise OutlookError(f"Outlook lets programs choose no sender for this message ({reason(exc)}); {left}. "
+            raise OutlookError(f"Outlook lets programs choose no sender for this message ({reason(exc)}){left}. "
                                "Leave out `from_mailbox`, and the user can choose it in Outlook, under From.") from exc
         if now.casefold() != address.casefold():
-            raise OutlookError(f"Outlook did not take {address!r} as the sender; {left}.")
+            raise OutlookError(f"Outlook did not take {address!r} as the sender{left}.")
 
     def _written_for(self, m) -> dict[str, Any] | None:
         """Whom an unsent message is from, unless that is the user, through the
@@ -2004,7 +2149,7 @@ class WinBackend:
         return out
 
     @staticmethod
-    def _send_from(m, acct, left: str = "no draft was made") -> None:
+    def _send_from(m, acct, left: str = "; no draft was made") -> None:
         """Set the account a message goes out from, and check that it took:
         a plain property put is ignored without an error."""
         same, why = False, ""
@@ -2016,84 +2161,87 @@ class WinBackend:
         except Exception as exc:  # noqa: BLE001 - Outlook's own words, below
             why = f" ({reason(exc)})"
         if not same:
-            raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}; {left}.")
+            raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}{left}.")
 
     def create_draft(self, p) -> dict[str, Any]:
         from . import add_below, body_of, insert_html_on_top, text_to_html, with_body
         sender = self._sender(p.from_mailbox) if p.from_mailbox else None
         m = self.app().CreateItem(0)
-        if p.account:
-            self._send_from(m, self._account(p.account))
-        if sender:
-            self._write_for(m, sender)
-        m.Subject = p.subject
-        body = p.body if p.body_format == "html" else text_to_html(p.body)
-        whole = p.body_format == "html" and "<body" in body.lower()  # a document of the caller's own
-        notes: list[str] = []
-        sig = ""
-        done = False
-        if p.signature and p.signature.casefold() == "default":
-            acct = (sender and sender[0]) or (self._account(p.account) if p.account else self._first_account())
-            sig, notes = self._default_signature(m, acct, reply=False)
-            if sig is None:  # Outlook added its own, in its template: our text goes above it
-                m.HTMLBody = insert_html_on_top(m.HTMLBody, body_of(body))
-                done = True
-        elif p.signature:
-            sig, notes = self._named_signature(p.signature)
-        if not done:
-            if whole:
-                m.HTMLBody = add_below(body, sig) if sig else body
-            else:
-                m.HTMLBody = with_body(self._template(m), body + (sig or ""))
-        m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
-        self._add_recipients(m, p.to, 1)
-        self._add_recipients(m, p.cc, 2)
-        self._add_recipients(m, p.bcc, 3)
-        self._options(m, p)
-        out = self._finish(m, p.attachments)
-        if sender and sender[2]:
-            notes = [*notes, sender[2]]
-        if notes:
-            out["notes"] = notes
-        return out
+        with self._new(m):
+            if p.account:
+                self._send_from(m, self._account(p.account))
+            if sender:
+                self._write_for(m, sender)
+            m.Subject = p.subject
+            body = p.body if p.body_format == "html" else text_to_html(p.body)
+            whole = p.body_format == "html" and "<body" in body.lower()  # a document of the caller's own
+            notes: list[str] = []
+            sig = ""
+            done = False
+            if p.signature and p.signature.casefold() == "default":
+                acct = (sender and sender[0]) or (self._account(p.account) if p.account else self._first_account())
+                sig, notes = self._default_signature(m, acct, reply=False)
+                if sig is None:  # Outlook added its own, in its template: our text goes above it
+                    m.HTMLBody = insert_html_on_top(m.HTMLBody, body_of(body))
+                    done = True
+            elif p.signature:
+                sig, notes = self._named_signature(p.signature)
+            if not done:
+                if whole:
+                    m.HTMLBody = add_below(body, sig) if sig else body
+                else:
+                    m.HTMLBody = with_body(self._template(m), body + (sig or ""))
+            m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
+            self._add_recipients(m, p.to, 1)
+            self._add_recipients(m, p.cc, 2)
+            self._add_recipients(m, p.bcc, 3)
+            self._options(m, p)
+            out = self._finish(m, p.attachments)
+            if sender and sender[2]:
+                notes = [*notes, sender[2]]
+            if notes:
+                out["notes"] = notes
+            return out
 
     def respond(self, p, how: str, to: list[str]) -> dict[str, Any]:
-        from . import _image_sources, insert_html_on_top, text_to_html
+        from . import _image_sources, insert_html_on_top, person_key, text_to_html
         m = self._item(p.id)
         if not str(m.MessageClass).startswith("IPM.Note") and not str(m.MessageClass).startswith("IPM.Schedule"):
             raise OutlookError(f"Only messages can be replied to or forwarded, not {m.MessageClass}.")
         sender = self._sender(p.from_mailbox) if p.from_mailbox else None
         r = {"reply": m.Reply, "reply_all": m.ReplyAll, "forward": m.Forward}[how]()
-        if sender:
-            self._write_for(r, sender)
-        if to:
-            self._add_recipients(r, to, 1)
-        cc = getattr(p, "cc", None)
-        if cc:
-            self._add_recipients(r, cc, 2)
-        fragment = (p.body if p.body_format == "html" else text_to_html(p.body)) if p.body else ""
-        notes: list[str] = []
-        if p.signature and p.signature.casefold() == "default":  # Outlook puts its own above the quote
-            sig, notes = self._default_signature(r, (sender and sender[0]) or self._account_of(m), reply=True)
-            fragment += sig or ""
-        elif p.signature:
-            sig, notes = self._named_signature(p.signature)
-            fragment += sig
-        html = self._html(r)
-        if fragment and html is None:
-            self._write_above(r, fragment)
-            if _image_sources(fragment):
-                notes.append("Outlook keeps no linked pictures in a forwarded invitation: those in `body` are not in the draft.")
-        elif fragment:
-            r.HTMLBody = insert_html_on_top(html, fragment)
-        out = self._finish(r, p.attachments)
-        if sender and sender[2]:
-            notes = [*notes, sender[2]]
-        if how == "reply_all" and (its := out.get("from")) and {its["name"], its["email"]} & {*out["to"], *out["cc"]}:
-            notes = [*notes, f"{its['name']} is among the recipients too, as Outlook keeps it there, so it gets a copy of its own reply."]
-        if notes:
-            out["notes"] = notes
-        return out
+        with self._new(r):
+            if sender:
+                self._write_for(r, sender)
+            if to:
+                self._add_recipients(r, to, 1)
+            cc = getattr(p, "cc", None)
+            if cc:
+                self._add_recipients(r, cc, 2)
+            fragment = (p.body if p.body_format == "html" else text_to_html(p.body)) if p.body else ""
+            notes: list[str] = []
+            if p.signature and p.signature.casefold() == "default":  # Outlook puts its own above the quote
+                sig, notes = self._default_signature(r, (sender and sender[0]) or self._account_of(m), reply=True)
+                fragment += sig or ""
+            elif p.signature:
+                sig, notes = self._named_signature(p.signature)
+                fragment += sig
+            html = self._html(r)
+            if fragment and html is None:
+                self._write_above(r, fragment)
+                if _image_sources(fragment):
+                    notes.append("Outlook keeps no linked pictures in a forwarded invitation: those in `body` are not in the draft.")
+            elif fragment:
+                r.HTMLBody = insert_html_on_top(html, fragment)
+            out = self._finish(r, p.attachments)
+            if sender and sender[2]:
+                notes = [*notes, sender[2]]
+            if how == "reply_all" and (its := self._written_for(r)) and (its["email"] or its["name"]).casefold() in {
+                    person_key(self._person(x)) for x in r.Recipients}:
+                notes = [*notes, f"{its['name']} is among the recipients too, as Outlook keeps it there, so it gets a copy of its own reply."]
+            if notes:
+                out["notes"] = notes
+            return out
 
     def _draft(self, id: str):
         m = self._item(id)
@@ -2103,7 +2251,56 @@ class WinBackend:
         return m
 
     def update_draft(self, p) -> dict[str, Any]:
-        from . import edit_html_text, rewrite, text_to_html, topic, with_body
+        begun: list[bool] = []  # once the draft is being changed: whether all of it was saved before
+        try:
+            return self._change_draft(p, begun)
+        except Exception as exc:
+            if not begun:
+                raise
+            why = str(exc) if isinstance(exc, OutlookError) else unexpected(exc)
+        # Out here the error is gone, and with it what still referred to the draft.
+        raise OutlookError(f"{why.rstrip().rstrip('.')}. {self._take_back(p.id, begun[0])}")
+
+    def _take_back(self, id: str, was_saved: bool) -> str:
+        """Undo a change that failed halfway, and say so. Outlook keeps an item
+        with its unsaved changes as long as a window or anything here refers to
+        it, and the next change would save these too."""
+        import gc
+        try:
+            m = self._item(id)
+            if not m.Saved:
+                if not was_saved:  # to drop ours is to drop theirs
+                    return ("The draft had changes the user had not saved, so what was changed of it before that is not taken back: "
+                            "it is in Outlook's window, not saved. Have the user look at the draft there first.")
+                seen = self._in_sight(m.EntryID)
+                m.Close(1)  # olDiscard; the window too
+                m = None
+                gc.collect()
+                m = self._item(id)
+                if seen:
+                    m.Display(False)
+            if m.Saved:
+                return "Nothing was changed."
+        except Exception:  # noqa: BLE001 - said below
+            pass
+        return "The draft may be changed in part, not saved: have the user look at it in Outlook before anything else is done with it."
+
+    def _in_sight(self, id: str) -> bool:
+        """Whether an item is open in a window the user has: Outlook makes one
+        that is never shown for a program that writes."""
+        import pythoncom
+        import win32gui
+        for window in self.app().Inspectors:
+            try:
+                if window.CurrentItem.EntryID == id and win32gui.IsWindowVisible(
+                        window._oleobj_.QueryInterface(pythoncom.IID_IOleWindow).GetWindow()):
+                    return True
+            except Exception:  # noqa: BLE001 - one that is closing
+                continue
+        return False
+
+    def _change_draft(self, p, begun: list[bool]) -> dict[str, Any]:
+        from . import FIELDS, edit_html_text, moves, on_draft, rewrite, text_to_html, topic, with_body
         m = self._draft(p.id)
         document = self._html(m) if p.edits or p.body is not None else ""
         if document is None:
@@ -2118,6 +2315,9 @@ class WinBackend:
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(str(a.FileName)) for a in m.Attachments) or "none") + ".")
         sender = self._sender(p.from_mailbox) if p.from_mailbox else None
+        people = [self._person(r) for r in m.Recipients] if p.remove_recipients else []
+        off = sorted({n for who in p.remove_recipients for n in on_draft(who, people)})
+        moved, add = moves(p, [people[n] for n in off])
         if p.edits:  # first, so a failed edit leaves the draft untouched
             html, counts = edit_html_text(document, p.edits, notes)
         if p.body is not None:
@@ -2134,22 +2334,32 @@ class WinBackend:
                 subject = (m.Subject or "").strip()
                 reply = reply or topic(subject) != subject
                 new, kept, note = rewrite(document, new, self._signatures_html, reply)
-        if sender:  # refused for a forwarded invitation, so before the rest
-            self._write_for(m, sender, "nothing was changed")
+        begun.append(bool(getattr(m, "Saved", True)))  # from here on, what fails is taken back
+        if sender:
+            self._write_for(m, sender, "")
             changed.append("from")
             notes += filter(None, [sender[2]])
         if p.subject is not None:
             m.Subject = p.subject
             changed.append("subject")
-        for field, kind in (("to", 1), ("cc", 2), ("bcc", 3)):
-            people = getattr(p, field)
-            if people is None:
-                continue
-            for i in range(m.Recipients.Count, 0, -1):
-                if m.Recipients.Item(i).Type == kind:
-                    m.Recipients.Remove(i)
-            self._add_recipients(m, people, kind)
-            changed.append(field)
+        gone = [m.Recipients.Item(n + 1) for n in off]
+        other = {FIELDS[r.Type - 1] for r in gone} | set(moved.values())
+        for i, field in moved.items():  # which leaves everyone in their place
+            gone[i].Type = FIELDS.index(field) + 1
+        for i in range(len(off) - 1, -1, -1):  # from the end, for the same
+            if i not in moved:
+                m.Recipients.Remove(off[i] + 1)
+        for kind, field in enumerate(FIELDS, 1):
+            people, more = getattr(p, field), add[field]
+            if people is not None:
+                for i in range(m.Recipients.Count, 0, -1):
+                    if m.Recipients.Item(i).Type == kind:
+                        m.Recipients.Remove(i)
+                self._add_recipients(m, people, kind)
+            there = self._add_more(m, more, kind) if more else []
+            notes += there
+            if people is not None or len(there) < len(more) or field in other:
+                changed.append(field)
         if p.importance:
             m.Importance = {"low": 0, "normal": 1, "high": 2}[p.importance]
             changed.append("importance")
@@ -2167,7 +2377,9 @@ class WinBackend:
                     break
         if p.remove_attachments or p.attach:
             changed.append("attachments")
-        out = self._finish(m, p.attach)
+        unresolved = self._save(m, p.attach)
+        begun.clear()  # it is saved, so nothing is taken back
+        out = self._saved(m, unresolved)
         out["changed"] = changed
         if kept:
             out["kept"] = kept
@@ -2186,11 +2398,8 @@ class WinBackend:
         if bad:
             raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad)
                                + "; nothing was sent. Fix the addresses in the draft first.")
-        out = {"sent": True, "subject": m.Subject, "to": [r.Name for r in people if r.Type == 1],
-               "cc": [r.Name for r in people if r.Type == 2], "bcc": [r.Name for r in people if r.Type == 3]}
-        out.update(self._send_options(m))
-        if sender := self._written_for(m):
-            out["from"] = sender
+        sender = self._written_for(m)
+        out = {"sent": True, "subject": m.Subject, **self._from_whom(m, sender), **self._people_on(m), **self._send_options(m)}
         self._settle(m)
         m.Send()
         out["note"] = "Handed to Outlook; it leaves the Outbox at the next send/receive."
@@ -2214,9 +2423,11 @@ class WinBackend:
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
         self._not_deleted(m)
-        subject = m.Subject
-        m.Delete()
-        return {"discarded": True, "subject": subject, "where": "Deleted Items"}
+        from . import NOT_FOUND_AGAIN
+        subject, gone = m.Subject, Gone(self, 1)
+        came = gone.delete(m, id)
+        out = {"discarded": True, "subject": subject, **came, **gone.found()[id]}
+        return out if out["new_id"] else {**out, "note": NOT_FOUND_AGAIN}
 
     # -- calendar ---------------------------------------------------------
     def _calendar(self, calendar: str | None, owner: str | None):
@@ -3865,18 +4076,18 @@ class WinBackend:
         return f
 
     def move_messages(self, ids, folder) -> dict[str, Any]:
-        from . import each
+        from . import each, told_once
         dest = self._mail_folder(folder)
 
         def work(i):
             m = self._mail(i)
             if m.Parent.EntryID == dest.EntryID:
                 return {"new_id": i, "note": "already there"}
-            moved = m.Move(dest)
-            return {"new_id": moved.EntryID}
+            came = path_of(m.Parent)
+            return {"new_id": m.Move(dest).EntryID, "from_folder": came}
         out = each(ids, work)
         out["folder"] = path_of(dest)
-        return out
+        return told_once(out, "from_folder")
 
     def _deleted_items(self, store):
         try:
@@ -3909,14 +4120,20 @@ class WinBackend:
                                "which is left to you in Outlook.")
 
     def delete_messages(self, ids) -> dict[str, Any]:
-        from . import each
+        from . import NOT_FOUND_AGAIN, each, told_once
+        gone = Gone(self, len(ids))
 
         def work(i):
             m = self._mail(i)
             self._not_deleted(m)
-            m.Delete()
-            return {"where": "Deleted Items"}
-        return each(ids, work)
+            return gone.delete(m, i)
+        out = each(ids, work)
+        found = gone.found()
+        for r in out["results"]:
+            r |= found[r["id"]]
+        if any(r["new_id"] is None for r in out["results"]):
+            out["note"] = NOT_FOUND_AGAIN
+        return told_once(out, "from_folder", "where")
 
     def list_categories(self) -> dict[str, Any]:
         from ..tools import COLORS

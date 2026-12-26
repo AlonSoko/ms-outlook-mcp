@@ -301,8 +301,8 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_save_message`: eine ganze Nachricht in eine Datei: .msg (Windows), .eml (Mac) oder HTML, Text oder PDF mit den Zeilen Von/An/Betreff
 - `outlook_read_attachment`: einen Anhang direkt lesen, ohne etwas zu speichern
 - `outlook_create_drafts`: Seriendruck, ein Entwurf pro Zeile einer Liste, CSV-Datei oder Excel-Arbeitsmappe
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: nur Entwürfe (unter Windows außerdem: verzögerte Zustellung `send_at`, Lese- und Übermittlungsbestätigungen, Vertraulichkeit). Eine Lesebestätigung wird nur angefordert: Ob eine zurückkommt, entscheidet das Outlook des Empfängers
-- `outlook_update_draft`: ändert einen nicht gesendeten Entwurf: Betreff, Empfänger, Wichtigkeit, Anhänge und den Text, wenige Wörter auf einmal oder komplett
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: nur Entwürfe (unter Windows außerdem: verzögerte Zustellung `send_at`, Lese- und Übermittlungsbestätigungen, Vertraulichkeit). Eine Lesebestätigung wird nur angefordert: Ob eine zurückkommt, entscheidet das Outlook des Empfängers. Die Antwort zeigt die Adresse aller Empfänger des Entwurfs und von wem er ist
+- `outlook_update_draft`: ändert einen nicht gesendeten Entwurf: Betreff, Empfänger (die ganze Liste, oder eine Person dazu oder weg), Wichtigkeit, Anhänge und den Text, wenige Wörter auf einmal oder komplett
 - `outlook_send_draft`: sendet einen Entwurf, nur mit `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: löscht einen nicht gesendeten Entwurf (nach Gelöschte Elemente)
 - `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer
@@ -317,7 +317,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_find_people`, `outlook_get_person`: die zuletzt verwendeten Empfänger von Outlook (Windows), das Adressbuch der Organisation und Ihre Kontakte, mit Treffern auf jeden Teil eines Namens oder einer Adresse (`match` für große Adressbücher); jedes Ergebnis nennt seine Quelle; die Details einer Person (Windows), die Mitglieder einer Gruppe (beide)
 - `outlook_resolve_recipient`: das Eingegebene als eine Adresse, wie im Feld „An“: zuerst die zuletzt verwendeten Empfänger, dann die Kontakte, dann das Adressbuch, mit der Angabe, welche Quelle geantwortet hat
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: Ihre eigenen Kontakte
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: bis zu 100 Nachrichten pro Aufruf, Antwort für jede Nachricht einzeln
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: bis zu 100 Nachrichten pro Aufruf, Antwort für jede Nachricht einzeln. Beim Verschieben und Löschen steht auch dabei, aus welchem Ordner jede kam, damit sie zurückgelegt werden kann
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: auf dem Mac wirkt sich ein Umbenennen oder Löschen auch auf die Nachrichten aus; unter Windows behalten die Nachrichten den alten Namen
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: selbst angelegte E-Mail-Ordner; die eigenen Ordner von Outlook werden abgelehnt
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): Abwesenheitsnotiz ein oder aus, Zeitplan, Antworten innerhalb und außerhalb der Organisation

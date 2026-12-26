@@ -439,7 +439,7 @@ Sensitivity = Literal["normal", "personal", "private", "confidential"]
 
 FROM_HELP = ("Whom the message is from, when not the user: a shared mailbox, or a person or group the user may send for "
              "(an address, or a name in the address book), or another of the user's accounts. \"me\": the user, through the "
-             "account the draft has. `from` in the answer says whom it is from, unless that is the user's default account. "
+             "account the draft has. `from` in the answer says whom it is from. "
              "Whether the user may send for someone, only Exchange knows, once it is sent. Windows only.")
 
 
@@ -508,7 +508,9 @@ class CreateDraft(SendOptions):
 def create_draft(p: CreateDraft) -> dict[str, Any]:
     """Write a new message and save it in Drafts. Nothing is sent: the user can
     open it in Outlook, or outlook_send_draft sends it if sending is allowed.
-    Recipients Outlook cannot resolve are listed in `unresolved`."""
+    Recipients Outlook cannot resolve are listed in `unresolved`; for the others
+    the answer gives the address it found, and `from` is whom the message goes
+    out from: check that they are the people the user means."""
     _check_files(p.attachments)
     _check_options(p)
     return be.backend().create_draft(p)
@@ -612,8 +614,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     if commas:
         out["taken_as_one_person"] = commas
         out["taken_as_one_person_note"] = "A comma in a name does not separate people. If these are several, use ';'."
-    if p.from_mailbox:
-        out |= be.backend().writes_for(p.from_mailbox, p.account)
+    out |= be.backend().writes_for(p.from_mailbox, p.account)
     if p.preview:
         out["preview"] = [{k: d[k] for k in ("row", "to", "subject", "body")} for d in drafts[:3]]
         out["note"] = "Nothing was made. Call again without preview to make the drafts."
@@ -628,7 +629,9 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
                              delivery_receipt=p.delivery_receipt, sensitivity=p.sensitivity, from_mailbox=p.from_mailbox)
         try:
             r = be.backend().create_draft(params)
-            made.append({"row": d["row"], "id": r["id"], "to": d["to"], "subject": d["subject"],
+            if p.cc and r.get("cc"):  # the same in all of them
+                out["cc"] = r["cc"]
+            made.append({"row": d["row"], "id": r["id"], "to": r.get("to", d["to"]), "subject": d["subject"],
                          **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
             notes += [n for n in r.get("notes", []) if n not in notes]  # such as "no signature was added"
         except Exception as exc:  # noqa: BLE001 - one row's error, Outlook's own too; go on
@@ -697,6 +700,10 @@ class UpdateDraft(SendOptions):
     to: People | None = Field(None, description="The new list of To recipients, replacing the old one. Left out: unchanged.")
     cc: People | None = Field(None, description="The new Cc list, replacing the old one.")
     bcc: People | None = Field(None, description="The new Bcc list, replacing the old one.")
+    add_to: People = Field(default_factory=list, description="People to add to those in To, who stay.")
+    add_cc: People = Field(default_factory=list, description="People to add to those in Cc.")
+    add_bcc: People = Field(default_factory=list, description="People to add to those in Bcc.")
+    remove_recipients: People = Field(default_factory=list, description="People to take off, whether in To, Cc or Bcc: an address, or as much of the name as only one of them has. To move someone, add them too, by the same words: `remove_recipients` [\"Ben\"] with `add_cc` [\"Ben\"].")
     importance: Literal["low", "normal", "high"] | None = None
     body: str | None = Field(None, description="A new text in place of the user's own. The signature and the quoted original below it stay, and `kept` in the answer names them: leave both out of `body`. To change a few words, use `edits` instead.")
     whole: bool = Field(False, description="With `body`: replace everything, the signature and the quoted original too.")
@@ -712,8 +719,10 @@ def update_draft(p: UpdateDraft) -> dict[str, Any]:
     """Change an unsent draft (a new message, a reply or a forward): subject,
     recipients, importance, attachments, and the body, either a few words with
     `edits` or the user's whole text with `body`. What is left out stays as it
-    is. Nothing is sent. The text of a forwarded invitation can't be changed on
-    Windows: discard the draft and forward the invitation again. Refused for anything that is not an unsent draft."""
+    is. One person more or less: `add_cc` (`add_to`, `add_bcc`) and
+    `remove_recipients`, without the whole list. Nothing is sent. The text of a
+    forwarded invitation can't be changed on Windows: discard the draft and
+    forward the invitation again. Refused for anything that is not an unsent draft."""
     from ..errors import OutlookError
     if p.body is not None and p.edits:
         raise OutlookError("Give either `body` (a new text) or `edits` (changes in the one there), not both.")
@@ -722,12 +731,15 @@ def update_draft(p: UpdateDraft) -> dict[str, Any]:
     for e in p.edits:
         if not e.find.strip():
             raise OutlookError("An edit's `find` is empty.")
+    for field in ("to", "cc", "bcc"):
+        if getattr(p, field) is not None and getattr(p, f"add_{field}"):
+            raise OutlookError(f"Give either `{field}` (the whole list) or `add_{field}` (more people), not both.")
     if not any([p.subject is not None, p.to is not None, p.cc is not None, p.bcc is not None,
-                p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments,
+                p.add_to, p.add_cc, p.add_bcc, p.remove_recipients, p.importance, p.body is not None, p.edits, p.attach, p.remove_attachments,
                 p.send_at, p.read_receipt is not None, p.delivery_receipt is not None,
                 p.sensitivity, p.cancel_delay, p.from_mailbox]):
         raise OutlookError("Nothing to change: give at least one of subject, to, cc, bcc, "
-                           "importance, body, edits, attach, remove_attachments, send_at, "
+                           "add_to, add_cc, add_bcc, remove_recipients, importance, body, edits, attach, remove_attachments, send_at, "
                            "cancel_delay, read_receipt, delivery_receipt, sensitivity or from_mailbox.")
     if p.send_at and p.cancel_delay:
         raise OutlookError("Give either `send_at` or `cancel_delay`, not both.")
@@ -755,8 +767,9 @@ def send_draft(p: DraftId) -> dict[str, Any]:
 
 @tool("outlook_discard_draft", DraftId, read_only=False)
 def discard_draft(p: DraftId) -> dict[str, Any]:
-    """Delete an unsent draft (it goes to Deleted Items). Refused for anything
-    that is not an unsent draft."""
+    """Delete an unsent draft (it goes to Deleted Items; `new_id` and
+    `from_folder` are for putting it back). Refused for anything that is not an
+    unsent draft."""
     return be.backend().discard_draft(p.id)
 
 
@@ -1807,9 +1820,10 @@ class MoveMessages(Params):
 @tool("outlook_move_messages", MoveMessages, read_only=False)
 def move_messages(p: MoveMessages) -> dict[str, Any]:
     """Move messages to another mail folder. Moving gives a message a new id: the
-    answer pairs each old id with its new one. More than 10 messages at once
-    (unless the server sets another number) need the user's agreement: run it
-    with dry_run first, show the user the list, then pass confirmed_count."""
+    answer pairs each old id with its new one, and says which folder they came
+    from (`from_folder`, once when it is the same for all). More than 10 messages
+    at once (unless the server sets another number) need the user's agreement: run
+    it with dry_run first, show the user the list, then pass confirmed_count."""
     ids = _unique(p.ids)
     if p.dry_run:
         return {**_preview(ids, f"move to {p.folder}"), "folder": p.folder}
@@ -1825,8 +1839,10 @@ class DeleteMessages(Params):
 
 @tool("outlook_delete_messages", DeleteMessages, read_only=False)
 def delete_messages(p: DeleteMessages) -> dict[str, Any]:
-    """Move messages to Deleted Items. Messages already there are refused:
-    deleting them would be permanent, which is left to the user in Outlook.
+    """Move messages to Deleted Items. The answer gives each its new id and the
+    folder it came from (`from_folder`, once when it is the same for all): to
+    put them back, outlook_move_messages with these. Messages already there are
+    refused: deleting them would be permanent, which is left to the user in Outlook.
     More than 10 messages at once (unless the server sets another number) need
     the user's agreement: run it with dry_run first, show the user the list,
     then pass confirmed_count."""

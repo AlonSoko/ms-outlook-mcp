@@ -301,8 +301,8 @@ Outlook защищает управление собой через скрипт
 - `outlook_save_message`: всё сообщение в файл: .msg (Windows), .eml (Mac) либо HTML, текст или PDF со строками From/To/Subject
 - `outlook_read_attachment`: одно вложение, прочитанное на месте, без сохранения
 - `outlook_create_drafts`: слияние, по одному черновику на строку списка, CSV-файла или книги Excel
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: только черновики (в Windows также: отложенная доставка `send_at`, уведомления о прочтении и доставке, уровень конфиденциальности). Уведомление о прочтении только запрашивается: придёт ли оно, решает Outlook получателя
-- `outlook_update_draft`: изменяет неотправленный черновик: тему, получателей, важность, вложения и текст — по нескольку слов или целиком
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: только черновики (в Windows также: отложенная доставка `send_at`, уведомления о прочтении и доставке, уровень конфиденциальности). Уведомление о прочтении только запрашивается: придёт ли оно, решает Outlook получателя. В ответе показаны адреса всех получателей черновика и от кого он
+- `outlook_update_draft`: изменяет неотправленный черновик: тему, получателей (весь список или одного человека: добавить или убрать), важность, вложения и текст — по нескольку слов или целиком
 - `outlook_send_draft`: отправляет черновик, только при `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: удаляет неотправленный черновик (в «Удаленные»)
 - `outlook_list_events`, `outlook_get_event`: события календаря за период и одно событие целиком, с ответами участников
@@ -317,7 +317,7 @@ Outlook защищает управление собой через скрипт
 - `outlook_find_people`, `outlook_get_person`: недавние получатели Outlook (Windows), адресная книга организации и ваши контакты, с поиском по любой части имени или адреса (`match` для больших адресных книг); у каждого результата указано, где он найден; сведения о человеке (Windows), участники группы (обе платформы)
 - `outlook_resolve_recipient`: введённое пользователем, сведённое к одному адресу, как в поле «Кому»: сначала недавние получатели, затем контакты, затем адресная книга, с указанием, какой источник ответил
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: ваши собственные контакты
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: до 100 сообщений за вызов, с ответом по каждому сообщению
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: до 100 сообщений за вызов, с ответом по каждому сообщению. При перемещении и удалении сообщается и папка, откуда взято каждое, чтобы его можно было вернуть
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: на Mac переименование или удаление затрагивает и сообщения; в Windows у сообщений остаётся старое имя
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: почтовые папки, созданные вами; собственные папки Outlook трогать нельзя
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): автоответ — включение и выключение, расписание, ответы внутри организации и вне её

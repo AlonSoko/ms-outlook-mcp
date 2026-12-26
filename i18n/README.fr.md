@@ -301,8 +301,8 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_save_message` : un message complet vers un fichier : .msg (Windows), .eml (Mac), ou HTML, texte ou PDF avec ses lignes De/À/Objet
 - `outlook_read_attachment` : une pièce jointe lue sur place, sans rien enregistrer
 - `outlook_create_drafts` : publipostage, un brouillon par ligne d'une liste, d'un fichier CSV ou d'un classeur Excel
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward` : brouillons uniquement (sous Windows aussi : remise différée `send_at`, accusés de lecture et de remise, confidentialité). Un accusé de lecture n'est que demandé : qu'il revienne ou non dépend de l'Outlook du destinataire
-- `outlook_update_draft` : modifie un brouillon non envoyé : objet, destinataires, importance, pièces jointes, et le corps, quelques mots à la fois ou en entier
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward` : brouillons uniquement (sous Windows aussi : remise différée `send_at`, accusés de lecture et de remise, confidentialité). Un accusé de lecture n'est que demandé : qu'il revienne ou non dépend de l'Outlook du destinataire. La réponse montre l'adresse de chaque destinataire du brouillon et de qui il vient
+- `outlook_update_draft` : modifie un brouillon non envoyé : objet, destinataires (toute la liste, ou une personne en plus ou en moins), importance, pièces jointes, et le corps, quelques mots à la fois ou en entier
 - `outlook_send_draft` : envoie un brouillon, uniquement avec `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft` : supprime un brouillon non envoyé (vers Éléments supprimés)
 - `outlook_list_events`, `outlook_get_event` : les événements d'un calendrier sur une période et un événement complet, avec les réponses des participants
@@ -317,7 +317,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_find_people`, `outlook_get_person` : les destinataires récents d'Outlook (Windows), le carnet d'adresses de l'organisation et vos contacts, sur n'importe quelle partie d'un nom ou d'une adresse (`match` pour les grands carnets) ; chaque résultat indique où il a été trouvé ; les coordonnées d'une personne (Windows), les membres d'un groupe (les deux)
 - `outlook_resolve_recipient` : ce que l'utilisateur a saisi, ramené à une seule adresse comme le fait le champ À : d'abord les destinataires récents, puis les contacts, puis le carnet d'adresses, en indiquant lequel a répondu
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact` : vos propres contacts
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages` : jusqu'à 100 messages par appel, avec une réponse par message
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages` : jusqu'à 100 messages par appel, avec une réponse par message. Pour un déplacement ou une suppression, elle dit aussi de quel dossier venait chaque message, pour pouvoir l'y remettre
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category` : sur Mac, un renommage ou une suppression s'applique aussi aux messages ; sous Windows, les messages gardent l'ancien nom
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder` : les dossiers de courrier que vous avez créés ; les dossiers propres à Outlook sont refusés
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac) : absence du bureau activée ou non, planification, réponses internes et externes

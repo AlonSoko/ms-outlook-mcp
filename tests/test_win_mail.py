@@ -27,9 +27,9 @@ class Item:
     ("discard_draft", "IPM.Note"), ("delete_contact", "IPM.Contact"), ("delete_task", "IPM.Task")])
 def test_nothing_in_deleted_items_is_deleted_again(tool, message_class):
     b = object.__new__(WinBackend)
-    b._in_deleted = lambda folder: folder == "Deleted Items"
+    b._in_deleted, b.session = lambda folder: folder.FolderPath == "\\\\Ana\\Deleted Items", lambda: NS(DefaultStore=NS())
     for folder in ("Drafts", "Deleted Items"):
-        item = Item(message_class, folder)
+        item = Item(message_class, NS(FolderPath=f"\\\\Ana\\{folder}", Store=NS()))
         b._item = lambda id: item
         if folder == "Deleted Items":
             with pytest.raises(OutlookError, match="permanent"):

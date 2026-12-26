@@ -301,8 +301,8 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_save_message`: メッセージ全体をファイルに保存。.msg（Windows）、.eml（Mac）、または差出人・宛先・件名の行付きの HTML、テキスト、PDF
 - `outlook_read_attachment`: 添付ファイル 1 つをその場で読みます。何も保存しません
 - `outlook_create_drafts`: 差し込みメール。リスト、CSV ファイル、Excel ブックの 1 行ごとに下書きを 1 通
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: 下書きのみ（Windows ではさらに、配信タイミング `send_at`、開封確認と配信確認、秘密度）。開封確認は要求するだけで、返ってくるかどうかは相手の Outlook しだいです
-- `outlook_update_draft`: 未送信の下書きを変更します。件名、宛先、重要度、添付ファイル、本文（数語ずつ、または全体）
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: 下書きのみ（Windows ではさらに、配信タイミング `send_at`、開封確認と配信確認、秘密度）。開封確認は要求するだけで、返ってくるかどうかは相手の Outlook しだいです。結果には、下書きの宛先全員のアドレスと差出人が示されます
+- `outlook_update_draft`: 未送信の下書きを変更します。件名、宛先（一覧全体、または 1 人だけの追加や削除）、重要度、添付ファイル、本文（数語ずつ、または全体）
 - `outlook_send_draft`: 下書きを送信します。`OUTLOOK_MCP_ALLOW_SEND=1` のときだけ
 - `outlook_discard_draft`: 未送信の下書きを削除します（削除済みアイテムへ）
 - `outlook_list_events`, `outlook_get_event`: 予定表の期間内の予定と、1 件の予定の全体。出席者の返答付き
@@ -317,7 +317,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_find_people`, `outlook_get_person`: Outlook の最近の宛先（Windows）、組織のアドレス帳、あなたの連絡先。名前やアドレスのどの部分でも一致します（大きなアドレス帳では `match`）。各結果には見つかった場所が付きます。人の詳細（Windows）、グループのメンバー（両方）
 - `outlook_resolve_recipient`: ユーザーが入力したものを、宛先欄と同じように 1 つのアドレスにします。最近の宛先、連絡先、アドレス帳の順に調べ、どこで見つかったかを返します
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: あなた自身の連絡先
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: 1 回の呼び出しで最大 100 件、メッセージごとに結果を返します
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: 1 回の呼び出しで最大 100 件、メッセージごとに結果を返します。移動と削除では、元に戻せるように、それぞれがあったフォルダーも返します
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: Mac では名前の変更や削除がメッセージにも及びます。Windows ではメッセージに古い名前が残ります
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: 自分で作ったメールフォルダー。Outlook 自身のフォルダーは拒否します
 - `outlook_get_auto_reply`, `outlook_set_auto_reply`（Mac）: 自動応答のオン・オフ、期間、組織内と組織外への返信

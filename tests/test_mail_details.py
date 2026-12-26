@@ -176,7 +176,7 @@ def test_an_edit_tells_what_it_left_in_the_quote():
 
 def test_the_answer_of_an_edit_on_windows():
     b, m = object.__new__(WinBackend), NS(HTMLBody=PAGE, Attachments=[], Sent=False, MessageClass="IPM.Note")
-    b._item, b._options, b._finish = lambda id: m, lambda m, p: [], lambda m, files: {"id": "1"}
+    b._item, b._options, b._save, b._saved = lambda id: m, lambda m, p: [], lambda m, files: [], lambda m, unresolved: {"id": "1"}
     out = b.update_draft(UpdateDraft(id="1", edits=[{"find": "500", "replace": "600"}]))
     assert out["edits"] == [1] and "quoted earlier message too" in out["notes"][0] and "500 or 400" in m.HTMLBody and "is 600" in m.HTMLBody
     assert "notes" not in b.update_draft(UpdateDraft(id="1", edits=[{"find": "600", "replace": "700"}]))

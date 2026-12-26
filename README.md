@@ -301,8 +301,8 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_save_message`: a whole message to a file: .msg (Windows), .eml (Mac), or HTML, text or PDF with its From/To/Subject lines
 - `outlook_read_attachment`: one attachment read in place, nothing saved
 - `outlook_create_drafts`: mail merge, one draft per row of a list, CSV file or Excel workbook
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: drafts only (Windows also: delayed delivery `send_at`, read and delivery receipts, sensitivity). A read receipt is only asked for: whether one comes back is up to the reader's Outlook
-- `outlook_update_draft`: changes an unsent draft: subject, recipients, importance, attachments, and the body, a few words at a time or whole
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: drafts only (Windows also: delayed delivery `send_at`, read and delivery receipts, sensitivity). A read receipt is only asked for: whether one comes back is up to the reader's Outlook. The answer shows the address of everyone on the draft and whom it is from
+- `outlook_update_draft`: changes an unsent draft: subject, recipients (the whole list, or one person added or taken off), importance, attachments, and the body, a few words at a time or whole
 - `outlook_send_draft`: sends a draft, only with `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: deletes an unsent draft (to Deleted Items)
 - `outlook_list_events`, `outlook_get_event`: a calendar's events in a time range and one event in full, with the attendees' answers
@@ -317,7 +317,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_find_people`, `outlook_get_person`: Outlook's recent recipients (Windows), the organization's address book and your contacts, matching any part of a name or address (`match` for large address books); each result says where it was found; a person's details (Windows), a group's members (both)
 - `outlook_resolve_recipient`: what the user typed, made into one address the way the To box does it: recent recipients first, then contacts, then the address book, saying which one answered
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: your own contacts
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a call, answered per message
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: up to 100 messages a call, answered per message. Moving and deleting also tell the folder each came from, so it can be put back
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: on the Mac a rename or deletion reaches the messages too; on Windows messages keep the old name, and one occurrence of a series can't have its own
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: mail folders you made; Outlook's own folders are refused
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): out-of-office on or off, schedule, replies inside and outside

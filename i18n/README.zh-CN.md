@@ -301,8 +301,8 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_save_message`：把整封邮件保存为文件：.msg（Windows）、.eml（Mac），或带有发件人/收件人/主题行的 HTML、文本或 PDF
 - `outlook_read_attachment`：就地读取一个附件，不保存任何内容
 - `outlook_create_drafts`：邮件合并，为列表、CSV 文件或 Excel 工作簿的每一行生成一封草稿
-- `outlook_create_draft`、`outlook_reply`、`outlook_forward`：只生成草稿（Windows 还支持：延迟传递 `send_at`、已读回执和送达回执、敏感度）。已读回执只是请求：是否返回取决于收件人的 Outlook
-- `outlook_update_draft`：修改未发送的草稿：主题、收件人、重要性、附件和正文，可以一次改几个词，也可以整体替换
+- `outlook_create_draft`、`outlook_reply`、`outlook_forward`：只生成草稿（Windows 还支持：延迟传递 `send_at`、已读回执和送达回执、敏感度）。已读回执只是请求：是否返回取决于收件人的 Outlook。结果会列出草稿上每位收件人的地址，以及发件人是谁
+- `outlook_update_draft`：修改未发送的草稿：主题、收件人（整个列表，或只添加、移除一个人）、重要性、附件和正文，可以一次改几个词，也可以整体替换
 - `outlook_send_draft`：发送草稿，仅在设置了 `OUTLOOK_MCP_ALLOW_SEND=1` 时可用
 - `outlook_discard_draft`：删除未发送的草稿（移到“已删除邮件”）
 - `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复
@@ -317,7 +317,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_find_people`、`outlook_get_person`：Outlook 的最近收件人（Windows）、组织的通讯簿和你的联系人，匹配姓名或地址的任意部分（大型通讯簿用 `match`）；每个结果都注明在哪里找到；某人的详细信息（Windows）、某个组的成员（两个平台）
 - `outlook_resolve_recipient`：像“收件人”框那样，把用户输入的内容确定为一个地址：先查最近收件人，再查联系人，最后查通讯簿，并说明是哪一处给出的
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己的联系人
-- `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次调用最多 100 封邮件，逐封给出结果
+- `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次调用最多 100 封邮件，逐封给出结果。移动和删除时还会说明每封邮件原来所在的文件夹，以便放回去
 - `outlook_list_categories`、`outlook_create_category`、`outlook_update_category`、`outlook_delete_category`：在 Mac 上重命名或删除也会作用到邮件；在 Windows 上邮件保留旧名称
 - `outlook_create_folder`、`outlook_rename_folder`、`outlook_delete_folder`：你自己创建的邮件文件夹；Outlook 自己的文件夹会被拒绝
 - `outlook_get_auto_reply`、`outlook_set_auto_reply`（Mac）：外出自动回复的开关、时间安排，以及对组织内外的回复
