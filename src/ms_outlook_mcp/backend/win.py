@@ -99,6 +99,14 @@ PR_SUBFOLDERS = "http://schemas.microsoft.com/mapi/proptag/0x360A000B"
 # joined with the region's list separator: "," in some, ";" in others.
 KEYWORDS = "urn:schemas-microsoft-com:office:office#Keywords"
 HAS_ATTACHMENT = "urn:schemas:httpmail:hasattachment"
+ORDINARY = ("importance", "normal"), ("has_attachments", False), ("kind", "IPM.Note")  # not told of what a search finds
+PR_LAST_VERB = PROPTAG + "10810003"  # what was done last with a message: 102 reply, 103 reply to all, 104 forward
+FLAGS = {1: "complete", 2: "follow_up"}  # FlagStatus
+# The columns a list of messages is read from.
+LISTED = {"id": "EntryID", "subject": "Subject", "kind": "MessageClass", "from": "SenderName", "smtp": PR_SENDER_SMTP_ADDRESS,
+          "address": "SenderEmailAddress", "to": "To", "received": "ReceivedTime", "unread": "UnRead", "categories": KEYWORDS,
+          "importance": "Importance", "attached": HAS_ATTACHMENT, "verb": PR_LAST_VERB, "flag": "FlagStatus", "due": "TaskDueDate",
+          "text": PROPTAG + "3FD9001F"}
 NOT_RUNNING = ("Classic Outlook is not running. Open \"Outlook (classic)\" and try again. "
                "This server never starts Outlook itself: a hidden Outlook can wait on a "
                "sign-in no one sees.")
@@ -885,34 +893,49 @@ class WinBackend:
         walk(root, path_of(root), 0)
         return out
 
-    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]:
-        f = self._folder(folder)
-        table = f.GetTable("[UnRead] = True" if unread_only else "")
-        cols = table.Columns
-        for name in ("SenderName", "ReceivedTime", "UnRead", KEYWORDS, "Importance"):
-            cols.Add(name)
-        cols.Add(HAS_ATTACHMENT)
-        table.Sort("[ReceivedTime]", True)
-        total = table.GetRowCount()
-        rows: list[dict[str, Any]] = []
-        skipped = 0
-        while not table.EndOfTable and len(rows) < limit:
-            row = table.GetNextRow()
-            if skipped < offset:
-                skipped += 1
-                continue
-            rows.append({
-                "id": row("EntryID"),
-                "subject": row("Subject"),
-                "from": row("SenderName"),
-                "received": iso(row("ReceivedTime")),
-                "unread": bool(row("UnRead")),
-                "categories": _names(row(KEYWORDS)),
-                "importance": IMPORTANCE.get(row("Importance"), "normal"),
-                "has_attachments": bool(row(HAS_ATTACHMENT)),
-                "kind": row("MessageClass"),
-            })
+    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool, preview: int = 0) -> dict[str, Any]:
+        f = self._mail_folder(folder, posts=True)
+        total, rows = self._listed(f.GetTable("[UnRead] = True" if unread_only else ""), offset, limit, preview)
         return {"folder": path_of(f), "total": total, "offset": offset, "messages": rows}
+
+    @staticmethod
+    def _listed(table, offset: int, limit: int, preview: int) -> tuple[int, list[dict[str, Any]]]:
+        """How many messages a table has, and `limit` of them, newest first, as
+        a list tells them. Many rows at once take Outlook 20 ms; one value at a
+        time, 1.2 s."""
+        from . import names_in_row, preview_of, told, whole_text
+        total = table.GetRowCount()
+        if total <= offset:
+            return total, []
+        table.Columns.RemoveAll()
+        columns = [c for c in LISTED if preview or c != "text"]
+        for c in columns:
+            table.Columns.Add(LISTED[c])
+        table.Sort("[ReceivedTime]", True)
+        rows: list[dict[str, Any]] = []
+        while len(rows) < limit and not table.EndOfTable:
+            got = table.GetArray(min(offset, 1000) or limit - len(rows))  # it may give fewer than there are
+            if not got:
+                break
+            if offset:
+                offset -= len(got)
+                continue
+            for values in got:
+                # A table gives the first 255 signs of a text, an emoji being two.
+                cut = {c for c, v in zip(columns, values) if isinstance(v, str) and len(v.encode("utf-16-le", "surrogatepass")) >= 510}
+                m = {c: whole_text(v) if isinstance(v, str) else v for c, v in zip(columns, values)}
+                names = (m["to"] or "").split("; ")
+                if "to" in cut:
+                    names = names[:-1] or names  # the last one may be cut
+                rows.append({
+                    "id": m["id"], "subject": m["subject"], "from": m["from"],
+                    "received": iso(m["received"]), "unread": bool(m["unread"]), "categories": _names(m["categories"]),
+                    "importance": IMPORTANCE.get(m["importance"], "normal"), "has_attachments": bool(m["attached"]),
+                    "kind": m["kind"],
+                    **told(m["from"], m["smtp"] or m["address"], names_in_row(names, "to" in cut),
+                           preview_of(m.get("text"), preview, "text" in cut), m["verb"] in (102, 103), m["verb"] == 104,
+                           FLAGS.get(m["flag"]), (iso(m["due"]) or "")[:10])})
+        return total, rows
 
     # -- one message ------------------------------------------------------
     def _item(self, id: str):
@@ -1080,6 +1103,7 @@ class WinBackend:
             "unread": bool(getattr(m, "UnRead", False)),
             "importance": IMPORTANCE.get(getattr(m, "Importance", 1), "normal"),
             "categories": categories_of(m),
+            **self._done_with(m),
             "conversation": getattr(m, "ConversationTopic", None),
             "attachments": attachments,
             **self._send_options(m),
@@ -1099,6 +1123,18 @@ class WinBackend:
             if body == "html" and html is None:
                 out["body_note"] = NO_HTML
         return out
+
+    @staticmethod
+    def _done_with(m) -> dict[str, Any]:
+        """Whether a message is flagged, and was answered or forwarded, as a list tells it."""
+        from . import told
+        verb = None
+        try:
+            verb = m.PropertyAccessor.GetProperty(PR_LAST_VERB)
+        except Exception:  # noqa: BLE001 - neither
+            pass
+        return told(None, None, "", "", verb in (102, 103), verb == 104, FLAGS.get(getattr(m, "FlagStatus", 0)),
+                    (iso(getattr(m, "TaskDueDate", None)) or "")[:10])
 
     # -- conversations ----------------------------------------------------
     def conversation(self, id: str, limit: int, with_deleted: bool = False) -> dict[str, Any]:
@@ -1221,38 +1257,66 @@ class WinBackend:
         return list(self._mail_folders(start, True)) if scope != "store" else \
             list(self._mail_folders(store.GetRootFolder(), False))
 
-    def search_messages(self, criteria, folder: str, scope: str, limit: int) -> dict[str, Any]:
+    def _names_of(self, address: str, given: tuple[str, ...] = ()) -> list[str]:
+        """The names Outlook may show an address by: its lists have no more of
+        the recipients than their names."""
+        ns = self.session()
+        found = [r["name"] for r in self._recent_recipients(ns)[0] or [] if (r["email"] or "").casefold() == address.casefold()]
+        try:
+            r = ns.CreateRecipient(address)
+            if r.Resolve():
+                found.insert(0, r.AddressEntry.Name)
+        except Exception:  # noqa: BLE001 - offline, or nobody's
+            pass
+        names: dict[str, str] = {}
+        for n in (*given, *found):
+            if n and address.casefold() not in n.casefold():
+                names.setdefault(n.casefold(), n)
+        return list(names.values())
+
+    def search_messages(self, criteria, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]:
+        from dataclasses import replace
+        from heapq import merge
+
         from ..search import dasl
-        start = self._folder(folder)
-        if scope == "folder":
-            folders = [start]
+        from . import whole_address
+        if scope == "store":
+            folders = self._cached_mail_folders(self._folder(folder), scope)
         else:
-            folders = self._cached_mail_folders(start, scope)
+            start = self._mail_folder(folder, posts=True)
+            folders = [start] if scope == "folder" else self._cached_mail_folders(start, scope)
+        note = {}
+        if whole_address(criteria.recipient):
+            criteria = replace(criteria, names=tuple(self._names_of(criteria.recipient, criteria.names)))
+            shown = ", ".join(repr(n) for n in criteria.names)
+            note = {"note": "Outlook for Windows lists the recipients of a message by name. " + (
+                f"This looked for {shown} too: mail that went to them under another name is missing, and mail to a namesake is among it."
+                if shown else "No name is known for this address, so only mail that shows the address itself was found: try the person's name.")}
+        elif "@" in (criteria.recipient or ""):
+            note = {"note": "Outlook for Windows lists the recipients of a message by name, so only mail that shows the address itself was found: "
+                            "give a whole address or a name to find the rest."}
         flt = "@SQL=" + dasl(criteria)
-        found: list[dict[str, Any]] = []
-        searched = 0
+        found: list[list[tuple[str, dict[str, Any]]]] = []
+        searched = total = 0
         for f in folders:
             try:
                 table = f.GetTable(flt)
             except Exception as exc:  # noqa: BLE001
                 raise OutlookError(f"Outlook refused the search in {path_of(f)!r}: {reason(exc)}") from None
             searched += 1
-            for name in ("SenderName", "ReceivedTime", "UnRead", KEYWORDS):
-                table.Columns.Add(name)
-            table.Sort("[ReceivedTime]", True)
-            n = 0
-            while not table.EndOfTable and n <= limit:  # one past it, to know whether there are more
-                row = table.GetNextRow()
-                n += 1
-                found.append({
-                    "id": row("EntryID"), "folder": path_of(f), "subject": row("Subject"),
-                    "from": row("SenderName"), "received": iso(row("ReceivedTime")),
-                    "unread": bool(row("UnRead")),
-                    "categories": _names(row(KEYWORDS)),
-                })
-        found.sort(key=lambda r: r["received"] or "", reverse=True)
-        return {"folders_searched": searched, "count": min(len(found), limit),
-                "more": len(found) > limit, "messages": found[:limit]}
+            here, rows = self._listed(table, 0, offset + limit, preview)
+            total += here
+            path, last, hits = path_of(f) if rows else "", "~", []
+            for r in rows:
+                last = r["received"] or last
+                hits.append((last, {"id": r["id"], "folder": path, **{k: v for k, v in r.items() if (k, v) not in ORDINARY}}))
+            found.append(hits)
+        # Each folder stays in Outlook's own order, which the times don't always
+        # show (the hour the clocks go back): sorted by them, the same message
+        # could be on two pages, and another on none.
+        page = [r for _, r in merge(*found, key=lambda hit: hit[0], reverse=True)][offset:offset + limit]
+        return {"folders_searched": searched, "total": total, "offset": offset, "count": len(page),
+                "more": total > offset + len(page), **note, "messages": page}
 
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
@@ -3413,10 +3477,13 @@ class WinBackend:
             return {"categories": new}
         return each(ids, work)
 
-    def _mail_folder(self, path: str):
+    def _mail_folder(self, path: str, posts: bool = False):
+        """The folder, which must be for mail; to look in, one of posts will do."""
         f = self._folder(path)
-        if f.DefaultItemType != 0:
-            raise OutlookError(f"{path_of(f)!r} is not a mail folder.")
+        if f.DefaultItemType not in ((0, 6) if posts else (0,)):
+            kind = ITEM_TYPES.get(f.DefaultItemType)
+            tool = {"calendar": "events", "contacts": "contacts", "tasks": "tasks"}.get(kind)
+            raise OutlookError(f"{path_of(f)!r} is not a mail folder." + (f" outlook_list_{tool} lists what is in it." if tool else ""))
         return f
 
     def move_messages(self, ids, folder) -> dict[str, Any]:

@@ -29,9 +29,9 @@ class Backend(Protocol):
     def selection(self, limit: int) -> dict[str, Any]: ...
     def open_item(self, id: str, kind: str) -> dict[str, Any]: ...
     def list_folders(self, store: str | None, with_counts: bool, depth: int, refresh: bool = False) -> dict[str, Any]: ...
-    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool) -> dict[str, Any]: ...
+    def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool, preview: int = 0) -> dict[str, Any]: ...
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
-    def search_messages(self, criteria: Any, folder: str, scope: str, limit: int) -> dict[str, Any]: ...
+    def search_messages(self, criteria: Any, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]: ...
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
                         event: bool = False) -> dict[str, Any]: ...
     def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]: ...
@@ -679,6 +679,48 @@ def new_text(body: str | None) -> tuple[str, bool]:
     lines = text.split("\n")
     i = _quote_line(lines)
     return (text.rstrip(), False) if i is None else ("\n".join(lines[:i]).rstrip(), True)
+
+
+def preview_of(text: str | None, length: int, cut_off: bool = False) -> str:
+    """The start of what a message itself says, on one line: without the message
+    it answers, the addresses of its links and pictures and the invisible signs
+    that newsletters fill Outlook's own preview with. `cut_off`: the text ends in
+    the middle, perhaps of the headers of the message it answers."""
+    import re
+    start = (text or "")[:2000].replace("\r\n", "\n").replace("\r", "\n")
+    # Gmail wraps its line above a quote: "On ... Ana <ana@x.com>" and "wrote:" below it.
+    start = re.sub(r"(?m)^(On (?=.*\d).{4,200}(?:@\S+>|<))\n((?:\S+@\S+> )?wrote:)$", r"\1 \2", start)
+    own, quote = new_text(start)
+    if cut_off and not quote:
+        rest = new_text(start + "\nSubject: .")
+        own = rest[0] if rest[1] else own
+
+    def line(part: str) -> str:
+        link = r"(?:https?:|mailto:|tel:|cid:)"
+        shown = re.sub(rf"<{link}[^<>]*(?:>|\Z)|\[{link}[^\[\]]*(?:\]|\Z)", " ", part)
+        words = (w.strip("\u00ad\u034f\u200b\u200c\u200d\u2060\ufeff") for w in shown.split())
+        return " ".join(w for w in words if w.strip("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
+    return (line(own) or line(start))[:length].rstrip()
+
+
+def whole_text(text: str) -> str:
+    """Without the half of a sign (an emoji, say) that is left where Outlook
+    cut a text: no answer can be written with one in it."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
+
+
+def names_in_row(names: list[str], cut_off: bool = False) -> str:
+    """The recipients of a message in one row of a list, the first five."""
+    names = [n for n in names if n]
+    return "; ".join(names[:5]) + ("; ..." if cut_off or len(names) > 5 else "")
+
+
+def told(sender: str | None, email: str | None, to: str, preview: str, replied: bool, forwarded: bool,
+         flag: str | None, due: str | None) -> dict[str, Any]:
+    """What a list tells of a message only where there is something to tell."""
+    return clean({"email": email if email and "@" in email and email != sender else None, "to": to, "preview": preview,
+                  "replied": replied or None, "forwarded": forwarded or None,
+                  "flag": flag, "due": due if flag == "follow_up" else None})
 
 
 # The element a quoted message starts with: the headers under Outlook's line

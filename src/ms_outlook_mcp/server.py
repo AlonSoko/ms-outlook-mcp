@@ -70,9 +70,13 @@ them from Outlook.
    On the Mac, name the account: the default one may be the user's personal
    mailbox. It also gives today's date and the user's working week.
    "This email" or "the meeting I have open": outlook_get_selection.
-2. Find mail with outlook_list_messages (a folder, newest first, paged with
-   `limit` and `offset`) or outlook_search_messages. Reading never marks a
-   message read.
+2. Find mail with outlook_list_messages (a folder, newest first) or
+   outlook_search_messages, both paged with `limit` and `offset`. Each message
+   comes with the start of its text, its flag and whether the user replied, so
+   sorting through an inbox takes no reading of every message (on Windows one
+   that was replied to and then forwarded says only `forwarded`). What the user
+   sent to someone: search "Sent Items" by `recipient`; what they flagged: by
+   `flag`. Reading never marks a message read.
 3. Read with outlook_get_message, or outlook_get_conversation for a whole
    thread from every folder, oldest first, each message with only the text
    it added. Use the conversation to summarise or answer a thread.

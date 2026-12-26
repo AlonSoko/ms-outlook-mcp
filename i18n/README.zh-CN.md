@@ -291,10 +291,10 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_get_selection`：用户在 Outlook 中选中或打开的内容（“这封邮件”）
 - `outlook_open_item`：在 Outlook 中用单独的窗口打开邮件、草稿、事件、联系人或任务
 - `outlook_list_folders`：文件夹路径和类型，可按需给出计数；在 Windows 上列表会保留两分钟（`refresh` 重新遍历），因为遍历一个共享邮箱需要几秒钟
-- `outlook_list_messages`：某个文件夹中的邮件，从新到旧，分页返回
+- `outlook_list_messages`：某个文件夹中的邮件，从新到旧，分页返回；每封都带有发件人地址、前几位收件人、正文开头、标志，以及是否已答复或转发
 - `outlook_get_message`：一封邮件的完整内容（地址、正文、附件、会议详情）；读取不会把它标为已读
 - `outlook_get_conversation`：一封邮件所在的整个会话，来自所有文件夹，从旧到新，每封邮件只保留它新增的文字
-- `outlook_search_messages`：按文字、主题、发件人、日期、未读、附件、类别搜索；范围可以是一个文件夹、其子文件夹或整个存储
+- `outlook_search_messages`：按文字、主题、发件人、收件人、日期、未读、附件、类别、标志、重要性搜索，分页返回；范围可以是一个文件夹、其子文件夹或整个存储
 - `outlook_save_attachment`：把一个附件保存到这台电脑上的某个文件夹
 - `outlook_save_message`：把整封邮件保存为文件：.msg（Windows）、.eml（Mac），或带有发件人/收件人/主题行的 HTML、文本或 PDF
 - `outlook_read_attachment`：就地读取一个附件，不保存任何内容

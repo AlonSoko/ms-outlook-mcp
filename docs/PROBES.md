@@ -732,3 +732,36 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   Monday 2 ... Saturday 64), `OLStartOfWorkDay` and `OLEndOfWorkDay` in
   seconds. They are in the app's container: a program without Full Disk Access
   is told that the domain is not there, with no question to the user.
+
+## Lists of messages, and searching by recipient and flag (2026-12-26)
+
+### Windows
+
+- **A table can have, besides Outlook's own columns**: the sender's SMTP address
+  (0x5D01001F; none on mail the mailbox sent itself), the preview (0x3FD9001F, 255
+  characters at most) and what was done last with the message (0x10810003: 102
+  reply, 103 reply to all, 104 forward; a forward after a reply takes its place).
+  They work in a mailbox, a shared one and a data file. `IsMarkedAsTask` is
+  refused. `To` has names only, 255 characters at most. An emoji counts for two of them
+  and can be cut in half. A subject has 253 at most, in the message itself too.
+  Categories (`#Keywords`) come whole, and `LIKE` takes `_` and `[` as they are.
+- `GetArray(n)` gives many rows at once: 377 rows of 18 columns in 20 ms, against
+  1.2 s row by row, with the same values. It goes on where it stopped, may give fewer
+  rows than asked for, and gives `()` at the end.
+- **Flags**: `FlagStatus` is 2 for a flagged message and 1 for a completed one, but
+  the filter `[FlagStatus] = 2` (or 0x10900003 `= 2`) finds nothing. `<> 0 AND <> 1` does.
+- **Recipients**: a filter on 0x0E04001F (To), 0x0E03001F (Cc) or 0x0E02001F (Bcc)
+  looks at one text of names, "Ben Cohen; Chen Wei". An address is there only when
+  the recipient had no name. `urn:schemas:httpmail:to` finds nothing.
+
+### macOS (Outlook 16.118)
+
+- A property of all 6,655 messages of a folder takes 0.3 to 0.4 s, 0.05 ms for each. Of
+  messages asked for by their places (`messages[1:200]`), 8 ms and 0.4 ms for each:
+  80 ms for 200, 400 ms for 1,000. `email_address` of their `to_recipients` is the same.
+- `properties` of one message has 40 fields in one question, its text among them: 14 ms,
+  and 73 ms with an attachment of 12 MB. The texts of 30 mails of 117 KB take 160 ms.
+  Its `source` is the whole mail, attachments included, so `properties` of many
+  messages at once can be hundreds of megabytes.
+- `replied_to`, `replied_to_all` and `forwarded` are kept apart. `todo_flag` is
+  `not flagged`, `not completed` or `completed`; `due_date` is there only with a flag.

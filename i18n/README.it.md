@@ -291,10 +291,10 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_get_selection`: ciò che l'utente ha selezionato o aperto in Outlook ("questa email")
 - `outlook_open_item`: apre un messaggio, una bozza, un evento, un contatto o un'attività in una finestra propria di Outlook
 - `outlook_list_folders`: percorsi e tipi di cartelle, con i conteggi su richiesta; su Windows l'elenco viene conservato per due minuti (`refresh` lo ripercorre), perché percorrere una cassetta postale condivisa richiede alcuni secondi
-- `outlook_list_messages`: i messaggi di una cartella, dal più recente, a pagine
+- `outlook_list_messages`: i messaggi di una cartella, dal più recente, a pagine, ciascuno con l'indirizzo del mittente, i primi destinatari, l'inizio del testo, il contrassegno e se hai risposto o inoltrato
 - `outlook_get_message`: un messaggio completo (indirizzi, corpo, allegati, dettagli della riunione); leggerlo non lo segna come letto
 - `outlook_get_conversation`: l'intera conversazione di un messaggio da tutte le cartelle, dalla più vecchia, ogni messaggio solo con il testo che ha aggiunto
-- `outlook_search_messages`: per testo, oggetto, mittente, date, non letti, allegati, categoria; in una cartella, nelle sue sottocartelle o in un intero archivio
+- `outlook_search_messages`: per testo, oggetto, mittente, destinatario, date, non letti, allegati, categoria, contrassegno, priorità; a pagine; in una cartella, nelle sue sottocartelle o in un intero archivio
 - `outlook_save_attachment`: un allegato in una cartella di questo computer
 - `outlook_save_message`: un intero messaggio in un file: .msg (Windows), .eml (Mac), oppure HTML, testo o PDF con le righe Da/A/Oggetto
 - `outlook_read_attachment`: un allegato letto sul posto, senza salvare nulla

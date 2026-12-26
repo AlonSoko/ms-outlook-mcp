@@ -291,10 +291,10 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_get_selection`: what the user has selected or open in Outlook ("this email")
 - `outlook_open_item`: opens a message, draft, event, contact or task in its own window in Outlook
 - `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk
-- `outlook_list_messages`: a folder's messages, newest first, paged
+- `outlook_list_messages`: a folder's messages, newest first, paged, each with the sender's address, the first recipients, the start of the text, its flag, and whether you replied or forwarded it
 - `outlook_get_message`: one message in full (addresses, body, attachments, meeting details); reading does not mark it read
 - `outlook_get_conversation`: a message's whole thread from every folder, oldest first, each message with only the text it added
-- `outlook_search_messages`: by text, subject, sender, dates, unread, attachments, category; in a folder, its subfolders or a whole store
+- `outlook_search_messages`: by text, subject, sender, recipient, dates, unread, attachments, category, flag, importance; paged; in a folder, its subfolders or a whole store
 - `outlook_save_attachment`: one attachment to a folder on this computer
 - `outlook_save_message`: a whole message to a file: .msg (Windows), .eml (Mac), or HTML, text or PDF with its From/To/Subject lines
 - `outlook_read_attachment`: one attachment read in place, nothing saved

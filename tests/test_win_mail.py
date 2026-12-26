@@ -6,6 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace as NS
 
 import pytest
+from test_lists import Table
 
 from ms_outlook_mcp.backend import win
 from ms_outlook_mcp.backend.win import WinBackend
@@ -88,27 +89,11 @@ def test_an_account_outlook_refuses_is_said_so(monkeypatch):
         WinBackend._send_from(NS(SendUsingAccount=None), NS(SmtpAddress="Ben@x.com", DisplayName="Ben"))
 
 
-class Table:
-    def __init__(self, n):
-        self.left, self.read, self.Columns = n, 0, NS(Add=lambda name: None)
-
-    def Sort(self, *a):
-        pass
-
-    @property
-    def EndOfTable(self):
-        return not self.left
-
-    def GetNextRow(self):
-        self.left, self.read = self.left - 1, self.read + 1
-        return {"EntryID": str(self.read), "UnRead": False}.get
-
-
 @pytest.mark.parametrize("there, more", [(3, False), (4, True), (500, True)])
 def test_a_search_cut_at_the_limit_says_there_is_more(there, more):
     from ms_outlook_mcp.search import Criteria
-    table, b = Table(there), object.__new__(WinBackend)
-    b._folder = lambda path: NS(GetTable=lambda flt: table, FolderPath="\\\\Ana\\Inbox")
+    table, b = Table([{"EntryID": str(n), "UnRead": False} for n in range(there)]), object.__new__(WinBackend)
+    b._folder = lambda path: NS(DefaultItemType=0, GetTable=lambda flt: table, FolderPath="\\\\Ana\\Inbox")
     out = b.search_messages(Criteria(text="x"), "Inbox", "folder", 3)
     assert out["count"] == 3 and out["more"] is more and len(out["messages"]) == 3
-    assert table.read <= 4  # no more than needed to know
+    assert table.at <= 3 and out["total"] == there  # no more is read than told

@@ -9,6 +9,7 @@ import sys
 from types import SimpleNamespace as NS
 
 import pytest
+from test_lists import Table
 
 from ms_outlook_mcp.backend import edit_html_text, win
 from ms_outlook_mcp.backend.win import WinBackend
@@ -74,24 +75,10 @@ def test_how_many_words_a_search_takes_is_said():
         assert "12 at most" in model.model_fields["text"].description
 
 
-class Table:
-    def __init__(self, rows):
-        self.rows, self.Columns = rows, NS(Add=lambda name: None)
-        self.Sort = lambda *a: None
-
-    EndOfTable = property(lambda self: not self.rows)
-
-    def GetRowCount(self):
-        return len(self.rows)
-
-    def GetNextRow(self):
-        return self.rows.pop(0).get
-
-
 def test_low_importance_is_told(monkeypatch):
     monkeypatch.setattr(win, "path_of", lambda f: "Inbox")
     b = object.__new__(WinBackend)
-    b._folder = lambda path: NS(GetTable=lambda flt: Table([{"Importance": n} for n in (0, 1, 2, None)]))
+    b._folder = lambda path: NS(DefaultItemType=0, GetTable=lambda flt: Table([{"Importance": n} for n in (0, 1, 2, None)]))
     assert [m["importance"] for m in b.list_messages("Inbox", 9, 0, False)["messages"]] == ["low", "normal", "high", "normal"]
     for n, name in enumerate(("low", "normal", "high")):
         b._item = lambda id: NS(MessageClass="IPM.Note", Sender=None, SenderName="", SenderEmailAddress="", Recipients=[], Attachments=NS(Count=0), Parent=None,
@@ -156,7 +143,7 @@ def test_outlooks_own_words_for_an_error():
         silent.excepinfo = None
         assert unexpected(silent) == "Outlook reported: Exception occurred (0x80020009)"
     b = object.__new__(WinBackend)
-    b._folder = lambda path: NS(FolderPath=r"\\Ana\Inbox", GetTable=lambda flt: (_ for _ in ()).throw(refusal("Cannot parse condition.")))
+    b._folder = lambda path: NS(DefaultItemType=0, FolderPath=r"\\Ana\Inbox", GetTable=lambda flt: (_ for _ in ()).throw(refusal("Cannot parse condition.")))
     with pytest.raises(OutlookError, match=r": Cannot parse condition\.$"):
         b.search_messages(Criteria(text="x"), "Inbox", "folder", 5)
 
@@ -295,7 +282,7 @@ def test_the_words_of_a_search_on_the_mac():
             return self
     b._folder = lambda path: (None, NS(messages=Messages()))
     b._category_names, b.app = lambda: str, lambda: NS(messages=None)
-    b._columns = lambda ref, *names, sure: [[]] * (len(names) + 1)
+    b._columns = lambda ref, *names, sure=True: [[]] * (len(names) + 1)
     b.search_messages(Criteria(text='budget "next year"'), "Inbox", "folder", 5)
     b._calendars = lambda: [(None, NS(calendar_events=Messages()), True)]
     b._at, b._event_rows = lambda acct, cal: "Ben/Calendar", lambda ref, acct: []

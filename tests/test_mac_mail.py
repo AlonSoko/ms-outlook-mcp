@@ -2,6 +2,7 @@
 
 import datetime as dt
 import sys
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -115,10 +116,17 @@ class Messages:
             if self.between:
                 self.between(prop)
             return values
-        return Prop(get)
+        return NS(email_address=Prop(get)) if prop.endswith("_recipients") else Prop(get)
 
 
 NOON = dt.datetime(2026, 12, 1, 12)
+
+
+def plain():
+    """What every message has, and most have nothing in."""
+    from appscript import k
+    return {"priority": k.priority_normal, "todo_flag": k.not_flagged, "due_date": k.missing_value, "replied_to": False, "replied_to_all": False,
+            "forwarded": False, "plain_text_content": k.missing_value, "to_recipients": [], "cc_recipients": [], "bcc_recipients": []}
 
 
 def folder_of(n, asked):
@@ -128,7 +136,7 @@ def folder_of(n, asked):
     red, blue = Category("Red", asked), Category("Blue", asked)
     rows = [{"id": 1000 + i, "subject": f"{'Q4' if i % 5 == 0 else 'Hello'} {i}", "sender": {k.name: f"P{i}", k.address: f"p{i}@example.com"},
              "time_received": NOON - dt.timedelta(hours=i), "is_read": i % 3 != 0, "category": [red, blue][: i % 2 + (i % 4 == 1)],
-             "attachments": [1] if i % 10 == 0 else []} for i in range(n)]
+             "attachments": [1] if i % 10 == 0 else [], **plain()} for i in range(n)]
     if n:
         rows[-1]["time_received"] = k.missing_value
     return rows, [red, blue]
@@ -148,8 +156,11 @@ def backend(rows, cats, asked, between=None):
                 row = next((r for r in rows if r["id"] == self.i), None)
                 if row is None:
                     raise Gone(-1728)
+                if prop == "properties":
+                    from appscript import k
+                    return {getattr(k, name): v for name, v in row.items()}
                 return row.get(prop, 7) if prop == "folder" else row[prop]
-            return type("Folder", (), {"id": Prop(get)})() if prop == "folder" else Prop(get)
+            return NS(id=Prop(get)) if prop == "folder" else NS(email_address=Prop(get)) if prop.endswith("_recipients") else Prop(get)
 
     class App:
         messages = type("All", (), {"ID": staticmethod(One)})()
@@ -171,9 +182,10 @@ def test_a_page_of_a_big_folder_takes_few_questions():
     rows, cats = folder_of(10000, asked)
     out = backend(rows, cats, asked).list_messages("Inbox", 25, 50, False)
     assert out["total"] == 10000 and [m["id"] for m in out["messages"]] == [str(1050 + i) for i in range(25)]
-    assert out["messages"][0] == {"id": "1050", "subject": "Q4 50", "from": "P50", "received": "2026-11-29T10:00:00", "unread": False, "categories": []}
+    assert out["messages"][0] == {"id": "1050", "subject": "Q4 50", "from": "P50", "received": "2026-11-29T10:00:00", "unread": False, "categories": [],
+                                  "has_attachments": True, "email": "p50@example.com"}
     assert out["messages"][3]["categories"] == ["Red", "Blue"] and out["messages"][1]["unread"]
-    assert [a for a in asked if a.startswith("all")] == ["all time_received"] and len(asked) <= 10
+    assert [a for a in asked if a.startswith("all")] == ["all time_received"] and len(asked) <= 18
 
 
 @mac_only
@@ -183,7 +195,7 @@ def test_unread_ones_and_the_ends_of_a_folder():
     b = backend(rows, cats, asked)
     out = b.list_messages("Inbox", 25, 300, True)
     assert out["total"] == 334 and [m["id"] for m in out["messages"]] == [str(1900 + 3 * i) for i in range(25)] and all(m["unread"] for m in out["messages"])
-    assert sorted(a for a in asked if a.startswith("all")) == ["all is_read", "all time_received", "all time_received"] and len(asked) <= 12
+    assert sorted(a for a in asked if a.startswith("all")) == ["all is_read", "all time_received", "all time_received"] and len(asked) <= 20
     last = b.list_messages("Inbox", 25, 990, False)["messages"]
     assert [m["id"] for m in last] == [str(1990 + i) for i in range(10)] and last[-1]["received"] is None
     assert b.list_messages("Inbox", 25, 1000, False) == {"folder": "Ben/Inbox", "total": 1000, "offset": 1000, "messages": []}
@@ -212,7 +224,7 @@ def test_mail_that_arrives_or_leaves_while_a_page_is_read(when, change):
         if prop == when and left:
             left.pop()
             if change == "arrives":
-                rows.insert(0, {"id": 1, "subject": "New", "sender": {k.name: "N"}, "time_received": NOON + dt.timedelta(hours=1), "is_read": False, "category": [], "attachments": []})
+                rows.insert(0, {"id": 1, "subject": "New", "sender": {k.name: "N"}, "time_received": NOON + dt.timedelta(hours=1), "is_read": False, "category": [], "attachments": [], **plain()})
             else:
                 del rows[0:1 if change == "leaves" else 50]
     out = backend(rows, cats, asked, between).list_messages("Inbox", 50, 0, False)
@@ -283,7 +295,7 @@ def test_places_far_apart_are_read_apart():
     pytest.importorskip("appscript")
     from ms_outlook_mcp.backend.mac import _spans
     assert _spans([]) == [] and _spans([4]) == [(4, 5)]
-    assert _spans([0, 1, 5, 205, 5000]) == [(0, 206), (5000, 5001)] and _spans([0, 201, 402]) == [(0, 1), (201, 202), (402, 403)]
+    assert _spans([0, 1, 5, 11, 5000]) == [(0, 12), (5000, 5001)] and _spans([0, 7, 14]) == [(0, 1), (7, 8), (14, 15)]
 
 
 @mac_only
@@ -320,8 +332,8 @@ def test_a_search_reads_only_what_it_needs():
     ids = lambda out: [int(m["id"]) - 1000 for m in out["messages"]]  # noqa: E731
     out = search(rows, cats, asked, subject="Q4")
     assert ids(out) == [0, 5, 10, 15, 20] and out["count"] == 5 and out["more"] and out["messages"][1] == {
-        "id": "1005", "folder": "Ben/Inbox", "subject": "Q4 5", "from": "P5", "received": "2026-12-01T07:00:00", "unread": False}
-    assert asked.count("test") == 1 and len([a for a in asked if a.startswith("all")]) == 2 and len(asked) == 4 + 5 * 4
+        "id": "1005", "folder": "Ben/Inbox", "subject": "Q4 5", "from": "P5", "received": "2026-12-01T07:00:00", "unread": False, "categories": ["Red", "Blue"], "email": "p5@example.com"}
+    assert asked.count("test") == 1 and len([a for a in asked if a.startswith("all")]) == 2 and len(asked) == 5 + 5 * 4
     out = search(rows, cats, asked, since=NOON - dt.timedelta(hours=9), until=NOON - dt.timedelta(hours=2), unread_only=True)
     assert ids(out) == [3, 6, 9] and not out["more"] and "test" not in asked  # `until` itself is out, `since` in
     assert ids(search(rows, cats, asked, since=NOON - dt.timedelta(hours=9), until=NOON - dt.timedelta(hours=3), unread_only=True)) == [6, 9]
@@ -386,8 +398,8 @@ def test_a_long_answer_is_read_by_the_folder_not_message_by_message():
     asked = []
     rows, cats = folder_of(2000, asked)
     out = search(rows, cats, asked, limit=300, unread_only=True)
-    assert out["count"] == 300 and out["more"] and not [a for a in asked if a.startswith("one")] and len(asked) == 9
-    assert out["messages"][7] == {"id": "1021", "folder": "Ben/Inbox", "subject": "Hello 21", "from": "P21", "received": "2026-11-30T15:00:00", "unread": True}
+    assert out["count"] == 300 and out["more"] and not [a for a in asked if a.startswith("one")] and len(asked) == 21
+    assert out["messages"][7] == {"id": "1021", "folder": "Ben/Inbox", "subject": "Hello 21", "from": "P21", "received": "2026-11-30T15:00:00", "unread": True, "categories": ["Red", "Blue"], "email": "p21@example.com"}
     out = search(rows, cats, asked, limit=300, subject="Q4")
     assert out["count"] == 300 and [m["id"] for m in out["messages"]][-1] == "2495" and not [a for a in asked if a.startswith("one")]
 
@@ -398,8 +410,7 @@ def test_a_message_that_is_there_but_cannot_be_read_is_an_error():
     rows, cats = folder_of(20, asked)
     b = backend(rows, cats, asked)
     from ms_outlook_mcp.search import Criteria
-    del rows[5]["sender"]
-    b._columns = lambda ref, *props, sure: ([r["id"] for r in rows], [r["time_received"] for r in rows])
+    b._columns = lambda ref, *props, sure=True: ([r["id"] for r in rows], [r["time_received"] for r in rows])
     whole = b.app().messages.ID
 
     class Bad:
@@ -407,7 +418,7 @@ def test_a_message_that_is_there_but_cannot_be_read_is_an_error():
             self.m = whole(i)
 
         def __getattr__(self, prop):
-            return Prop(lambda: (_ for _ in ()).throw(Gone(-1728))) if prop == "sender" else getattr(self.m, prop)
+            return Prop(lambda: (_ for _ in ()).throw(Gone(-1728))) if prop == "properties" else getattr(self.m, prop)
     b.app().messages = type("All", (), {"ID": staticmethod(Bad)})()
     with pytest.raises(Gone):
         b.search_messages(Criteria(subject="Q4"), "Inbox", "folder", 5)
