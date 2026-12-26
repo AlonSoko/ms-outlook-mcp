@@ -198,7 +198,7 @@ Just describe what you want in plain language.
 
 ### ✍️ Drafts, changed in place
 
-`outlook_create_draft`, `outlook_reply` and `outlook_forward` take plain text (blank lines between paragraphs) or HTML. `signature` puts yours below the text ("default", or a name from `outlook_list_signatures`). When you ask for changes, `outlook_update_draft` changes the same draft: `edits` for a few words (the formatting stays), `body` to rewrite your text. Either way the quoted original and the signature stay. On Windows, drafts can also carry delayed delivery, read and delivery receipts and sensitivity.
+`outlook_create_draft`, `outlook_reply` and `outlook_forward` take plain text (blank lines between paragraphs) or HTML. `signature` puts yours below the text ("default", or a name from `outlook_list_signatures`). When you ask for changes, `outlook_update_draft` changes the same draft: `edits` for a few words (the formatting stays), `body` to rewrite your text. Either way the quoted original and the signature stay. On Windows, drafts can also carry delayed delivery, read and delivery receipts and sensitivity. `from_mailbox` writes for a shared mailbox, or for someone who has given you permission; the draft of a reply to a message in a shared mailbox is from that mailbox, unless you say otherwise.
 
 ### 🧵 Conversations
 
@@ -276,6 +276,7 @@ The tools, their arguments and their answers are the same on both platforms. Leg
 - Someone else's calendar by their name or address (`owner`), and the status `working_elsewhere`
 - Rules, the room list, Outlook's recent recipients, and a person's job title, phones, manager and reports
 - Delayed delivery, receipts and sensitivity on drafts, and the `signature` "default" (the Mac takes a signature by its name)
+- Writing for a shared mailbox or another person (`from_mailbox`)
 - Saving a message as .msg (the Mac saves .eml), and reading an attached .msg file
 - How far along a task is (`percent_complete`; the Mac knows only done or not done)
 - Which event or task is open in a window of its own (the Mac gives the window's title), a reply being written in the reading pane, and opening one occurrence of a series (the Mac opens the series)

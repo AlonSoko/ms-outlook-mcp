@@ -816,3 +816,29 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - An Outlook that has been in the background for some hours sleeps ("App Nap":
   `ps -o pri` shows 4) and takes five times as long for every question: 50 s
   for that folder. It stays so while it is being asked.
+
+## Writing for a shared mailbox (2026-12-26)
+
+Ana, who can open the shared mailbox Team Support but may not send for it, in
+classic Outlook with Exchange Online.
+
+- `SentOnBehalfOfName` takes any words, "Nobody Atall" too, and keeps them in the
+  saved draft (as 0x0042001F alone; the address properties beside it stay
+  empty). So the server looks the name up itself and puts the address in.
+- **A reply, a reply to all or a forward of a message in the shared mailbox has
+  `SentOnBehalfOfName` = "Team Support" from the start**, made by a program too.
+  The draft lies in Ana's own Drafts. A reply to all has Team Support itself
+  among the recipients, as the message was to it. With the property emptied,
+  the reply goes out as Ana.
+- `Send` succeeds without the permission. Six seconds later a report
+  (`REPORT.IPM.Note.NDR`, "Undeliverable: ...") is in the Inbox: "You do not have
+  the permission to send the message on behalf of the specified user." The
+  message is in Ana's Sent Items all the same.
+- A forwarded invitation (a `MeetingItem`) has no `SentOnBehalfOfName`, and is
+  from Ana (0x0042001F) also when the invitation lies in the shared mailbox. The
+  property itself can be set and saved; whether Exchange goes by it is not tried.
+- `Resolve` prefers the address book to a contact of the same name. A contact by
+  another name comes as `SMTP` with the mailbox's address, which resolves to the
+  mailbox. A name that only begins like an entry's resolves to it ("team sup").
+- Not tried: legacy Outlook for Mac, whose dictionary has a `sender` of a message
+  that isn't marked read-only. It takes an account that can connect.

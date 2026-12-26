@@ -198,7 +198,7 @@ Basta descrivere ciò che vuoi con parole tue.
 
 ### ✍️ Bozze, modificate sul posto
 
-`outlook_create_draft`, `outlook_reply` e `outlook_forward` accettano testo semplice (con righe vuote tra i paragrafi) oppure HTML. `signature` aggiunge la tua firma sotto il testo ("default", o un nome restituito da `outlook_list_signatures`). Quando chiedi delle modifiche, `outlook_update_draft` modifica la stessa bozza: `edits` per poche parole (la formattazione resta), `body` per riscrivere il tuo testo. In entrambi i casi l'originale citato e la firma restano. Su Windows, le bozze possono avere anche il recapito ritardato, le conferme di lettura e di recapito e il livello di riservatezza.
+`outlook_create_draft`, `outlook_reply` e `outlook_forward` accettano testo semplice (con righe vuote tra i paragrafi) oppure HTML. `signature` aggiunge la tua firma sotto il testo ("default", o un nome restituito da `outlook_list_signatures`). Quando chiedi delle modifiche, `outlook_update_draft` modifica la stessa bozza: `edits` per poche parole (la formattazione resta), `body` per riscrivere il tuo testo. In entrambi i casi l'originale citato e la firma restano. Su Windows, le bozze possono avere anche il recapito ritardato, le conferme di lettura e di recapito e il livello di riservatezza. `from_mailbox` scrive per conto di una cassetta postale condivisa, o di qualcuno che ti ha dato il permesso; la bozza di una risposta a un messaggio in una cassetta condivisa ha quella cassetta come mittente, se non chiedi altro.
 
 ### 🧵 Conversazioni
 
@@ -276,6 +276,7 @@ Gli strumenti, i loro argomenti e le loro risposte sono gli stessi su entrambe l
 - Il calendario di un'altra persona dal nome o dall'indirizzo (`owner`), e lo stato `working_elsewhere`
 - Le regole, l'elenco delle sale, i destinatari recenti di Outlook, e la qualifica, i numeri di telefono, il responsabile e i collaboratori diretti di una persona
 - Il recapito ritardato, le conferme e il livello di riservatezza nelle bozze, e il valore "default" di `signature` (sul Mac la firma si indica per nome)
+- Scrivere per conto di una cassetta postale condivisa o di un'altra persona (`from_mailbox`)
 - Salvare un messaggio come .msg (il Mac salva .eml) e leggere un file .msg allegato
 - La percentuale di completamento di un'attività (`percent_complete`; il Mac distingue solo completata o no)
 - Sapere quale evento o attività è aperto in una finestra propria (il Mac dà il titolo della finestra) e quale risposta si sta scrivendo nel riquadro di lettura, e aprire una singola occorrenza di una serie (il Mac apre la serie)

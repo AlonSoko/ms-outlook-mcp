@@ -14,6 +14,7 @@ import contextlib
 import datetime as dt
 import subprocess
 import time
+from types import SimpleNamespace
 from typing import Any
 
 from ..errors import OutlookError, no_answer, reason, unexpected
@@ -1233,13 +1234,17 @@ class MacBackend:
 
     @staticmethod
     def _no_options(p) -> None:
-        asked = [n for n in ("send_at", "read_receipt", "delivery_receipt", "sensitivity")
+        asked = [n for n in ("send_at", "read_receipt", "delivery_receipt", "sensitivity", "from_mailbox")
                  if getattr(p, n, None) is not None] + (["cancel_delay"] if getattr(p, "cancel_delay", False) else [])
         if asked:
             raise OutlookError(", ".join(asked) + (" isn't" if len(asked) == 1 else " aren't")
                                + " possible on the Mac: legacy Outlook's scripting has no delayed "
-                               "delivery, receipts or sensitivity. Nothing was changed; set them in "
+                               "delivery, receipts, sensitivity or other sender. Nothing was changed; set them in "
                                "Outlook's message window, or use Windows.")
+
+    def writes_for(self, who: str, account: str | None) -> dict[str, Any]:
+        self._no_options(SimpleNamespace(from_mailbox=who))
+        return {}
 
     def create_draft(self, p) -> dict[str, Any]:
         self._no_options(p)
@@ -1278,6 +1283,7 @@ class MacBackend:
         import appscript
         from . import insert_html_on_top, text_to_html
         k = appscript.k
+        self._no_options(p)
         m = self._message(p.id)
         sig = self._signature_html(p.signature) if p.signature else ""  # before making anything
         acct = self._writes_from(m)

@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，原地修改
 
-`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（格式會保留），重寫你自己嗰段文字就用 `body`。兩種做法都會保留引用嘅原文同簽名。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。
+`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（格式會保留），重寫你自己嗰段文字就用 `body`。兩種做法都會保留引用嘅原文同簽名。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。`from_mailbox` 可以代共用信箱，或者代俾咗權限你嘅人寫信；回覆共用信箱入面嘅郵件嗰陣，草稿嘅寄件人預設係嗰個信箱，除非你另有要求。
 
 ### 🧵 對話串
 
@@ -276,6 +276,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - 用名或者地址讀其他人嘅日曆（`owner`），同埋狀態 `working_elsewhere`
 - 規則、會議室清單、Outlook 嘅最近收件人，同埋某人嘅職銜、電話、上司同下屬
 - 草稿嘅延遲傳送、回條同敏感度，同埋 `signature` 嘅 "default"（Mac 用個名嚟揀簽名）
+- 代共用信箱或者其他人寫信（`from_mailbox`）
 - 將郵件存做 .msg（Mac 存做 .eml），同埋讀夾附嘅 .msg 檔案
 - 工作嘅完成百分比（`percent_complete`；Mac 只分完成同未完成）
 - 認出喺獨立視窗打開咗嘅係邊個活動或者工作（Mac 只會俾到視窗標題）、讀取喺閱讀窗格寫緊嘅回覆，同埋打開系列入面嘅其中一次（Mac 會打開成個系列）

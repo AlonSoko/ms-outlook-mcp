@@ -1108,6 +1108,8 @@ class WinBackend:
                 except Exception:  # noqa: BLE001
                     pass
             sender = {"name": name, "email": self._smtp(entry, address)}
+        if not getattr(m, "Sent", True):
+            sender = self._written_for(m) or sender
         recipients: dict[str, list] = {"to": [], "cc": [], "bcc": []}
         try:
             for r in m.Recipients:
@@ -1378,12 +1380,20 @@ class WinBackend:
     def _owner(self, store) -> set[str]:
         """The addresses and the name, in small letters, of the person or team
         whose Exchange mailbox a store is. Nothing for a store that is none."""
+        entry = self._mailbox_of(store)
+        try:
+            return (self._addresses(entry) | {entry.Name.casefold()}) - {""}
+        except Exception:  # noqa: BLE001 - there is none, or it is out of reach
+            return set()
+
+    def _mailbox_of(self, store):
+        """The entry in the address book of the Exchange mailbox a store is, hidden
+        ones too; None for a store that is none, or out of reach."""
         try:
             id = store.PropertyAccessor.GetProperty(PROPTAG + "661B0102")  # PR_MAILBOX_OWNER_ENTRYID
-            entry = self.session().GetAddressEntryFromID(bytes(id).hex().upper())
-            return (self._addresses(entry) | {entry.Name.casefold()}) - {""}
-        except Exception:  # noqa: BLE001 - not on Exchange, or out of reach
-            return set()
+            return self.session().GetAddressEntryFromID(bytes(id).hex().upper())
+        except Exception:  # noqa: BLE001 - not on Exchange
+            return None
 
     def unanswered(self, on: str, since: dt.datetime, now: dt.datetime, min_days: int, person: str | None, names: tuple[str, ...],
                    store: str | None, everything: bool, limit: int, offset: int, preview: int) -> dict[str, Any]:
@@ -1681,6 +1691,8 @@ class WinBackend:
                "cc": [r.Name for r in m.Recipients if r.Type == 2],
                "bcc": [r.Name for r in m.Recipients if r.Type == 3],
                "attachments": m.Attachments.Count, "sent": False, **self._send_options(m)}
+        if sender := self._written_for(m):
+            out["from"] = sender
         if unresolved:
             out["unresolved"] = unresolved
         return out
@@ -1888,9 +1900,112 @@ class WinBackend:
         m.GetInspector  # noqa: B018
         return m.HTMLBody or ""
 
+    def _mailbox(self, who: str) -> tuple[str, str] | None:
+        """The name and address of the Exchange mailbox (or group) someone means by
+        a name or an address. One open here may be hidden from the address book,
+        and Outlook then takes a name that begins the same: its own name wins."""
+        from . import is_address
+        ns, entry = self.session(), None
+        for _ in range(2):
+            r = ns.CreateRecipient(who if entry is None else entry.Address)
+            entry = r.AddressEntry if r.Resolve() else None
+            if entry is None or entry.Type == "EX" or not is_address(entry.Address):
+                break  # else a contact of the user's: whose address is it?
+        found = entry if entry is not None and entry.Type == "EX" else None
+        if not is_address(who) and (found is None or str(found.Name).casefold() != who.casefold()):
+            for s in ns.Stores:
+                try:
+                    same = str(s.DisplayName).casefold() == who.casefold()
+                except Exception:  # noqa: BLE001 - one that can't be opened now
+                    continue
+                if same and (its := self._mailbox_of(s)) is not None:
+                    found = its
+        address = self._smtp(found) if found is not None else None
+        return (found.Name, address) if is_address(address) else None
+
+    def _sender(self, who: str) -> tuple[Any, str, str | None]:
+        """What makes a draft one from `who`: one of the user's accounts, or the
+        address of the mailbox to send for; and a note. Outlook takes any words
+        for the latter, and once it is sent only a report says they were wrong."""
+        from . import parse_recipient, whole_address
+        who = parse_recipient(who)[1]
+        if who.casefold() == "me":
+            return None, "", None
+        accounts = list(self.session().Accounts)
+        for a in accounts:
+            if who.casefold() in (str(a.DisplayName).casefold(), str(a.SmtpAddress).casefold()):
+                return a, "", None
+        if found := self._mailbox(who):
+            for a in accounts:  # by another name or address of theirs
+                if str(a.SmtpAddress).casefold() == found[1].casefold():
+                    return a, "", None
+            return None, found[1], (None if who.casefold() in (str(found[0]).casefold(), found[1].casefold()) else
+                                    f"Outlook took {who!r} as {found[0]} <{found[1]}>: make sure that is the mailbox the user means.")
+        if whole_address(who):
+            return None, who, (f"Outlook does not know {who} as an Exchange mailbox, as when the address book hides it. "
+                               "The draft is from it all the same; have the user check the address.")
+        raise OutlookError(f"Outlook knows no Exchange mailbox {who!r}, or more than one. Give its address "
+                           "(outlook_find_people lists who matches). Nothing was made or changed.")
+
+    def writes_for(self, who: str, account: str | None) -> dict[str, Any]:
+        """Whom drafts would be from, before any is made."""
+        acct, address, note = self._sender(who)
+        if acct is None and not address:
+            acct = self._account(account) if account else self._first_account()
+        name, address = (acct.DisplayName, acct.SmtpAddress) if acct is not None else (self._mailbox(address) or (address, address))
+        return {"from": {"name": name, "email": address}, **({"notes": [note]} if note else {})}
+
+    def _write_for(self, m, sender: tuple[Any, str, str | None], left: str = "no draft was made") -> None:
+        """Make a draft one from whom `_sender` found."""
+        acct, address, _ = sender
+        if acct is not None:
+            self._send_from(m, acct, left)
+        if not address and not str(m.MessageClass).startswith("IPM.Note"):
+            return  # a forwarded invitation: it is the user's, and has no such property
+        try:
+            m.SentOnBehalfOfName = address
+            now = m.SentOnBehalfOfName or ""
+        except Exception as exc:  # noqa: BLE001 - a forwarded invitation, again
+            raise OutlookError(f"Outlook lets programs choose no sender for this message ({reason(exc)}); {left}. "
+                               "Leave out `from_mailbox`, and the user can choose it in Outlook, under From.") from exc
+        if now.casefold() != address.casefold():
+            raise OutlookError(f"Outlook did not take {address!r} as the sender; {left}.")
+
+    def _written_for(self, m) -> dict[str, Any] | None:
+        """Whom an unsent message is from, unless that is the user, through the
+        default account. A reply to a message in a shared mailbox is that
+        mailbox's from the start."""
+        try:
+            name = m.SentOnBehalfOfName or ""
+        except Exception:  # noqa: BLE001 - a forwarded invitation
+            name = ""
+        try:
+            first, acct = self._first_account(), m.SendUsingAccount
+            own = str(first.SmtpAddress).casefold() if first is not None else None
+            other = acct is not None and own is not None and str(acct.SmtpAddress).casefold() != own
+        except Exception:  # noqa: BLE001 - nothing to tell apart
+            own, other = None, False
+        out: dict[str, Any] | None = None
+        if name:
+            out = {"name": name, "email": None}
+            try:
+                found = self._mailbox(name)
+            except Exception:  # noqa: BLE001 - it is told as Outlook has it
+                found = None
+            if found and ("@" in name or name.startswith("/") or found[0].casefold() == name.casefold()):
+                out = {"name": found[0], "email": found[1]}
+            elif "@" in name:
+                out["email"] = name
+            if (out["email"] or "").casefold() == own:
+                out = None
+        if other:
+            address = str(acct.SmtpAddress)
+            out = {**out, "account": address} if out else {"name": str(acct.DisplayName), "email": address}
+        return out
+
     @staticmethod
-    def _send_from(m, acct) -> None:
-        """Set the account a new message goes out from, and check that it took:
+    def _send_from(m, acct, left: str = "no draft was made") -> None:
+        """Set the account a message goes out from, and check that it took:
         a plain property put is ignored without an error."""
         same, why = False, ""
         try:
@@ -1901,14 +2016,16 @@ class WinBackend:
         except Exception as exc:  # noqa: BLE001 - Outlook's own words, below
             why = f" ({reason(exc)})"
         if not same:
-            raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}; "
-                               "no draft was made.")
+            raise OutlookError(f"Outlook did not take {str(acct.SmtpAddress)!r} as the account to send from{why}; {left}.")
 
     def create_draft(self, p) -> dict[str, Any]:
         from . import add_below, body_of, insert_html_on_top, text_to_html, with_body
+        sender = self._sender(p.from_mailbox) if p.from_mailbox else None
         m = self.app().CreateItem(0)
         if p.account:
             self._send_from(m, self._account(p.account))
+        if sender:
+            self._write_for(m, sender)
         m.Subject = p.subject
         body = p.body if p.body_format == "html" else text_to_html(p.body)
         whole = p.body_format == "html" and "<body" in body.lower()  # a document of the caller's own
@@ -1916,7 +2033,7 @@ class WinBackend:
         sig = ""
         done = False
         if p.signature and p.signature.casefold() == "default":
-            acct = self._account(p.account) if p.account else self._first_account()
+            acct = (sender and sender[0]) or (self._account(p.account) if p.account else self._first_account())
             sig, notes = self._default_signature(m, acct, reply=False)
             if sig is None:  # Outlook added its own, in its template: our text goes above it
                 m.HTMLBody = insert_html_on_top(m.HTMLBody, body_of(body))
@@ -1934,6 +2051,8 @@ class WinBackend:
         self._add_recipients(m, p.bcc, 3)
         self._options(m, p)
         out = self._finish(m, p.attachments)
+        if sender and sender[2]:
+            notes = [*notes, sender[2]]
         if notes:
             out["notes"] = notes
         return out
@@ -1943,7 +2062,10 @@ class WinBackend:
         m = self._item(p.id)
         if not str(m.MessageClass).startswith("IPM.Note") and not str(m.MessageClass).startswith("IPM.Schedule"):
             raise OutlookError(f"Only messages can be replied to or forwarded, not {m.MessageClass}.")
+        sender = self._sender(p.from_mailbox) if p.from_mailbox else None
         r = {"reply": m.Reply, "reply_all": m.ReplyAll, "forward": m.Forward}[how]()
+        if sender:
+            self._write_for(r, sender)
         if to:
             self._add_recipients(r, to, 1)
         cc = getattr(p, "cc", None)
@@ -1952,7 +2074,7 @@ class WinBackend:
         fragment = (p.body if p.body_format == "html" else text_to_html(p.body)) if p.body else ""
         notes: list[str] = []
         if p.signature and p.signature.casefold() == "default":  # Outlook puts its own above the quote
-            sig, notes = self._default_signature(r, self._account_of(m), reply=True)
+            sig, notes = self._default_signature(r, (sender and sender[0]) or self._account_of(m), reply=True)
             fragment += sig or ""
         elif p.signature:
             sig, notes = self._named_signature(p.signature)
@@ -1965,6 +2087,10 @@ class WinBackend:
         elif fragment:
             r.HTMLBody = insert_html_on_top(html, fragment)
         out = self._finish(r, p.attachments)
+        if sender and sender[2]:
+            notes = [*notes, sender[2]]
+        if how == "reply_all" and (its := out.get("from")) and {its["name"], its["email"]} & {*out["to"], *out["cc"]}:
+            notes = [*notes, f"{its['name']} is among the recipients too, as Outlook keeps it there, so it gets a copy of its own reply."]
         if notes:
             out["notes"] = notes
         return out
@@ -1991,6 +2117,7 @@ class WinBackend:
             raise OutlookError("The draft has no attachment named " + ", ".join(repr(n) for n in missing)
                                + "; nothing was changed. Its attachments: "
                                + (", ".join(repr(str(a.FileName)) for a in m.Attachments) or "none") + ".")
+        sender = self._sender(p.from_mailbox) if p.from_mailbox else None
         if p.edits:  # first, so a failed edit leaves the draft untouched
             html, counts = edit_html_text(document, p.edits, notes)
         if p.body is not None:
@@ -2007,6 +2134,10 @@ class WinBackend:
                 subject = (m.Subject or "").strip()
                 reply = reply or topic(subject) != subject
                 new, kept, note = rewrite(document, new, self._signatures_html, reply)
+        if sender:  # refused for a forwarded invitation, so before the rest
+            self._write_for(m, sender, "nothing was changed")
+            changed.append("from")
+            notes += filter(None, [sender[2]])
         if p.subject is not None:
             m.Subject = p.subject
             changed.append("subject")
@@ -2058,11 +2189,16 @@ class WinBackend:
         out = {"sent": True, "subject": m.Subject, "to": [r.Name for r in people if r.Type == 1],
                "cc": [r.Name for r in people if r.Type == 2], "bcc": [r.Name for r in people if r.Type == 3]}
         out.update(self._send_options(m))
+        if sender := self._written_for(m):
+            out["from"] = sender
         self._settle(m)
         m.Send()
         out["note"] = "Handed to Outlook; it leaves the Outbox at the next send/receive."
         if "send_at" in out:
             out["note"] = f"Handed to Outlook; delivery is delayed until {out['send_at']} (local time)."
+        if sender and (sender["email"] or "").casefold() not in self._user()[0]:
+            out["note"] += (f" Exchange refuses it if the user may not send for {sender['name']}: "
+                            "an \"Undeliverable\" report then comes to the Inbox.")
         return out
 
     @staticmethod
