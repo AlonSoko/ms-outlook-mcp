@@ -655,3 +655,22 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   `content` can be read and set.
 - `FreeBusy` of an outside address fails with "Cannot load free/busy
   information."
+
+## People, contacts and rules (2026-12-26)
+
+- **Outlook's own filter for contacts tells accents apart**: `cn LIKE '%jose%'`
+  doesn't find "José", nor "zurich" the company "Zürich". So the server reads
+  the folder's table (200 rows at a time; two contacts in 16 ms) and compares
+  the names itself.
+- **A contact added from the address book** has the address type "EX" and
+  "/o=ExchangeLabs/..." as `Email1Address`. `CreateRecipient` of that resolves
+  to the colleague's entry, with the SMTP address, in 8 ms. `Email1DisplayName`
+  is "Ben Cohen (ben@example.com)".
+- **Ids in a table are short ones** in an Exchange mailbox ("EF000000...", 48
+  characters). They open the item, also after Outlook was closed and opened,
+  but aren't equal to the id the item gives; the column 0x66700102 has that one.
+- **A rule's parts**: `Conditions`, `Exceptions` and `Actions` list every kind
+  there is, those not used with `Enabled` false. Reading one rule whole takes
+  0.2 s.
+- **On the Mac** a contact's business address is five fields. Setting the street
+  leaves the city, state, postal code and country as they were.

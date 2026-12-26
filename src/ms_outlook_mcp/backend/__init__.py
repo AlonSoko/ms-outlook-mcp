@@ -1163,15 +1163,70 @@ def rewrite(document: str, new: str, signatures=(), reply: bool = False) -> tupl
     return document, ["signature"] * signed + ["quoted message"] * bool(quotes), " ".join(notes) or None
 
 
+# Letters with a stroke or joined, which are no letter with an accent, and the
+# Russian one that is mostly written without its dots.
+_LETTERS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ı": "i", "æ": "ae", "œ": "oe", "ё": "е"})
+
+
+def _accent(c: str, base: str) -> bool:
+    """Whether a mark may be left out of the letter it is on: accents in Latin
+    and Greek, and the vowel points of Hebrew and Arabic. Elsewhere it makes
+    another letter: ガ is not カ, nor й и."""
+    import unicodedata
+    if not unicodedata.combining(c):
+        return False
+    return "\u0591" <= c <= "\u05c7" or "\u064b" <= c <= "\u065f" or c == "\u0670" or unicodedata.name(base, "").startswith(("LATIN", "GREEK"))
+
+
+def fold(text: str | None, accents: bool = False) -> str:
+    """A name or address as a search compares it: "José  Müller" is "jose
+    muller", or "josé müller" with `accents`."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC" if accents else "NFKD", (text or "").translate(_PLAIN)).casefold()
+    if not accents:
+        kept, base = [], ""
+        for c in text:
+            if not _accent(c, base):
+                kept.append(c)
+            base = base if unicodedata.combining(c) else c
+        text = unicodedata.normalize("NFC", "".join(kept)).translate(_LETTERS)
+    return " ".join(text.split())
+
+
+def finder(query: str) -> Any:
+    """A test of whether a person's name, company or address, as many as there
+    are, fit a query: it is in one of them, or its words are words of them in
+    any order ("Dana Cohen" and "Cohen, Dana"), the last one maybe only begun."""
+    import re
+    q = fold(query)
+    words = [w for w in re.split(r"[\s,;]+", q) if w]
+    looks = [re.compile(rf"(?<![^\W_]){re.escape(w)}" + (r"(?![^\W_])" if i < len(words) else "")) for i, w in enumerate(words, 1)]
+
+    def hit(*texts) -> bool:
+        have = [fold(t) for t in texts if isinstance(t, str)]
+        if any(q in t for t in have):
+            return bool(q)
+        have = have if "@" in q else [re.sub(r"@\S+", " ", t) for t in have]  # "co" is no word of "dana@example.com"
+        return bool(looks) and all(any(w.search(t) for t in have) for w in looks)
+    return hit
+
+
 def how_well(query: str, person: dict) -> int:
     """How well a person or group found for `query` matches it: 0 the whole
     name or address, 1 whole words of the name (or the address up to the "@"),
-    2 the start of words or a part of a hyphenated one, 3 only inside a word
-    ("טל" in "מיטל"), in the address after the "@", or in what the name has in
-    brackets (a company, a department), 4 something else. `matched` marks
-    what Outlook's own lookup found (by an alias, say)."""
+    2 the start of words, a part of a hyphenated one, or a name that has other
+    accents, 3 only inside a word ("טל" in "מיטל"), in the address after the
+    "@", or in what the name has in brackets (a company, a department), 4
+    something else. `matched` marks what Outlook's own lookup found (by an
+    alias, say)."""
+    best = _how_well(*(fold(x, accents=True) for x in (query, person.get("name"), person.get("email"))), person.get("matched"))
+    if best > 2:
+        best = min(best, max(2, _how_well(*map(fold, (query, person.get("name"), person.get("email"))), person.get("matched"))))
+    return best
+
+
+def _how_well(q: str, name: str, email: str, matched: str | None) -> int:
     import re
-    q, name, email = (" ".join((x or "").translate(_PLAIN).casefold().split()) for x in (query, person.get("name"), person.get("email")))
     if q and q in (name, email):
         return 0
     words = [re.escape(w) for w in re.split(r"[\s,;]+", q) if w]
@@ -1181,8 +1236,7 @@ def how_well(query: str, person: dict) -> int:
     local = email if "@" in q else email.split("@")[0]
     if words and (q == local or all(re.search(rf"(?<![\w\-\u05be]){w}(?![\w\-\u05be])", own) for w in words)):
         return 1
-    if words and (all(re.search(rf"(?<![^\W_]){w}", own) for w in words) or re.search(rf"(?<![^\W_]){re.escape(q)}", local)
-                  or person.get("matched")):
+    if words and (all(re.search(rf"(?<![^\W_]){w}", own) for w in words) or re.search(rf"(?<![^\W_]){re.escape(q)}", local) or matched):
         return 2
     return 3 if q in name or q in email else 4
 
@@ -1192,9 +1246,10 @@ BY_LOOKUP = "by Exchange's lookup: the alias, or a detail such as the office"
 
 
 class Matches:
-    """The people a search has found, `limit` at most. Those that fit the query
-    poorly take no one's place, so they don't end the search either, unless any
-    match was asked for."""
+    """The people a search has found, `limit` at most, and whether there are
+    `more`: the search ends with the first one too many. Those that fit the query
+    poorly take no one's place, so they don't end it either, unless any match was
+    asked for."""
 
     def __init__(self, query: str, limit: int, any_match: bool = False) -> None:
         self.query, self.limit, self.any_match = query, limit, any_match
@@ -1205,7 +1260,11 @@ class Matches:
 
     @property
     def full(self) -> bool:
-        return (len(self._kept) if self.any_match else self._count(False)) >= self.limit
+        return (len(self._kept) if self.any_match else self._count(False)) > self.limit
+
+    @property
+    def more(self) -> bool:
+        return len(self._kept) > self.limit
 
     @property
     def good(self) -> int:
@@ -1213,17 +1272,17 @@ class Matches:
 
     def add(self, person: dict) -> bool:
         poor = how_well(self.query, person) > 2
-        if self._count(poor) >= self.limit:
+        if self._count(poor) > self.limit:
             return False
         self._kept.append((poor, person))
         return True
 
     def people(self) -> list[dict]:
-        room = max(self.limit - self._count(False), 0)
+        room = {False: self.limit, True: max(self.limit - self.good, 0)}
         out = []
         for poor, person in self._kept:
-            room -= poor
-            if not poor or room >= 0:
+            room[poor] -= 1
+            if room[poor] >= 0:
                 out.append(person)
         return out
 
@@ -1312,6 +1371,12 @@ def is_address(text: str | None) -> bool:
     """Whether this is one e-mail address, and nothing else."""
     import re
     return re.fullmatch(r'(?:"[^"<>]+"|[^\s<>,;"@]+)@[^\s<>,;"@]+', text or "") is not None
+
+
+def whole_address(text: str | None) -> bool:
+    """Whether this can be a person's whole address: "dana@exam" is a part of one,
+    which a search finds in other ways too."""
+    return is_address(text) and "." in (text or "").rpartition("@")[2]
 
 
 def reach(attendees: list[dict]) -> dict:
