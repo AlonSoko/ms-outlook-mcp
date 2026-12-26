@@ -765,3 +765,54 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   messages at once can be hundreds of megabytes.
 - `replied_to`, `replied_to_all` and `forwarded` are kept apart. `todo_flag` is
   `not flagged`, `not completed` or `completed`; `due_date` is there only with a flag.
+
+## Threads that wait for an answer (2026-12-26)
+
+**Windows** (Outlook 16.0, Exchange Online)
+
+- All that outlook_list_unanswered needs of a message comes as columns of a
+  table: 43 folders with 528 messages of a month take 1.0 s, the first time
+  2.3 s. A shared mailbox, read from the server, takes 10 s the first time,
+  for the walk through its folders, and 2.6 s after that.
+- Exchange's own out-of-office replies have the class
+  `IPM.Note.Rules.OofTemplate.Microsoft`. Those of others look like mail, and
+  only the header `Auto-Submitted` tells. No property has it: the named one
+  (`auto-submitted`) is empty, and PR_AUTO_RESPONSE_SUPPRESS is set on ordinary
+  mail that went through a group too. So the headers are read, of answers that
+  came within 15 minutes.
+- Outlook's own report that a message did not arrive (`REPORT.IPM.Note.NDR`)
+  has a conversation id of its own, and no Message-ID, In-Reply-To or
+  References. Only its topic (PR_CONVERSATION_TOPIC) is that of the message.
+- PR_MESSAGE_TO_ME is false both for someone in Cc and for a member of a group
+  in To. PR_MESSAGE_CC_ME (0x0058000B) tells them apart, and comes as a column.
+- PR_CONVERSATION_ID means a thread only where PR_CONVERSATION_INDEX_TRACKING
+  (0x3016000B) is true. That is so for all mail on Exchange but reports and some
+  invitations sent from here. Without it the id is made of the topic, so all
+  mail with the same subject has the same.
+- PR_EMS_AB_PROXY_ADDRESSES (0x800F101F) of the user's own entry gives all their
+  addresses, in 16 ms.
+- When the user answered (PR_LAST_VERB_EXECUTION_TIME) comes in UTC in a table,
+  since the column is asked for by its number.
+- A message sent for a shared mailbox lies in the user's own Sent Items.
+  SenderName and SenderEmailAddress are the user's; PR_SENT_REPRESENTING_NAME is
+  the mailbox's, but in the sent copy it may be only its address, with
+  PR_SENT_REPRESENTING_EMAIL_ADDRESS empty.
+- Every message that Outlook saves has a ReceivedTime, in a data file as well: a
+  draft's is when it was last saved, a sent one's when it was sent. Outlook sets
+  it by itself and refuses to delete it, so a filter by date finds them all.
+- An item made with `Items.Add("IPM.Note")` in any folder is saved to Drafts; it
+  has to be moved after that.
+
+**Mac** (Outlook 16.118, an Exchange account)
+
+- `was_sent` is false for a draft, true for what was sent from here, and missing
+  for what came in. `class_` tells invitations (`meeting_message`).
+- The headers of 6,655 messages at once are too much for one answer (error
+  -1741). In parts of 200 they come; a part that is still too much is halved.
+- Asking for a property of messages by their places takes about eight times as
+  long for each as asking for all of the folder, so a folder most of which is
+  wanted is read whole. A folder of 6,655 messages takes 10 s, a mailbox with a
+  few hundred 1.9 s.
+- An Outlook that has been in the background for some hours sleeps ("App Nap":
+  `ps -o pri` shows 4) and takes five times as long for every question: 50 s
+  for that folder. It stays so while it is being asked.

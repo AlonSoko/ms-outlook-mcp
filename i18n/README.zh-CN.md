@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->68<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
+  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->69<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 ## 📚 全部工具
 
 <details>
-<summary>全部 <!--tools-->68<!--/tools--> 个工具及其平台限制</summary>
+<summary>全部 <!--tools-->69<!--/tools--> 个工具及其平台限制</summary>
 
 - `outlook_get_status`：哪个 Outlook、其中的账户和存储、今天的日期，以及 Outlook 中设置的工作周
 - `outlook_get_selection`：用户在 Outlook 中选中或打开的内容（“这封邮件”）
@@ -295,6 +295,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_get_message`：一封邮件的完整内容（地址、正文、附件、会议详情）；读取不会把它标为已读
 - `outlook_get_conversation`：一封邮件所在的整个会话，来自所有文件夹，从旧到新，每封邮件只保留它新增的文字
 - `outlook_search_messages`：按文字、主题、发件人、收件人、日期、未读、附件、类别、标志、重要性搜索，分页返回；范围可以是一个文件夹、其子文件夹或整个存储
+- `outlook_list_unanswered`：等待回复的会话（等别人回复，或等你回复），以及已等待的天数；回复在任何文件夹中都算数，外出自动回复不算；不含新闻简报和仅抄送给你的邮件
 - `outlook_save_attachment`：把一个附件保存到这台电脑上的某个文件夹
 - `outlook_save_message`：把整封邮件保存为文件：.msg（Windows）、.eml（Mac），或带有发件人/收件人/主题行的 HTML、文本或 PDF
 - `outlook_read_attachment`：就地读取一个附件，不保存任何内容

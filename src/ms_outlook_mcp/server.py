@@ -80,6 +80,8 @@ them from Outlook.
 3. Read with outlook_get_message, or outlook_get_conversation for a whole
    thread from every folder, oldest first, each message with only the text
    it added. Use the conversation to summarise or answer a thread.
+   "Who hasn't answered me?" and "what do I still have to answer?":
+   outlook_list_unanswered.
 4. Write with outlook_create_draft, outlook_reply or outlook_forward. Give
    plain text (blank lines between paragraphs; right-to-left paragraphs are
    set right to left by themselves) or HTML. Ask for the user's signature

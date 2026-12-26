@@ -142,10 +142,8 @@ def folder_of(n, asked):
     return rows, [red, blue]
 
 
-def backend(rows, cats, asked, between=None):
-    pytest.importorskip("appscript")
-    from ms_outlook_mcp.backend.mac import MacBackend
-
+def program(rows, cats, asked):
+    """Outlook itself, where a message is looked up by its id."""
     class One:
         def __init__(self, i):
             self.i = i
@@ -153,7 +151,7 @@ def backend(rows, cats, asked, between=None):
         def __getattr__(self, prop):
             def get():
                 asked.append("one " + prop)
-                row = next((r for r in rows if r["id"] == self.i), None)
+                row = next((r for r in rows() if r["id"] == self.i), None)
                 if row is None:
                     raise Gone(-1728)
                 if prop == "properties":
@@ -168,9 +166,16 @@ def backend(rows, cats, asked, between=None):
         class categories:
             get = staticmethod(lambda: asked.append("categories") or cats)
             name = Prop(lambda: ["Red", "Blue"])
+    return App
+
+
+def backend(rows, cats, asked, between=None):
+    pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend.mac import MacBackend
+    app = program(lambda: rows, cats, asked)
     folder = type("F", (), {"id": Prop(lambda: 7), "messages": Messages(lambda: rows, asked, between)})()
     b = object.__new__(MacBackend)
-    b.app = lambda: App
+    b.app = lambda: app
     b._folder = lambda path: (None, folder)
     b._folder_path = lambda f: "Ben/Inbox"
     return b
