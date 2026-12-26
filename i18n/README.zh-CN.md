@@ -237,7 +237,7 @@ uv sync
 
 | 工具 | 作用 |
 |---|---|
-| `outlook_describe` | 不带名称时，返回所有工具的列表，每个一行。带名称时，返回这些工具的完整说明和参数。 |
+| `outlook_describe` | 不带名称时，返回在你的平台上可用的工具列表，每个一行。带名称时，返回这些工具的完整说明和参数。 |
 | `outlook_run` | 运行一个工具：`{"tool": "outlook_list_messages", "params": {...}}`。 |
 | `outlook_run_steps` | 在一次调用中按顺序运行多个工具。 |
 
@@ -268,7 +268,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 
 ## 🍎 Windows 和 macOS
 
-工具、参数和返回结果在两个平台上都相同。Mac 版旧版 Outlook 提供给脚本的功能比 Windows 上的经典版 Outlook 少，所以以下功能仅限 Windows，在 Mac 上工具会明确说明：
+工具、参数和返回结果在两个平台上都相同。Mac 版旧版 Outlook 提供给脚本的功能比 Windows 上的经典版 Outlook 少，所以以下功能仅限 Windows。在 Mac 上，仅限 Windows 的工具不会列出，仅限 Windows 的参数会被拒绝并说明原因：
 
 - 创建、修改或取消有与会者的会议（Mac 可以答复邀请、管理自己的约会和读取忙闲状态）
 - 创建重复事件，以及单独修改或删除系列中的某一次（Mac 可以逐次列出和读取，但会修改整个系列）
@@ -281,7 +281,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - 任务的完成百分比（`percent_complete`；Mac 只区分已完成和未完成）
 - 识别在单独窗口中打开的是哪个日程或任务（Mac 只给出窗口标题）、读取阅读窗格中正在撰写的答复，以及打开系列中的某一次（Mac 会打开整个系列）
 
-外出自动回复在 Mac 上可用；Windows 上的经典版 Outlook 没有给脚本提供可行的途径，所以在那里工具会明确说明。在 Mac 上，类别和签名属于应用，而不属于某个账户。Outlook 中设置的工作周，只有当运行服务器的应用拥有“完全磁盘访问权限”时才能在 Mac 上读取；否则 `outlook_find_time` 按周一至周五 9:00 到 17:00 计算，并会说明这一点。
+外出自动回复在 Mac 上可用；Windows 上的经典版 Outlook 没有给脚本提供可行的途径，所以在那里不会列出它的工具。在 Mac 上，类别和签名属于应用，而不属于某个账户。Outlook 中设置的工作周，只有当运行服务器的应用拥有“完全磁盘访问权限”时才能在 Mac 上读取；否则 `outlook_find_time` 按周一至周五 9:00 到 17:00 计算，并会说明这一点。
 
 ## 📚 全部工具
 
@@ -305,7 +305,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_update_draft`：修改未发送的草稿：主题、收件人（整个列表，或只添加、移除一个人）、重要性、附件和正文，可以一次改几个词，也可以整体替换
 - `outlook_send_draft`：发送草稿，仅在设置了 `OUTLOOK_MCP_ALLOW_SEND=1` 时可用
 - `outlook_discard_draft`：删除未发送的草稿（移到“已删除邮件”）
-- `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复
+- `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复和在线会议的加入链接（Teams、Zoom、Google Meet、Webex、GoTo）
 - `outlook_list_calendars`、`outlook_search_events`：打开的邮箱中的所有日历，以及按文字、主题、地点或类别在所有日历中搜索到的事件（各附所在日历）
 - `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。每次重复都有自己的 id（`<series_id>@<time>`）。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人。在 Windows 上，每个参与者都会说明背后是什么：通讯簿中的人员、会议室或组（组附带成员数），或者外部地址；`address_book_only` 会拒绝通讯簿中没有的参与者。事件也可以带文件：创建时用 `attachments`，修改时用 `add_attachments` 和 `remove_attachments`，读取和保存时在 `outlook_read_attachment` 和 `outlook_save_attachment` 中指定 `event`。受邀的会议可用 `outlook_delete_event` 加 `send_response` 从日历中移除：false 不向组织者发送任何内容（Exchange 仍可能向组织者显示你已拒绝），true 拒绝并告知组织者。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：“已删除邮件”里的事件（每个都带所在文件夹），以及把其中一个放回日历。设置 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 后，`outlook_delete_event` 加 `permanent` 会把事件从“已删除邮件”中移除，但只限已在那里的事件
@@ -313,7 +313,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空
 - `outlook_find_time`：人人都合适的会议时间；如未另行指定，则在 Outlook 中设置的工作周内选择
-- `outlook_list_rooms`（Windows）：通讯簿中的会议室列表
+- `outlook_list_rooms`（Windows）：通讯簿中的会议室列表，包括每个会议室的座位数和位置；`seats` 只返回能容纳这么多人的会议室，并单独列出座位数未知的会议室
 - `outlook_find_people`、`outlook_get_person`：Outlook 的最近收件人（Windows）、组织的通讯簿和你的联系人，匹配姓名或地址的任意部分（大型通讯簿用 `match`）；每个结果都注明在哪里找到；某人的详细信息（Windows）、某个组的成员（两个平台）
 - `outlook_resolve_recipient`：像“收件人”框那样，把用户输入的内容确定为一个地址：先查最近收件人，再查联系人，最后查通讯簿，并说明是哪一处给出的
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己的联系人

@@ -753,7 +753,7 @@ class MacBackend:
 
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
-        from . import cut, told
+        from . import cut, join_link, told
         k = appscript.k
         m = self._message(id)
         p = m.properties.get()
@@ -797,6 +797,9 @@ class MacBackend:
                 ev = m.meeting.get()
                 out["meeting"] = {"start": iso(ev.start_time.get()), "end": iso(ev.end_time.get()),
                                   "location": ev.location.get(), "recurring": bool(ev.is_recurring.get())}
+                link = join_link(out["meeting"]["location"], markup=p.get(k.content))
+                if link:
+                    out["meeting"]["join_link"] = link
             except Exception:  # noqa: BLE001 - responses and cancellations
                 pass
         if body != "none":
@@ -1549,7 +1552,7 @@ class MacBackend:
         notes = []
         if any("@" in e["id"] for e in out["events"]):
             notes.append("On the Mac one occurrence of a series (an id with \"@\") can be read, not changed: a change or "
-                         "deletion takes its series_id and applies to the whole series, past ones too.")
+                         "deletion takes the part of the id before the \"@\" and applies to the whole series, past ones too.")
         if unclear:
             notes.append("The times of these series could not be worked out, so they are listed at their first time at "
                          "most; look in Outlook for the others: " + "; ".join(unclear) + ".")
@@ -1737,7 +1740,7 @@ class MacBackend:
 
     def get_event(self, id: str, body: str, max_chars: int) -> dict[str, Any]:
         import appscript
-        from . import cut
+        from . import cut, join_link
         k = appscript.k
         ev, when = self._to_read(id)
         p = ev.properties.get()
@@ -1774,6 +1777,9 @@ class MacBackend:
             out.update(recurring=True, series_id=str(p[k.master].id.get()), changed_occurrence=True)
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
+        link = join_link(out["location"], markup=p.get(k.content))
+        if link:
+            out["join_link"] = link
         if out["recurring"]:
             r = p.get(k.recurrence)
             if isinstance(r, dict):
@@ -2058,7 +2064,7 @@ class MacBackend:
                 "interval_minutes": interval, "people": out,
                 "all_free": common_free(codes, start, interval) if codes else []}
 
-    def list_rooms(self) -> dict[str, Any]:
+    def list_rooms(self, seats=None) -> dict[str, Any]:
         raise OutlookError("Listing rooms isn't available on the Mac. A room's address still "
                            "works in outlook_get_free_busy.")
 

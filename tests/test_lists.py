@@ -212,7 +212,8 @@ def test_a_windows_search_pages_through_every_folder(monkeypatch):
         assert out["more"] == (offset < 14) and ts[1].sorted is None  # an empty folder takes no more questions
         pages += out["messages"]
     assert [m["id"] for m in pages] == [str(n) for n in range(20)]
-    assert pages[0] == {"id": "0", "folder": "Ana/0", "subject": "m0", "from": "Ben Cohen", "received": "2026-12-01T12:00:00", "unread": False, "categories": []}
+    assert pages[0] == {"id": "0", "folder": "Ana/0", "subject": "m0", "from": "Ben Cohen", "received": "2026-12-01T12:00:00", "unread": False, "categories": [],
+                        "importance": "normal", "has_attachments": False, "kind": "IPM.Note"}
     assert {k: pages[1][k] for k in ("folder", "importance", "has_attachments", "kind")} == {"folder": "Ana/2", "importance": "high", "has_attachments": True, "kind": "IPM.Post"}
 
 
@@ -467,7 +468,7 @@ def test_mail_that_arrives_while_many_are_read(when):
 def test_the_tools_pass_on_what_was_asked(monkeypatch):
     from ms_outlook_mcp import tools
     asked = []
-    monkeypatch.setattr(tools.be, "backend", lambda: NS(search_messages=lambda *a: asked.append(a) or {}, list_messages=lambda *a: asked.append(a) or {}))
+    monkeypatch.setattr(tools.be, "backend", lambda: NS(search_messages=lambda *a: asked.append(a) or {"messages": []}, list_messages=lambda *a: asked.append(a) or {"messages": []}))
     tools.list_messages(tools.ListMessages(folder="Inbox", preview_chars=0))
     tools.search_messages(tools.SearchMessages(recipient=" Chen ", flag="follow_up", importance="high", limit=5, offset=10, preview_chars=50))
     tools.search_messages(tools.SearchMessages(recipient='"Chen Wei" <chen@x.com>'))

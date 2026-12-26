@@ -12,7 +12,7 @@ from ms_outlook_mcp import backend as be
 from ms_outlook_mcp.backend.worker import Worker
 from ms_outlook_mcp.errors import OutlookError
 from ms_outlook_mcp.server import build, describe
-from ms_outlook_mcp.tools import TOOLS, call
+from ms_outlook_mcp.tools import TOOLS, call, offered
 
 
 class FakeBackend:
@@ -156,14 +156,14 @@ def text(result):
 def test_catalog_mode_offers_three_tools_and_reaches_all():
     names = {t.name for t in asyncio.run(build("catalog").list_tools())}
     assert names == {"outlook_describe", "outlook_run", "outlook_run_steps"}
-    assert {d["name"] for d in describe()} == set(TOOLS)
+    assert {d["name"] for d in describe()} == set(offered()) and all(describe([name]) for name in TOOLS)
     detail = describe(["outlook_list_messages"])[0]
     assert set(detail["arguments"]) == {"folder", "limit", "offset", "unread_only", "preview_chars"}
 
 
 def test_full_mode_registers_every_tool():
     names = {t.name for t in asyncio.run(build("full").list_tools())}
-    assert names == set(TOOLS)
+    assert names == set(offered()) and len(names) > 50
 
 
 def test_the_tool_mode_comes_from_outlook_tool_mode(monkeypatch):

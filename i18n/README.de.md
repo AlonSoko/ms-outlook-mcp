@@ -237,7 +237,7 @@ Ein Client sendet mit jeder Anfrage die Beschreibung jedes Tools, das er auflist
 
 | Tool | Wirkung |
 |---|---|
-| `outlook_describe` | Ohne Namen die Liste aller Tools, eine Zeile pro Tool. Mit Namen deren vollständige Beschreibung und Argumente. |
+| `outlook_describe` | Ohne Namen die Liste der Tools, die auf Ihrer Plattform funktionieren, eine Zeile pro Tool. Mit Namen deren vollständige Beschreibung und Argumente. |
 | `outlook_run` | Führt ein Tool aus: `{"tool": "outlook_list_messages", "params": {...}}`. |
 | `outlook_run_steps` | Führt mehrere nacheinander in einem Aufruf aus. |
 
@@ -268,7 +268,7 @@ Outlook schützt seine Skriptschnittstelle vor Programmen, denen es nicht vertra
 
 ## 🍎 Windows und macOS
 
-Die Tools, ihre Argumente und ihre Antworten sind auf beiden Plattformen gleich. Legacy Outlook für Mac bietet Skripten weniger als das klassische Outlook unter Windows. Deshalb gibt es Folgendes nur unter Windows, und auf dem Mac sagt das Tool es:
+Die Tools, ihre Argumente und ihre Antworten sind auf beiden Plattformen gleich. Legacy Outlook für Mac bietet Skripten weniger als das klassische Outlook unter Windows. Deshalb gibt es Folgendes nur unter Windows. Auf dem Mac wird ein Tool, das es nur für Windows gibt, nicht aufgelistet, und ein solches Argument wird mit Begründung abgelehnt:
 
 - Besprechungen mit Teilnehmern erstellen, ändern oder absagen (der Mac beantwortet Einladungen, verwaltet seine eigenen Termine und liest Frei/Gebucht-Zeiten)
 - Einen Serientermin erstellen sowie ein einzelnes Vorkommen einer Serie ändern oder löschen (der Mac listet und liest jedes einzeln und ändert die ganze Serie)
@@ -281,7 +281,7 @@ Die Tools, ihre Argumente und ihre Antworten sind auf beiden Plattformen gleich.
 - Wie weit eine Aufgabe ist, in Prozent (`percent_complete`; der Mac kennt nur erledigt oder nicht)
 - Welcher Termin oder welche Aufgabe in einem eigenen Fenster geöffnet ist (der Mac nennt den Titel des Fensters), eine Antwort, die gerade im Lesebereich geschrieben wird, und das Öffnen eines einzelnen Vorkommens einer Serie (der Mac öffnet die Serie)
 
-Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Windows bietet Skripten keinen funktionierenden Weg dorthin, daher sagen die Tools es dort. Auf dem Mac gehören Kategorien und Signaturen zur App, nicht zu einem einzelnen Konto. Die in Outlook eingestellte Arbeitswoche lässt sich dort nur lesen, wenn die App, unter der der Server läuft, Festplattenvollzugriff hat; ohne ihn nimmt `outlook_find_time` Montag bis Freitag, 9:00 bis 17:00 Uhr, und sagt es.
+Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Windows bietet Skripten keinen funktionierenden Weg dorthin, daher werden die Tools dafür dort nicht aufgelistet. Auf dem Mac gehören Kategorien und Signaturen zur App, nicht zu einem einzelnen Konto. Die in Outlook eingestellte Arbeitswoche lässt sich dort nur lesen, wenn die App, unter der der Server läuft, Festplattenvollzugriff hat; ohne ihn nimmt `outlook_find_time` Montag bis Freitag, 9:00 bis 17:00 Uhr, und sagt es.
 
 ## 📚 Alle Tools
 
@@ -305,7 +305,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_update_draft`: ändert einen nicht gesendeten Entwurf: Betreff, Empfänger (die ganze Liste, oder eine Person dazu oder weg), Wichtigkeit, Anhänge und den Text, wenige Wörter auf einmal oder komplett
 - `outlook_send_draft`: sendet einen Entwurf, nur mit `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: löscht einen nicht gesendeten Entwurf (nach Gelöschte Elemente)
-- `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer
+- `outlook_list_events`, `outlook_get_event`: die Termine eines Kalenders in einem Zeitraum und ein Termin vollständig, mit den Antworten der Teilnehmer und dem Teilnahmelink einer Onlinebesprechung (Teams, Zoom, Google Meet, Webex, GoTo)
 - `outlook_list_calendars`, `outlook_search_events`: alle Kalender der geöffneten Postfächer, und Termine nach Wörtern, Betreff, Ort oder Kategorie in allen davon gesucht, jeweils mit ihrem Kalender
 - `outlook_create_event`, `outlook_update_event`, `outlook_delete_event`: Termine und unter Windows Besprechungen mit Teilnehmern, Räumen und Serienmuster; eine Besprechung wird gespeichert, nicht gesendet. Jedes Vorkommen hat eine eigene ID (`<series_id>@<time>`). Bei einer Besprechung, zu der Sie eingeladen wurden, ändern sich nur Kategorien, Erinnerung, Anzeigen-als und das Privat-Kennzeichen Ihrer eigenen Kopie, und niemand wird benachrichtigt. Unter Windows gibt jeder Teilnehmer an, was dahintersteht: eine Person, ein Raum oder eine Gruppe aus dem Adressbuch (eine Gruppe mit ihrer Mitgliederzahl) oder eine externe Adresse; `address_book_only` lehnt Teilnehmer ab, die das Adressbuch nicht kennt. Auch Termine tragen Dateien: `attachments` beim Erstellen, `add_attachments` und `remove_attachments` beim Ändern, und `event` bei `outlook_read_attachment` und `outlook_save_attachment`. Eine Besprechung, zu der Sie eingeladen wurden, entfernt `outlook_delete_event` mit `send_response` aus Ihrem Kalender: false ohne dem Organisator etwas zu senden (Exchange kann ihm die Absage trotzdem anzeigen), true lehnt ab und teilt es ihm mit.
 - `outlook_list_deleted_events`, `outlook_restore_event` (Windows): die Termine in Gelöschte Elemente, jeder mit dem Ordner, in dem er liegt, und einer davon zurück in einen Kalender. Mit `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` entfernt `outlook_delete_event` mit `permanent` einen Termin aus Gelöschte Elemente, und nur einen, der schon dort liegt
@@ -313,7 +313,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_respond_to_meeting`: zusagen, mit Vorbehalt oder absagen; den Organisator zu benachrichtigen braucht `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: wann Personen und Räume gebucht sind und wann alle frei sind
 - `outlook_find_time`: Besprechungszeiten, die allen passen, in der in Outlook eingestellten Arbeitswoche, wenn Sie keine andere angeben
-- `outlook_list_rooms` (Windows): die Raumliste des Adressbuchs
+- `outlook_list_rooms` (Windows): die Raumliste des Adressbuchs, mit Plätzen und Ort jedes Raums; `seats` nennt nur die Räume für so viele Personen und getrennt davon die, deren Größe nicht bekannt ist
 - `outlook_find_people`, `outlook_get_person`: die zuletzt verwendeten Empfänger von Outlook (Windows), das Adressbuch der Organisation und Ihre Kontakte, mit Treffern auf jeden Teil eines Namens oder einer Adresse (`match` für große Adressbücher); jedes Ergebnis nennt seine Quelle; die Details einer Person (Windows), die Mitglieder einer Gruppe (beide)
 - `outlook_resolve_recipient`: das Eingegebene als eine Adresse, wie im Feld „An“: zuerst die zuletzt verwendeten Empfänger, dann die Kontakte, dann das Adressbuch, mit der Angabe, welche Quelle geantwortet hat
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: Ihre eigenen Kontakte

@@ -27,7 +27,7 @@ class Recorder:
     def __getattr__(self, name):
         def record(*args):
             self.calls.append((name, *args))
-            return {"ok": True}
+            return {"ok": True, "events": []}
         return record
 
 

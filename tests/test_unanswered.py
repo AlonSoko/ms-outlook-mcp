@@ -442,7 +442,7 @@ def test_windows_tells_who_has_not_answered(monkeypatch):
     assert {k: v for k, v in r.items() if k != "messages"} == {
         "waiting_on": "others", "since": "2026-11-26", "total": 1, "offset": 0, "count": 1, "more": False}
     assert r["messages"] == [{"id": "q", "folder": "Ana/Sent Items", "subject": "Plan", "from": "Ana Ruiz", "received": at(3), "unread": False,
-                              "categories": [], "to": "Ben; Chen", "waiting_days": 3}]
+                              "categories": [], "importance": "normal", "has_attachments": False, "kind": "IPM.Note", "to": "Ben; Chen", "waiting_days": 3}]
     assert "datereceived" in sent.log[0] and sent.log[0] != sent.log[1]  # the page alone is read again
 
 

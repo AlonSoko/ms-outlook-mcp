@@ -8,6 +8,7 @@ outlook_describe and outlook_run (catalog mode).
 from __future__ import annotations
 
 import datetime as dt
+import sys
 from dataclasses import dataclass
 from typing import Annotated, Any, Callable, Literal
 
@@ -66,16 +67,35 @@ class Tool:
     params: type[Params]
     run: Callable[[Any], Any]
     read_only: bool = True
+    only: str | None = None  # the one platform (sys.platform) where Outlook can do it
 
 
 TOOLS: dict[str, Tool] = {}
+WINDOWS, MAC = "win32", "darwin"
 
 
-def tool(name: str, params: type[Params], read_only: bool = True):
+def tool(name: str, params: type[Params], read_only: bool = True, only: str | None = None):
     def register(func: Callable[[Any], Any]) -> Callable[[Any], Any]:
-        TOOLS[name] = Tool(name, (func.__doc__ or "").strip(), params, func, read_only)
+        TOOLS[name] = Tool(name, (func.__doc__ or "").strip(), params, func, read_only, only)
         return func
     return register
+
+
+def works_here(t: Tool) -> bool:
+    """Whether Outlook on this computer's system can do it at all. One that it
+    can't do is not listed; called all the same, it says why."""
+    return t.only in (None, sys.platform) or sys.platform not in (WINDOWS, MAC)
+
+
+def offered() -> dict[str, Tool]:
+    return {name: t for name, t in TOOLS.items() if works_here(t)}
+
+
+def _lean(out: dict[str, Any], rows: str, *once: str) -> dict[str, Any]:
+    """A list's answer without what goes without saying; `once` is said above
+    the rows when it is the same for all."""
+    out[rows] = [be.lean(r) for r in out[rows]]
+    return be.told_once(out, *once, rows=rows)
 
 
 # -- status -------------------------------------------------------------------
@@ -125,7 +145,11 @@ def get_selection(p: GetSelection) -> dict[str, Any]:
     `kind` says which tool reads an item (outlook_get_message, outlook_get_event,
     outlook_get_contact, outlook_get_task) with its id; "other" is something none
     of them reads, such as a note, with Outlook's name for it as `type`."""
-    return be.backend().selection(p.limit)
+    out = be.backend().selection(p.limit)
+    for one in ("open", "writing"):
+        if one in out:
+            out[one] = be.lean(out[one])
+    return _lean(out, "selected") if "selected" in out else out
 
 
 class OpenItem(Params):
@@ -154,13 +178,13 @@ class ListFolders(Params):
 @tool("outlook_list_folders", ListFolders)
 def list_folders(p: ListFolders) -> dict[str, Any]:
     """The folders of one store or all of them, as paths ("<store>/Inbox/Projects")
-    with their type (mail, calendar, contacts, tasks, notes). `default` says which
+    with their type (calendar, contacts, tasks, notes; none for mail). `default` says which
     is the Inbox, Sent Items, Drafts, Deleted Items, Junk Email or Outbox where
     it has another name. A slash inside a folder's name is written %2F in its path,
     and "%49nbox" is a folder somebody named Inbox beside the mailbox's own one,
     which has another name. On the Mac, On My Computer is a store too: listed when
     mail is kept there."""
-    return be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh)
+    return _lean(be.backend().list_folders(p.store, p.with_counts, p.depth, p.refresh), "folders")
 
 
 # -- messages -----------------------------------------------------------------
@@ -178,13 +202,14 @@ class ListMessages(Params):
 @tool("outlook_list_messages", ListMessages)
 def list_messages(p: ListMessages) -> dict[str, Any]:
     """Messages in a folder, newest first: subject, sender (`from`, and the
-    address as `email`), time received, read state, categories, the first people
-    in To and the start of the text; `importance` and `has_attachments`, on the
-    Mac only when high or low and when there are any. Told only where there is
-    something to tell: `replied` and `forwarded` (Windows keeps only the last of
-    the two), `flag` ("follow_up", with its `due` date, or "complete"). `total`
-    is how many match, for paging with `offset`."""
-    return be.backend().list_messages(p.folder, p.limit, p.offset, p.unread_only, p.preview_chars)
+    address as `email`), time received, the first people in To and the start of
+    the text. The rest only where there is something to tell: `unread`,
+    `categories`, `has_attachments`, `importance` (high or low), `replied` and
+    `forwarded` (Windows keeps only the last of the two), `flag` ("follow_up",
+    with its `due` date, or "complete"), and on Windows `kind` when it is not an
+    ordinary message (an invitation, a report). `total` is how many match, for
+    paging with `offset`."""
+    return _lean(be.backend().list_messages(p.folder, p.limit, p.offset, p.unread_only, p.preview_chars), "messages")
 
 
 # -- one message ----------------------------------------------------------------
@@ -199,7 +224,8 @@ def get_message(p: GetMessage) -> dict[str, Any]:
     """One message in full: sender and recipients with their addresses, times,
     body, attachments (with the index outlook_save_attachment takes), categories,
     flag, whether it was replied to or forwarded (Windows keeps only the last of
-    the two), and for meeting messages the meeting's time and place."""
+    the two), and for meeting messages the meeting's time and place, with its
+    `join_link` when it is held online."""
     return be.backend().get_message(p.id, p.body, p.max_body_chars)
 
 
@@ -226,7 +252,8 @@ class SearchMessages(Params):
 @tool("outlook_search_messages", SearchMessages)
 def search_messages(p: SearchMessages) -> dict[str, Any]:
     """Messages matching every criterion given, newest first, each as in
-    outlook_list_messages and with the folder it is in. `total` is how many match.
+    outlook_list_messages and with the folder it is in (told once, above them,
+    when it is the same for all). `total` is how many match.
     At least one criterion is needed."""
     from ..backend import parse_recipient
     from ..errors import OutlookError
@@ -241,7 +268,7 @@ def search_messages(p: SearchMessages) -> dict[str, Any]:
                            "outlook_list_messages.")
     if p.since and p.until and p.since >= p.until:
         raise OutlookError("`since` must be before `until`.")
-    return be.backend().search_messages(c, p.folder, p.scope, p.limit, p.offset, p.preview_chars)
+    return _lean(be.backend().search_messages(c, p.folder, p.scope, p.limit, p.offset, p.preview_chars), "messages", "folder")
 
 
 class ListUnanswered(Params):
@@ -280,8 +307,8 @@ def list_unanswered(p: ListUnanswered) -> dict[str, Any]:
     name, person = parse_recipient(p.person or "")
     now = dt.datetime.now().replace(microsecond=0)
     since = (now - dt.timedelta(days=p.days)).replace(hour=0, minute=0, second=0)
-    return be.backend().unanswered(p.waiting_on, since, now, p.min_days, person or None, (name,) if name else (), p.store,
-                                   p.include_all, p.limit, p.offset, p.preview_chars)
+    return _lean(be.backend().unanswered(p.waiting_on, since, now, p.min_days, person or None, (name,) if name else (), p.store,
+                                         p.include_all, p.limit, p.offset, p.preview_chars), "messages", "folder")
 
 
 class GetConversation(Params):
@@ -297,7 +324,8 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
     """The whole thread a message belongs to, oldest first, from every folder
     of its mailbox (Inbox, Sent Items, Drafts, other folders): who wrote what
     and when. By default each message's text is only what it added, without
-    the earlier messages it quotes. Nothing is marked read."""
+    the earlier messages it quotes. `draft` marks one that is not sent yet, and a
+    folder they are all in is told once, above them. Nothing is marked read."""
     from ..backend import cut, new_text
     b = be.backend()
     conv = b.conversation(p.id, 200, p.include_deleted)
@@ -312,6 +340,8 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
         if p.body != "none":
             text, quoted = new_text(m.get("body")) if p.body == "new" else (m.get("body") or "", False)
             out.update(cut(text, p.max_body_chars))
+            if not out["truncated"]:
+                del out["body_length"]
             if quoted:
                 out["quoted_removed"] = True
         messages.append((out, it.get("start")))
@@ -320,7 +350,7 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
     dropped = max(0, len(messages) - p.limit)
     asked = [m for m, start in messages[:dropped] if start]  # an old one, which the limit would leave out
     shown = [*asked, *(m for m, _start in messages[dropped + len(asked):])]
-    result = {"topic": conv["topic"], "count": len(messages), "messages": shown}
+    result = _lean({"topic": conv["topic"], "count": len(messages), "messages": shown}, "messages", "folder")
     beyond = conv.get("left_out", 0) + (conv.get("deleted_left_out", 0) if p.include_deleted else 0)
     if dropped or beyond:  # cut by the limit here, and by the 200 read at most
         result["older_left_out"] = dropped + beyond
@@ -796,24 +826,26 @@ class ListEvents(Params):
 @tool("outlook_list_events", ListEvents)
 def list_events(p: ListEvents) -> dict[str, Any]:
     """Events between two times, each occurrence of a recurring event on its own,
-    in order: subject, times, place, whether it is a meeting, your answer. An
-    occurrence's id ("<series_id>@<time>") reaches that occurrence alone, on
-    the Mac only to read it; its `series_id` reaches the whole series."""
+    in order: subject, times, place, free/busy status, and where it is so `all_day`,
+    `meeting` (with its organizer and your answer), `recurring`, `cancelled`. An
+    occurrence's id ("<series id>@<time>") reaches that occurrence alone, on the
+    Mac only to read it; the part before the "@" reaches the whole series. One
+    that was moved or changed may have an id of its own, with a `series_id`."""
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
     if _longer(p.start, p.end, 366):
         raise OutlookError("Ask for at most a year at a time.")
-    return be.backend().list_events(p.start, p.end, p.calendar, p.owner, p.limit)
+    return _lean(be.backend().list_events(p.start, p.end, p.calendar, p.owner, p.limit), "events")
 
 
 @tool("outlook_list_calendars", Params)
 def list_calendars(p: Params) -> dict[str, Any]:
     """Every calendar in the open mailboxes (your own, extra ones you made, and
-    shared mailboxes'): its path, to pass as `calendar`, and which is each
-    mailbox's default. outlook_search_events searches them all. On Windows a
+    shared mailboxes'): its path, to pass as `calendar`, and `default` on each
+    mailbox's default one. outlook_search_events searches them all. On Windows a
     calendar kept inside a mail folder is not listed: give its path instead."""
-    return be.backend().list_calendars()
+    return _lean(be.backend().list_calendars(), "calendars")
 
 
 class SearchEvents(Params):
@@ -830,7 +862,8 @@ class SearchEvents(Params):
 @tool("outlook_search_events", SearchEvents)
 def search_events(p: SearchEvents) -> dict[str, Any]:
     """Events matching every criterion given, in every calendar unless one is
-    named, earliest first, each with the calendar it is in. Without dates it
+    named, earliest first, each with the calendar it is in (told once, above
+    them, when it is the same for all). Without dates it
     looks from a year ago to a year ahead. On Windows each occurrence of a
     recurring event that matches is listed on its own, as outlook_list_events
     lists it (a series matches by its own subject, description and so on). On
@@ -848,7 +881,7 @@ def search_events(p: SearchEvents) -> dict[str, Any]:
         raise OutlookError("`since` must be before `until`.")
     if _longer(since, until, 5 * 366):
         raise OutlookError("Search at most five years at a time.")
-    return be.backend().search_events(p, since, until)
+    return _lean(be.backend().search_events(p, since, until), "events", "calendar")
 
 
 class EventId(Params):
@@ -867,7 +900,8 @@ def get_event(p: GetEvent) -> dict[str, Any]:
     with its member count, a contact, or an outside address), organizer, recurrence,
     reminder, free/busy status, categories, the description and its attachments
     (outlook_read_attachment and outlook_save_attachment with `event` reach
-    them)."""
+    them). `join_link` is where to join a meeting held online (Teams, Zoom, Google
+    Meet, Webex, GoTo), when its place or description has the address."""
     return be.backend().get_event(p.id, p.body, p.max_body_chars)
 
 
@@ -1016,10 +1050,10 @@ class UpdateEvent(EventFields):
 def update_event(p: UpdateEvent) -> dict[str, Any]:
     """Change an event (the fields given; the rest stay, and `start` alone
     moves the event at its length). An occurrence's id
-    changes that occurrence only (Windows); the series_id changes every one
-    (give `start` and `end` on the date outlook_get_event gives for the
-    series_id: only the time of day changes, and the occurrences then have
-    new ids).
+    changes that occurrence only (Windows); the series' id, the part before the
+    "@", changes every one (give `start` and `end` on the date outlook_get_event
+    gives for the series: only the time of day changes, and the occurrences then
+    have new ids).
     For a meeting already sent, the change is saved but attendees hear of it
     only after outlook_send_meeting. On a meeting you were invited to, only
     your own copy's categories, reminder_minutes, show_as and private can
@@ -1033,7 +1067,7 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
     return be.backend().update_event(p)
 
 
-@tool("outlook_send_meeting", EventId, read_only=False)
+@tool("outlook_send_meeting", EventId, read_only=False, only=WINDOWS)
 def send_meeting(p: EventId) -> dict[str, Any]:
     """Send a meeting's invitations, or its update after outlook_update_event.
     Windows only. Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). Attendees taken
@@ -1049,7 +1083,7 @@ class CancelMeeting(EventId):
     message: str = Field("", description="A note to the attendees.")
 
 
-@tool("outlook_cancel_meeting", CancelMeeting, read_only=False)
+@tool("outlook_cancel_meeting", CancelMeeting, read_only=False, only=WINDOWS)
 def cancel_meeting(p: CancelMeeting) -> dict[str, Any]:
     """Cancel a meeting you organized: attendees get a cancellation and it
     leaves your calendar. Windows only. Needs sending to be allowed. If its
@@ -1077,7 +1111,7 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     show the organizer that), true declines it and tells the organizer. An
     occurrence's id deletes that occurrence only (Windows): it does not go
     to Deleted Items and can't be restored, so confirm with the user first.
-    A series_id deletes the whole series. On Windows, when the event went to
+    The series' id, the part before its "@", deletes the whole series. On Windows, when the event went to
     Deleted Items, the answer gives the `calendar` it was in and its `id`
     there, for outlook_restore_event; a `note` says when either couldn't be
     found (outlook_list_deleted_events lists the ids). `permanent` with such
@@ -1107,10 +1141,11 @@ class ListDeletedEvents(Params):
     limit: int = Field(50, ge=1, le=500, description="How many to return, earliest first.")
 
 
-@tool("outlook_list_deleted_events", ListDeletedEvents)
+@tool("outlook_list_deleted_events", ListDeletedEvents, only=WINDOWS)
 def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
     """Windows only: the events in Deleted Items, in every open mailbox, earliest
-    first: each with its id, times, subject and the folder it is in.
+    first: each with its id, times, subject and the folder it is in (told once,
+    above them, when it is the same for all).
     outlook_restore_event puts one back in a calendar; outlook_delete_event
     with `permanent` removes one, if the server allows it. An occurrence
     deleted from a series is not here: it never goes to Deleted Items.
@@ -1120,7 +1155,7 @@ def list_deleted_events(p: ListDeletedEvents) -> dict[str, Any]:
     since, until = p.since, p.until
     if since and until and since >= until:
         raise OutlookError("`since` must be before `until`.")
-    return be.backend().list_deleted_events(p.subject, since, until, p.limit)
+    return _lean(be.backend().list_deleted_events(p.subject, since, until, p.limit), "events", "folder")
 
 
 class RestoreEvent(Params):
@@ -1128,7 +1163,7 @@ class RestoreEvent(Params):
     calendar: str | None = Field(None, description="The calendar to put it in (a path from outlook_list_calendars), such as the `calendar` outlook_delete_event answered with. Left out: the default calendar of the mailbox whose Deleted Items holds it, which may not be where it was.")
 
 
-@tool("outlook_restore_event", RestoreEvent, read_only=False)
+@tool("outlook_restore_event", RestoreEvent, read_only=False, only=WINDOWS)
 def restore_event(p: RestoreEvent) -> dict[str, Any]:
     """Windows only: put an event from Deleted Items back in a calendar, with its
     times, attendees and recurrence. Outlook doesn't record which calendar it
@@ -1182,7 +1217,7 @@ Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 class FindTime(Params):
     people: People = Field(min_length=1, max_length=20, description="Who must be free: addresses or names. Include the user's own address to check their calendar too.")
     optional: People = Field(default_factory=list, max_length=20, description="Who should be free if possible: times they are free rank first.")
-    rooms: list[str] = Field(default_factory=list, max_length=20, description="Rooms to choose from (addresses or names): a time needs one of them free.")
+    rooms: list[str] = Field(default_factory=list, max_length=20, description="Rooms to choose from (addresses or names; on Windows outlook_list_rooms has them): a time needs one of them free.")
     duration_minutes: int = Field(30, ge=5, le=600)
     start: dt.datetime = Field(description="Look from this local time (ISO 8601; a date alone means its morning).")
     end: EndTime = Field(description="Up to this local time; a date alone takes in that whole day.")
@@ -1351,10 +1386,18 @@ def find_time(p: FindTime) -> dict[str, Any]:
     return out
 
 
-@tool("outlook_list_rooms", NoParams)
-def list_rooms(p: NoParams) -> dict[str, Any]:
-    """The meeting rooms in the address book (Exchange's room list). Windows only."""
-    return be.backend().list_rooms()
+class ListRooms(Params):
+    seats: int | None = Field(None, ge=1, le=100000, description="Only rooms for this many people or more, the smallest first.")
+
+
+@tool("outlook_list_rooms", ListRooms, only=WINDOWS)
+def list_rooms(p: ListRooms) -> dict[str, Any]:
+    """The meeting rooms in the address book (Exchange's room list), each with its
+    address and, where the organization filled them in, its `seats` and
+    `location`. With `seats`, rooms that don't tell their size are under
+    `seats_not_known`. For "a room for four tomorrow at ten": `seats` 4 here,
+    then outlook_find_time or outlook_get_free_busy with those rooms. Windows only."""
+    return be.backend().list_rooms(p.seats)
 
 
 # -- people ------------------------------------------------------------------------
@@ -1386,7 +1429,8 @@ def find_people(p: FindPeople) -> dict[str, Any]:
     """Look people, groups and rooms up: Outlook's recent recipients (the
     suggestions under To, on Windows), the organization's address book and
     your contacts. Each result has name, address, kind, `source` (which of the
-    three found it) and on Windows job title, department, office and phone.
+    three found it) and on Windows job title, department, office and phone, and
+    of a room its `seats`, where they are known.
     The recent recipients and contacts match any part of a name or address;
     the address book, see `match` (on the Mac, Exchange's name lookup: the
     start of any word of a name, alias or address). `searched` says what was
@@ -1569,8 +1613,9 @@ class ListTasks(Params):
 
 @tool("outlook_list_tasks", ListTasks)
 def list_tasks(p: ListTasks) -> dict[str, Any]:
-    """Tasks, those due first; completed ones only when asked."""
-    return be.backend().list_tasks(p.folder, p.include_completed, p.limit)
+    """Tasks, those due first; completed ones only when asked. `priority` is
+    told when it is high or low, `completed` when it is."""
+    return _lean(be.backend().list_tasks(p.folder, p.include_completed, p.limit), "tasks")
 
 
 @tool("outlook_get_task", ItemId)
@@ -1971,7 +2016,7 @@ class AccountOnly(Params):
     account: str | None = Field(None, description="The account (name or address); the default one if left out.")
 
 
-@tool("outlook_get_auto_reply", AccountOnly)
+@tool("outlook_get_auto_reply", AccountOnly, only=MAC)
 def get_auto_reply(p: AccountOnly) -> dict[str, Any]:
     """The out-of-office (automatic replies) setting: on or off, the schedule and
     the replies inside and outside the organization. Mac only: classic Outlook
@@ -1988,7 +2033,7 @@ class SetAutoReply(AccountOnly):
     end: EndTime | None = Field(None, description="A date alone takes in that whole day.")
 
 
-@tool("outlook_set_auto_reply", SetAutoReply, read_only=False)
+@tool("outlook_set_auto_reply", SetAutoReply, read_only=False, only=MAC)
 def set_auto_reply(p: SetAutoReply) -> dict[str, Any]:
     """Turn out-of-office replies on or off, set their text, schedule and who
     outside gets one. People who write to you get the reply, so check the text
@@ -2005,7 +2050,7 @@ class StoreOnly(Params):
     store: str | None = Field(None, description="The store (mailbox) whose rules; the default one if left out.")
 
 
-@tool("outlook_list_rules", StoreOnly)
+@tool("outlook_list_rules", StoreOnly, only=WINDOWS)
 def list_rules(p: StoreOnly) -> dict[str, Any]:
     """The mail rules, in the order they run, with what each looks for, its
     exceptions and what it does. `other` names the parts whose values aren't
@@ -2041,7 +2086,7 @@ def rule_fault(p: CreateRule) -> str | None:
     return None
 
 
-@tool("outlook_create_rule", CreateRule, read_only=False)
+@tool("outlook_create_rule", CreateRule, read_only=False, only=WINDOWS)
 def create_rule(p: CreateRule) -> dict[str, Any]:
     """Add a rule for incoming mail: when every given condition matches, do the
     given actions. Windows only. Saving rules takes several seconds (Outlook
@@ -2069,7 +2114,7 @@ class UpdateRule(StoreOnly):
     order: int | None = Field(None, ge=1, description="Its place in the order rules run (1 = first).")
 
 
-@tool("outlook_update_rule", UpdateRule, read_only=False)
+@tool("outlook_update_rule", UpdateRule, read_only=False, only=WINDOWS)
 def update_rule(p: UpdateRule) -> dict[str, Any]:
     """Change a rule: only the parts given; the rest, including conditions and
     actions this server does not show, stay as they are. A rule left with no
@@ -2089,13 +2134,13 @@ class EnableRule(RuleName):
     enabled: bool
 
 
-@tool("outlook_enable_rule", EnableRule, read_only=False)
+@tool("outlook_enable_rule", EnableRule, read_only=False, only=WINDOWS)
 def enable_rule(p: EnableRule) -> dict[str, Any]:
     """Turn a rule on or off. Windows only."""
     return be.backend().enable_rule(p.store, p.name, p.enabled)
 
 
-@tool("outlook_delete_rule", RuleName, read_only=False)
+@tool("outlook_delete_rule", RuleName, read_only=False, only=WINDOWS)
 def delete_rule(p: RuleName) -> dict[str, Any]:
     """Delete a rule (rules have no Deleted Items: it is gone). Windows only."""
     return be.backend().delete_rule(p.store, p.name)
@@ -2148,7 +2193,7 @@ def call(name: str, arguments: dict[str, Any] | None, caller: late.Caller | None
     """Validate `arguments` for tool `name` and run it on the Outlook worker."""
     t = TOOLS.get(name)
     if t is None:
-        raise OutlookError(f"No tool named {name!r}. Tools: {', '.join(sorted(TOOLS))}.")
+        raise OutlookError(f"No tool named {name!r}. Tools: {', '.join(sorted(offered()))}.")
     params = t.params.model_validate(arguments or {})
     caller = caller or late.Caller()
 

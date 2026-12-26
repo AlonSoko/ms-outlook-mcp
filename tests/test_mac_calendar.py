@@ -176,7 +176,7 @@ def test_mac_lists_each_occurrence_of_a_series():
     assert [(e["id"], e["start"], e["end"][11:16], e["recurring"], e.get("series_id")) for e in out["events"]] == [
         ("5@2026-12-01T09:00", "2026-12-01T09:00:00", "10:00", True, "5"), ("7", "2026-12-08T12:00:00", "13:00", False, None),
         ("6", "2026-12-09T15:00:00", "16:00", True, "5"), ("5@2026-12-15T09:00", "2026-12-15T09:00:00", "10:00", True, "5")]
-    assert [e.get("changed_occurrence") for e in out["events"]] == [None, None, True, None] and "series_id" in out["note"]
+    assert [e.get("changed_occurrence") for e in out["events"]] == [None, None, True, None] and 'the part of the id before the "@"' in out["note"]
     out = listed(b, D(2026, 12, 1), D(2026, 12, 20), limit=2)
     assert out["count"] == 2 and out["more"] and len(out["events"]) == 2
     assert "note" not in listed(b, D(2026, 12, 8, 11), D(2026, 12, 8, 14))

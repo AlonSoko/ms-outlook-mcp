@@ -31,12 +31,13 @@ def always_calls(tool):
     return set(re.findall(r"\bbe\.backend\(\)\.(\w+)\(", "\n".join(always)))
 
 
-@pytest.mark.parametrize("backend, words, one_of_them", [
-    ("mac", "Windows only", "outlook_send_meeting"), ("win", "Mac only", "outlook_get_auto_reply")])
-def test_a_tool_one_platform_always_refuses_says_so(backend, words, one_of_them):
+@pytest.mark.parametrize("backend, words, one_of_them, only", [
+    ("mac", "Windows only", "outlook_send_meeting", "win32"), ("win", "Mac only", "outlook_get_auto_reply", "darwin")])
+def test_a_tool_one_platform_always_refuses_says_so_and_is_listed_only_on_the_other(backend, words, one_of_them, only):
     refused = refused_by(backend)
     never_there = {name for name, tool in TOOLS.items() if always_calls(tool) & refused}
     assert one_of_them in never_there
+    assert never_there == {name for name, tool in TOOLS.items() if tool.only == only}
     assert never_there == {name for name, tool in TOOLS.items() if re.search(rf"(^|\. ){words}\b", " ".join(tool.description.split()))}
 
 
