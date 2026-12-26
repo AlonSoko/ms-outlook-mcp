@@ -53,7 +53,25 @@ def test_each_word_may_be_in_the_subject_or_the_body():
 def test_a_colleagues_exchange_address_does_not_match_a_word():
     f = dasl(Criteria(sender="exchange"))
     assert """"urn:schemas:httpmail:fromemail" LIKE '%exchange%' AND NOT("urn:schemas:httpmail:fromemail" LIKE '/o=%')""" in f
-    assert "NOT" not in dasl(Criteria(sender="/o=ExchangeLabs/cn=ana"))  # it was asked for
+    for asked in ("/o=ExchangeLabs/cn=ana", "/O=EXCHANGELABS/OU=x", "o=ExchangeLabs", "/cn=Recipients/cn=ana", "CN=ana", "ou=x"):
+        assert "NOT" not in dasl(Criteria(sender=asked))  # it was asked for
+    for other in ("foo=bar@x.com", "ana@x.com", "SRS0=a=do=x.com=ana@y.com"):
+        assert "NOT" in dasl(Criteria(sender=other))
+
+
+def test_spaces_around_a_sender_are_not_looked_for(monkeypatch):
+    from ms_outlook_mcp import tools
+    asked = []
+    monkeypatch.setattr(tools.be, "backend", lambda: NS(search_messages=lambda c, *a: asked.append(c.sender) or {}))
+    search_messages(SearchMessages(sender=" ana@x.com\n"))
+    assert asked == ["ana@x.com"]
+    with pytest.raises(OutlookError, match="at least one criterion"):
+        search_messages(SearchMessages(sender="  "))
+
+
+def test_how_many_words_a_search_takes_is_said():
+    for model in (SearchMessages, SearchEvents):
+        assert "12 at most" in model.model_fields["text"].description
 
 
 class Table:
@@ -131,6 +149,12 @@ def test_an_attachment_that_cant_be_read_does_not_hide_the_others():
 def test_outlooks_own_words_for_an_error():
     assert reason(refusal("Access denied.")) == "Access denied." and unexpected(refusal("Access denied.")) == "Outlook reported: Access denied."
     assert reason(RuntimeError("no access")) == "no access" and reason(KeyError()) == "KeyError" and unexpected(RuntimeError("x")) == "Outlook reported: RuntimeError: x"
+    for said in (None, "  "):
+        silent = refusal("")
+        silent.excepinfo, silent.hresult, silent.strerror = (4096, "Microsoft Outlook", said, None, 0, -2147221233), -2147352567, "Exception occurred."
+        assert reason(silent) == "Exception occurred (0x8004010F)"
+        silent.excepinfo = None
+        assert unexpected(silent) == "Outlook reported: Exception occurred (0x80020009)"
     b = object.__new__(WinBackend)
     b._folder = lambda path: NS(FolderPath=r"\\Ana\Inbox", GetTable=lambda flt: (_ for _ in ()).throw(refusal("Cannot parse condition.")))
     with pytest.raises(OutlookError, match=r": Cannot parse condition\.$"):
@@ -151,6 +175,9 @@ def test_an_edit_keeps_its_line_breaks():
         # but one more than `find` has is
         assert "<p>The price is <br>600.<br><br></p>" in edit_html_text(PAGE, [E(f"{line}500.{line}", f"{line * 2}600.{line * 3}")])[0]
         assert "<p>The price is 600.</p>" in edit_html_text(PAGE, [E(f"{line * 2}500.{line}", f"{line}600.")])[0]
+        # with spaces beside them too
+        for find, new in ((f"500.{line}  ", f"600.{line}  "), (f" {line}500.", f" {line}600."), (f"500. {line}", f"600.{line}"), (f"500.{line}\t", "600.")):
+            assert "<p>The price is" in (out := edit_html_text(PAGE, [E(find, new)])[0]) and "<br>" not in out
 
 
 def test_an_edit_tells_what_it_left_in_the_quote():
@@ -264,3 +291,25 @@ def test_the_words_of_a_search_on_the_mac():
     for test in asked:
         assert re.findall(r"plain_text_content\.contains\(u?'([^']*)'\)", test) == ["budget", "next year"]
     assert len(asked) == 2
+
+
+@mac_only
+def test_a_reply_that_drafts_does_not_show_is_not_left_unsaid():
+    """It is in Drafts, but Outlook would not say which one it is."""
+    from ms_outlook_mcp.backend.mac import MacBackend
+    b, asked, moved = object.__new__(MacBackend), [], []
+    slow = type("CommandError", (Exception,), {"errornumber": -1712})
+
+    def ids(error):
+        def get():
+            asked.append(1)
+            if len(asked) % 2 == 0:
+                raise error
+            return [1]
+        return get
+    for error, expected in ((RuntimeError("busy"), OutlookError), (slow(), slow)):
+        drafts = NS(messages=NS(id=NS(get=ids(error))))
+        with pytest.raises(expected) as got:
+            b._into_drafts(NS(move=lambda to: moved.append(to)), NS(drafts=NS(get=lambda: drafts)))
+        assert expected is slow or "Look for it in Outlook's Drafts before making another" in str(got.value) and "(busy)" in str(got.value)
+    assert len(moved) == 2

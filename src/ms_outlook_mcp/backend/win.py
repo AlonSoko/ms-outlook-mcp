@@ -2822,6 +2822,8 @@ class WinBackend:
             parts = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))] if len(words) < 5 else []
             try:
                 for start in dict.fromkeys([q, *(x for a, b in parts for x in (f"{a}, {b}", f"{b}, {a}", f"{b} {a}"))]):
+                    if found.full:
+                        break
                     lo, hi = 1, n + 1
                     while lo < hi:
                         mid = (lo + hi) // 2

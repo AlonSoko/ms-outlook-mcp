@@ -889,7 +889,13 @@ class MacBackend:
         drafts = acct.drafts.get()
         before = set(drafts.messages.id.get())
         msg.move(to=drafts)
-        new = [i for i in drafts.messages.id.get() if i not in before]
+        try:
+            new = [i for i in drafts.messages.id.get() if i not in before]
+        except Exception as exc:  # noqa: BLE001
+            if no_answer(exc):
+                raise
+            raise OutlookError("Outlook made the reply and moved it to Drafts, but then didn't say which one it is "
+                               f"({reason(exc)}). Look for it in Outlook's Drafts before making another.") from exc
         if len(new) != 1:
             raise OutlookError("Outlook made the reply but it did not arrive in Drafts; "
                                "look for it in Outlook's Drafts, \"Temporary Items\" and Deleted Items.")
