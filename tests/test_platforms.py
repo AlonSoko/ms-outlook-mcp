@@ -56,6 +56,11 @@ WHEN = {"subject": "x", "start": "2026-12-29T10:00", "end": "2026-12-29T10:30"}
     ("outlook_create_draft", {"sensitivity": "private"}),
     ("outlook_create_draft", {"send_at": "2099-01-01T09:00"}),
     ("outlook_update_draft", {"id": "1", "cancel_delay": True}),
+    ("outlook_create_draft", {"from_mailbox": "Team Support"}),
+    ("outlook_update_draft", {"id": "1", "from_mailbox": "me"}),
+    ("outlook_reply", {"id": "1", "from_mailbox": "Team Support"}),
+    ("outlook_create_drafts", {"subject": "x", "body": "x", "rows": [{"to": "ben@example.com"}], "preview": True, "from_mailbox": "Team Support"}),
+    ("outlook_forward", {"id": "1", "to": ["ben@example.com"], "from_mailbox": "Team Support"}),
     ("outlook_update_task", {"id": "1", "percent_complete": 40}),
 ])
 def test_an_argument_the_mac_refuses_says_so(monkeypatch, tool, given):
