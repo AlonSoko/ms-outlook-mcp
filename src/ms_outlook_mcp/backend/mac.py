@@ -1583,7 +1583,7 @@ class MacBackend:
     def find_people(self, query: str, limit: int, account: str | None = None,
                     match: str = "auto") -> dict[str, Any]:
         import appscript
-        from . import BY_LOOKUP, Matches, clean, how_well
+        from . import BY_LOOKUP, Matches, clean, finder, how_well, whole_address
         k = appscript.k
         acct = self._account(account)
         found, seen = Matches(query, limit, any_match=match == "anywhere"), set()
@@ -1602,14 +1602,14 @@ class MacBackend:
                             "source": "address book"})
             fit = how_well(query, person)
             if len(records) == 1 and fit > 2:
-                if "@" in query:
+                if whole_address(query.strip()):
                     person["matched"] = "by another address"
                 elif fit == 4 and len(query.split()) == 1:
                     person["matched"] = BY_LOOKUP
             found.add(person)
         # The account's own contacts.
         book = self._book(None, acct)
-        q = query.casefold()
+        hit = finder(query)
         if book is not None:
             ref = book.contacts
             ids = ref.id.get()
@@ -1619,8 +1619,7 @@ class MacBackend:
                     if found.full:
                         break
                     addrs = [m.get(k.address) for m in (mails[i] or []) if isinstance(m, dict)]
-                    texts = [names[i], companies[i], *addrs]
-                    if not any(isinstance(t, str) and q in t.casefold() for t in texts):
+                    if not hit(names[i], companies[i], *addrs):
                         continue
                     if addrs and addrs[0].casefold() in seen:
                         continue
@@ -1633,7 +1632,7 @@ class MacBackend:
                     "recent recipients: not readable in Outlook for Mac"]
         people = found.people()
         return {"query": query, "account": acct.name.get(), "count": len(people), "people": people,
-                "searched": searched}
+                "searched": searched, **({"more": True} if found.more else {})}
 
     def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
         import appscript
@@ -1686,7 +1685,7 @@ class MacBackend:
 
     def list_contacts(self, folder, query, limit, offset) -> dict[str, Any]:
         import appscript
-        from . import clean
+        from . import clean, finder
         k = appscript.k
         book = self._book(folder) if folder else self._book(None)
         if book is None:
@@ -1697,11 +1696,11 @@ class MacBackend:
         if ids:
             cols = [ref.display_name.get(), ref.company.get(), ref.email_addresses.get(),
                     ref.business_phone_number.get(), ref.mobile_number.get()]
-            q = (query or "").casefold()
+            hit = finder(query) if query else None
             for i, cid in enumerate(ids):
                 name, company, mails, bphone, mobile = (c[i] for c in cols)
                 addrs = [m.get(k.address) for m in (mails or []) if isinstance(m, dict)]
-                if q and not any(isinstance(t, str) and q in t.casefold() for t in (name, company, *addrs)):
+                if hit and not hit(name, company, *addrs):
                     continue
                 rows.append(clean({"id": str(cid), "name": name if isinstance(name, str) else None,
                                    "company": company if isinstance(company, str) else None,
@@ -1782,6 +1781,9 @@ class MacBackend:
         cats = self._categories(p.categories) if p.categories else None
         for key, value in self._contact_props(p).items():
             getattr(c, key.name).set(value)
+        if p.business_address is not None:  # it is the whole address, and went into the street
+            for rest in (c.business_city, c.business_state, c.business_zip, c.business_country):
+                rest.set("")
         if p.categories is not None:
             c.category.set(cats or [])
         return self.get_contact(p.id)

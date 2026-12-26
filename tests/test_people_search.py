@@ -1,6 +1,9 @@
 """Finding people: the recent-recipients list, matching anywhere, and
 resolving what the user typed into one recipient."""
 
+import sys
+from types import SimpleNamespace as NS
+
 import pytest
 
 from ms_outlook_mcp import autocomplete as ac
@@ -75,7 +78,7 @@ def win_backend(session):
     from ms_outlook_mcp.backend.win import WinBackend
     b = object.__new__(WinBackend)
     b.session = lambda: session
-    b._entry_summary = lambda e: {"name": e.Name, "email": e._smtp, "kind": "group" if e.AddressEntryUserType == 1 else "person"}
+    b._entry_summary = lambda e: be.clean({"name": e.Name, "email": e._smtp, "kind": {1: "group", 11: "group", 10: "contact"}.get(e.AddressEntryUserType, "person")})
     return b
 
 
@@ -285,8 +288,8 @@ def test_poor_matches_are_not_counted(people):
 
 
 @pytest.mark.parametrize("query, name, alias, marked", [
-    ("dl7", "Dana Levi", "dl7", "by the alias"),
-    ("old@example.com", "Dana Levi", "dl7", "by another address"),
+    ("dl7", "Dana Levi", "dl7", "by the alias"), ("jmüller", "Jan M", "JMüller", "by the alias"),
+    ("old@example.com", "Dana Levi", "dl7", "by another address"), ("old@exa", "Dana Levi", "dl7", None),
     ("haifa", "Dana Levi", "dl7", None),            # by the office, say
     ("dana", "Yossi Levi (Dana Systems)", "yossi", None),
     ("dana", "Dana Levi", "dana", None),            # the name says it
@@ -356,3 +359,220 @@ def test_mac_a_lone_result_of_exchange_is_chosen_and_told(query, records, chosen
         be.worker().stop()
     assert (out["recipient"]["name"] if out["resolved"] else None) == chosen
     assert (note in out["note"]) if note else (not out["resolved"] or "note" not in out)
+
+
+# -- words in any order, accents, and how many ----------------------------------------
+@pytest.mark.parametrize("query, name, fits", [
+    ("Dana Cohen", "Cohen, Dana", True), ("cohen, dana", "Dana Cohen", True), ("cohen dana", "Dana Levi", False), ("jose alvarez", "Álvarez, José", True),
+    ("JOSÉ", "Jose Alvarez", True), ("ana ohen", "Dana Cohen", False), ("na co", "Dana Cohen", True), ("da co", "Dana Cohen", False),
+    ("cohen da", "Dana Cohen", True), ("dan levi", "Daniel Levin", False), ("levi dan", "Daniel Levi", True), ("cohen dana", "Dana M. Cohen", True),
+    ("dana co", "Dana Levi dana@example.com", False), ("dana@example", "Dana Levi dana@example.com", True), ("\u200f", "Dana", False), (", ;", "Dana", False), ("strasse", "Straße 5", True),
+    ("soren", "Søren Łukasz", True), ("lukasz", "Søren Łukasz", True), ("aether oeuvre", "Æther Œuvre", True), ("שלום", "שָׁלוֹם כהן", True), ("istanbul", "İSTANBUL ofisi", True), ("a.b", "axb", False),
+    ("ダン", "ダン リー", True), ("ﾀﾞﾝ", "ダン リー", True), ("ダン", "タン ウェイ", False), ("たかた", "たかだ", False), ("이수지", "이수진", False), ("이수", "이수진", True),
+    ("Андрей", "Андреи", False), ("Семенов", "Семёнов", True), ("สุดา", "สูดา", False), ("أحمد", "أَحْمَد علي", True), ("Παπας", "Παπάς", True),
+])
+def test_a_person_is_found_by_words_in_any_order_and_without_accents(query, name, fits):
+    assert be.finder(query)(None, name) is fits
+    if fits:
+        assert be.how_well(query, {"name": name}) <= 3
+
+
+@pytest.mark.parametrize("query, found, chosen", [
+    ("José García", [person("Jose Garcia", email="o@example.com"), person("José García", "address book", "j@example.com")], "José García"),
+    ("José", [person("Jose Garcia", email="o@example.com"), person("José Levi", "address book", "j@example.com")], None),
+    ("jose", [person("José Levi", email="o@example.com"), person("Jose Garcia", "address book", "j@example.com")], None),
+    ("jose garcia", [person("José García", "address book")], "José García"), ("José García", [person("Jose Garcia")], "Jose Garcia"),
+    ("José García", [person("Jose\u0301 Garci\u0301a"), person("Jose Garcia", "address book", "o@example.com")], "Jose\u0301 Garci\u0301a"),
+    ("müller", [person("Xmuller", "address book")], None),
+])
+def test_accents_as_typed_come_first(people, query, found, chosen):
+    people(found)
+    out = call("outlook_resolve_recipient", {"query": query})
+    assert (out["recipient"]["name"] if out["resolved"] else None) == chosen
+
+
+def test_words_may_be_in_the_name_and_the_company():
+    hit = be.finder("dana acme")
+    assert hit("Dana Levi", "Acme Ltd") and not hit("Dana Levi", None) and not hit() and not hit(object(), 5)
+
+
+def test_more_is_said_only_when_others_fit_too(monkeypatch):
+    book = Book([Entry(f"Dana {i}", f"d{i}@example.com") for i in range(4)] + [Entry("Yordana", "y@example.com")])
+    out = win_backend(Session(book)).find_people("dana", 3, None, "auto")
+    assert out["count"] == 3 and out["more"] is True and [p["name"] for p in out["people"]] == ["Dana 0", "Dana 1", "Dana 2"]
+    for limit in (5, 9):
+        out = win_backend(Session(book)).find_people("dana", limit, None, "auto")
+        assert out["count"] == 5 and "more" not in out
+    out = win_backend(Session(book)).find_people("dana", 4, None, "auto")  # the fifth fits poorly, and takes no one's place
+    assert out["more"] and "Yordana" not in [p["name"] for p in out["people"]]
+    out = win_backend(Session(book)).find_people("dana", 2, None, "anywhere")
+    assert out["count"] == 2 and out["more"]
+
+
+@pytest.mark.parametrize("query, found", [("dana cohen", ["Cohen, Dana"]), ("Cohen, Dana", ["Cohen, Dana"]), ("ben van dyke", ["Van Dyke, Ben"]), ("levi eli", ["Eli Levi"]), ("cohen dana", ["Cohen, Dana"]), ("van dyke ben", ["Van Dyke, Ben"]),
+                                          ("elodie", ["Élodie Roy"]), ("coop", ["Coop A", "Coop B"])])
+def test_a_large_book_is_searched_by_the_last_name_too(monkeypatch, query, found):
+    from ms_outlook_mcp.backend import win
+    monkeypatch.setattr(win, "GAL_SCAN_LIMIT", 5)
+    names = ["Cohen, Dana", "Van Dyke, Ben", "Eli Levi", "Élodie Roy", "Coop A", "Co-op X", "Coop B"] + [f"{c}{c}{c} {i}" for c in "abcdefghijklmnopqrstuvwxyz" for i in range(20)]
+    book = Book([Entry(n, f"{i}@example.com") for i, n in enumerate(names)])
+    book.entries.sort(key=lambda e: be.fold(e.Name).replace("-", ""))  # as Outlook sorts: signs and accents don't count
+    b = win_backend(Session(book))
+    out = b.find_people(query, 20, None, "start")
+    assert [p["name"] for p in out["people"]] == found and book.reads < 400
+
+
+def test_a_large_book_whose_order_is_not_quite_ours(monkeypatch):
+    from ms_outlook_mcp.backend import win
+    monkeypatch.setattr(win, "GAL_SCAN_LIMIT", 5)
+    for before in range(12):  # wherever the search for the first one lands
+        names = [f"Aa {i:02}" for i in range(before)] + ["Coop A", "Co-op X", "Co-op Y", "Coop B"] + [f"Zz {i:02}" for i in range(9)]
+        book = Book([Entry(n, f"{i}@example.com") for i, n in enumerate(names)])
+        book.entries.sort(key=lambda e: names.index(e.Name))
+        out = win_backend(Session(book)).find_people("coop", 20, None, "start")
+        assert sorted(p["name"] for p in out["people"]) == ["Coop A", "Coop B"], before
+    many = [f"Aa {i}" for i in range(9)] + [f"Dana {i:02}" for i in range(40)] + ["Zz"]
+    out = win_backend(Session(Book([Entry(n, f"{i}@example.com") for i, n in enumerate(many)]))).find_people("dana", 50, None, "start")
+    assert out["count"] == 40
+
+
+class Contacts:
+    """A contacts folder, by the columns that are asked for."""
+
+    def __init__(self, *rows):
+        self.rows, self.asked = rows, 0
+
+    def GetTable(self):
+        rows, me = [tuple(r) for r in self.rows], self
+
+        class Table:
+            Columns = NS(RemoveAll=lambda: None, Add=lambda c: None)
+            Sort = staticmethod(lambda by: None)
+            EndOfTable = property(lambda s: not rows)
+
+            def GetArray(self, n):
+                me.asked += 1
+                out, rows[:n] = tuple(rows[:n]), []
+                return out
+        return Table()
+
+
+DN = "/o=ExchangeLabs/ou=Exchange Administrative Group/cn=Recipients/cn="
+
+
+def contacts_backend(contacts, known=None):
+    from ms_outlook_mcp.backend.win import WinBackend
+    b = object.__new__(WinBackend)
+
+    def recipient(address):
+        if known is None:
+            raise RuntimeError("offline")
+        return NS(Resolve=lambda: address in known, AddressEntry=NS(Type="EX", GetExchangeUser=lambda: NS(PrimarySmtpAddress=known.get(address))))
+    b.session = lambda: NS(CreateRecipient=recipient)
+    b._typed_folder = lambda *a: contacts
+    return b
+
+
+def test_a_contact_from_the_address_book_has_its_real_address(monkeypatch):
+    from ms_outlook_mcp.backend import win
+    monkeypatch.setattr(win, "path_of", lambda f: "ana/Contacts")
+    rows = [("1", "Ben Cohen", None, DN + "ben", "Ben Cohen (ben@example.com)", None, None, "IPM.Contact", b"\x00\xef"),
+            ("2", "José Levi", "Zürich AG", "jose@example.com", "José Levi (old@example.com)", "1", "2", "IPM.Contact", None),
+            ("3", "Team", None, None, None, None, None, "IPM.DistList", None)]
+    b = contacts_backend(Contacts(*rows), {DN + "ben": "ben.new@example.com"})
+    out = b.list_contacts(None, None, 10, 0)
+    assert out["total"] == 3 and out["contacts"] == [
+        {"id": "1", "name": "Ben Cohen", "email": "ben@example.com"},
+        {"id": "2", "name": "José Levi", "company": "Zürich AG", "email": "jose@example.com", "business_phone": "1", "mobile_phone": "2"},
+        {"id": "3", "name": "Team", "kind": "contact group"}]
+    ids = lambda **kw: [c["id"] for c in b.list_contacts(None, kw.pop("query", None), kw.pop("limit", 10), kw.pop("offset", 0))["contacts"]]  # noqa: E731
+    assert ids(query="ben@ex") == ["1"] and ids(query="levi jose") == ["2"] and ids(query="zurich") == ["2"] and ids(query="team") == ["3"]
+    assert ids(query="exchange") == [] and ids(query="old@") == [] and ids(limit=1, offset=1) == ["2"]
+    assert b._contact_address(DN + "ben", rows[0][4]) == "ben.new@example.com" == b._contact_address(DN + "ben", "Ben", ask=False)
+    # No longer in the address book, offline, or an entry that has no other address either.
+    for known in ({}, None, {DN + "ben": ""}, {DN + "ben": DN + "ben"}):
+        assert contacts_backend(None, known)._contact_address(DN + "ben", rows[0][4]) == "ben@example.com"
+        assert contacts_backend(None, known)._contact_address(DN + "ben", "Ben") == DN + "ben"
+    assert b._contact_address("", "") is None
+
+
+def test_a_contact_in_full_and_among_people_has_its_real_address():
+    b = contacts_backend(None, {DN + "ben": "ben@example.com"})
+    card = {n: "" for n in ("FullName FirstName LastName CompanyName JobTitle Department Email1Address Email1DisplayName Email2Address Email2DisplayName Email3Address "
+                            "Email3DisplayName BusinessTelephoneNumber MobileTelephoneNumber HomeTelephoneNumber BusinessAddress Body Categories").split()}
+    root = NS(Name="ana", FolderPath=r"\\ana", Parent=None)
+    b._item = lambda id: NS(**{**card, "MessageClass": "IPM.Contact", "Email1Address": DN + "ben", "Email3Address": "b@example.org"}, Parent=root)
+    from ms_outlook_mcp.backend import win
+    mp = pytest.MonkeyPatch()
+    mp.setattr(win, "path_of", lambda f: "ana/Contacts")
+    mp.setattr(win, "categories_of", lambda c: [])
+    try:
+        assert b.get_contact("1")["emails"] == ["ben@example.com", "b@example.org"]
+    finally:
+        mp.undo()
+
+    class Both(Session):  # Ben is in the address book, and among the contacts
+        def GetDefaultFolder(self, n):
+            return Contacts(("1", "Ben Cohen", None, DN + "ben", "x", None, None, "IPM.Contact", None), ("2", "Ben Levi", "Acme", "bl@example.com", "x", None, None, "IPM.Contact", b"\x00\xef"),
+                            ("3", "Bens", None, None, None, None, None, "IPM.DistList", None)) if n == 10 else super().GetDefaultFolder(n)
+    s = Both(Book([Entry("Ben Cohen", "ben@example.com")]))
+    b2 = win_backend(s)
+    b2._contact_address = b._contact_address
+    out = b2.find_people("ben", 20, None, "auto")
+    assert [(p["name"], p["source"], p["kind"]) for p in out["people"]] == [("Ben Cohen", "address book", "person"), ("Ben Levi", "contacts", "contact"), ("Bens", "contacts", "contact group")]
+    assert [p.get("contact_id") for p in out["people"]] == [None, "00EF", "3"]
+
+    # Outlook's own lookup finds a contact too, by the name and address together.
+    s.CreateRecipient = lambda text: NS(Resolve=lambda: True, AddressEntry=Entry("Ben Levi (bl@example.com)", "bl@example.com", user_type=10))
+    out = b2.find_people("ben levi", 20, None, "auto")
+    assert out["people"] == [{"name": "Ben Levi", "email": "bl@example.com", "company": "Acme", "kind": "contact", "source": "contacts", "contact_id": "00EF"}]
+    s.CreateRecipient = lambda text: NS(Resolve=lambda: True, AddressEntry=Entry(text, text, user_type=30))  # an address alone
+    assert b2.find_people("BL@example.com", 20, None, "auto")["people"][0]["contact_id"] == "00EF"
+    s.CreateRecipient = lambda text: NS(Resolve=lambda: True, AddressEntry=Entry("Bens", "", user_type=11))
+    out = b2.find_people("bens", 20, None, "auto")
+    assert out["people"] == [{"name": "Bens", "kind": "contact group", "source": "contacts", "contact_id": "3"}]
+    s.CreateRecipient = lambda text: NS(Resolve=lambda: True, AddressEntry=Entry("Sales", "bl@example.com", user_type=1))  # a colleagues' group
+    assert b2.find_people("sales", 20, None, "auto")["people"][0]["name"] == "Sales"
+
+
+# -- outlook for mac ------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac backend needs appscript")
+def test_mac_contacts_by_words_in_any_order(monkeypatch):
+    from appscript import k
+
+    from ms_outlook_mcp.backend.mac import MacBackend
+    got = lambda v: NS(get=lambda: v)  # noqa: E731
+    people = [("José Álvarez", "Zürich AG", "jose@example.com"), ("Dana Cohen", k.missing_value, "dana@example.com"), ("Dan Cohen", k.missing_value, None)]
+    ref = NS(id=got([1, 2, 3]), display_name=got([p[0] for p in people]), company=got([p[1] for p in people]), business_phone_number=got([k.missing_value] * 3),
+             mobile_number=got([k.missing_value] * 3), email_addresses=got([[{k.address: p[2]}] if p[2] else [] for p in people]))
+    b = object.__new__(MacBackend)
+    b._account = lambda name: NS(name=got("Ben"))
+    b._book = lambda path, acct=None: NS(contacts=ref, account=got(None))
+    b._at = lambda acct, book: "Ben/Contacts"
+    b.app = lambda: NS(resolve_names=lambda acct, for_name: [])
+    names = lambda out: [p["name"] for p in out.get("people", out.get("contacts"))]  # noqa: E731
+    for query, found in (("alvarez jose", ["José Álvarez"]), ("cohen, dana", ["Dana Cohen"]), ("zurich", ["José Álvarez"]), ("cohen", ["Dana Cohen", "Dan Cohen"]), ("ohen da", [])):
+        assert names(b.find_people(query, 9)) == found and sorted(names(b.list_contacts(None, query, 9, 0))) == sorted(found), query
+    out = b.find_people("cohen", 1)
+    assert names(out) == ["Dana Cohen"] and out["more"] is True and "more" not in b.find_people("cohen", 2)
+    assert b.list_contacts(None, None, 9, 0)["total"] == 3 and names(b.list_contacts(None, "dana@", 9, 0)) == ["Dana Cohen"]
+    b.app = lambda: NS(resolve_names=lambda acct, for_name: [{k.name: "Dana Levi", k.address: "new@example.com", k.type: k.missing_value}])
+    assert b.find_people("old@example.com", 9)["people"][0]["matched"] == "by another address"
+    assert b.find_people("old@exa", 9)["people"][0].get("matched") != "by another address"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the Mac backend needs appscript")
+def test_mac_a_new_business_address_leaves_nothing_of_the_old_one():
+    from ms_outlook_mcp.backend.mac import MacBackend
+    from ms_outlook_mcp.tools import UpdateContact
+    b, done = object.__new__(MacBackend), {}
+
+    class Card:
+        def __getattr__(self, name):
+            return NS(set=lambda v: done.__setitem__(name, v))
+    b._contact, b.get_contact = lambda id: Card(), lambda id: {}
+    b.update_contact(UpdateContact(id="1", business_address="5 New Rd"))
+    assert done == {"business_street_address": "5 New Rd", "business_city": "", "business_state": "", "business_zip": "", "business_country": ""}
+    done.clear()
+    b.update_contact(UpdateContact(id="1", job_title="CTO"))
+    assert done == {"job_title": "CTO"}

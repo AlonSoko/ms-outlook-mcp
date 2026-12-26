@@ -1197,11 +1197,11 @@ ACCOUNT_DOC = ("Mac: which account's directory and contacts to use (name or addr
 
 
 class FindPeople(Params):
-    query: str = Field(min_length=1, description="A name, part of a name, or part of an address.")
+    query: str = Field(min_length=1, description="A name or parts of it in any order, or part of an address. Accents don't matter.")
     limit: int = Field(20, ge=1, le=100)
     match: Literal["auto", "start", "anywhere"] = Field("auto", description=(
         "Windows, address books over 3,000 entries: \"start\" finds only names that start with the "
-        "query (fast); \"anywhere\" reads the whole book for any part of a name or address (up to "
+        "query, or with its words the other way round (fast); \"anywhere\" reads the whole book for any part of a name or address (up to "
         "20 s, names first, then addresses if no name matched); \"auto\" does \"start\", then \"anywhere\" if no one's name or address starts with the query. Smaller books, "
         "your contacts and the recent recipients always match any part."))
     account: str | None = Field(None, description=ACCOUNT_DOC)
@@ -1223,7 +1223,8 @@ def find_people(p: FindPeople) -> dict[str, Any]:
     The recent recipients and contacts match any part of a name or address;
     the address book, see `match` (on the Mac, Exchange's name lookup: the
     start of any word of a name, alias or address). `searched` says what was
-    compared, and `matched` on a person by what Outlook found them when their
+    compared, `more` that others fit too (raise `limit`, or give more of the
+    name), and `matched` on a person by what Outlook found them when their
     name and address don't show it (the alias, an older address). To turn what
     the user typed into one address, use outlook_resolve_recipient."""
     out = be.backend().find_people(p.query, p.limit, p.account, p.match)
@@ -1330,7 +1331,7 @@ class ContactFields(Params):
 
 class ListContacts(Params):
     folder: str | None = Field(None, description="A contacts folder path (\"<store>/Contacts\"); the default one if left out.")
-    query: str | None = Field(None, description="Only contacts whose name, company or address contains this.")
+    query: str | None = Field(None, description="Only contacts whose name, company or address contains this, or has its words in any order. Accents don't matter.")
     limit: int = Field(100, ge=1, le=1000)
     offset: int = Field(0, ge=0)
 
@@ -1836,8 +1837,9 @@ class StoreOnly(Params):
 
 @tool("outlook_list_rules", StoreOnly)
 def list_rules(p: StoreOnly) -> dict[str, Any]:
-    """The mail rules, in the order they run, with what each looks for and does.
-    Windows only."""
+    """The mail rules, in the order they run, with what each looks for, its
+    exceptions and what it does. `other` names the parts whose values aren't
+    shown. Windows only."""
     return be.backend().list_rules(p.store)
 
 

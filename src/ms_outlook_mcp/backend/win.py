@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterator
 
 from ..errors import OutlookError, reason, unexpected
 from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
@@ -36,6 +36,7 @@ DEFAULT_FOLDER_KINDS = (3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 19, 20, 21, 22, 23, 2
 # Feeds' is not looked for, since Outlook itself guards that folder).
 MADE_WHEN_ASKED = {9: "36D00102", 10: "36D10102", 11: "36D20102", 12: "36D30102", 13: "36D40102", 16: "36D70102", 23: "36D81102", 25: None}
 OL_FOLDER_CONTACTS = 10
+NEAR = 10  # entries of the address book read before and after those that fit, whose order is not quite ours
 GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
 GAL_SCAN_SECONDS = 20  # the longest a whole large address book is read for one search
 OL_FOLDER_TASKS = 13
@@ -43,7 +44,23 @@ PROPTAG = "http://schemas.microsoft.com/mapi/proptag/0x"
 PR_DISPLAY_TYPE_EX = PROPTAG + "39050003"
 PR_ROAMING_BINARYSTREAM = "http://schemas.microsoft.com/mapi/proptag/0x7C090102"
 PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-000000000046}/"
-DASL_EMAIL1 = PSETID_ADDRESS + "8083001F"
+# An item's id in a table of an Exchange mailbox is a short one, which Microsoft
+# promises only until Outlook closes. This column has the one the item itself
+# gives; a data file has none.
+PR_LONG_ID = "http://schemas.microsoft.com/mapi/proptag/0x66700102"
+DASL_EMAIL1_SHOWN = PSETID_ADDRESS + "8080001F"
+# What a rule can look for and do, by Outlook's numbers (olConditionType, olRuleActionType).
+RULE_CONDITIONS = dict(enumerate((
+    "unknown", "senders", "subject_contains", "account", "only to me", "my name in To", "importance", "sensitivity", "flagged for action",
+    "my name in Cc", "my name in To or Cc", "my name not in To", "sent_to", "body_contains", "words in the subject or body",
+    "words in the header", "words in a recipient's address", "words in the sender's address", "category", "automatic reply", "has_attachment",
+    "size", "date received", "form", "form's fields", "sender in an address book", "meeting invitation or update", "on this computer only",
+    "on another computer", "any category", "from an RSS feed", "from any RSS feed")))
+RULE_ACTIONS = dict(enumerate((
+    "unknown", "move_to", "categories", "delete", "delete permanently", "copy_to", "forward_to", "forward as an attachment", "redirect_to",
+    "reply from the server", "reply with a template", "flag for action", "flag with a color", "clear the flag", "importance", "sensitivity",
+    "print", "play a sound", "start an application", "mark as read", "run a script", "stop", "custom action", "new item alert",
+    "desktop alert", "notify when read", "notify when delivered", "add to Cc", "defer delivery", "mark as a task", "clear categories")))
 IMPORTANCE = {0: "low", 1: "normal", 2: "high"}
 TASK_STATUS = {0: "not_started", 1: "in_progress", 2: "completed", 3: "waiting", 4: "deferred"}
 RESPONSES = {0: "none", 1: "organizer", 2: "tentative", 3: "accepted", 4: "declined", 5: "not_responded"}
@@ -2684,11 +2701,12 @@ class WinBackend:
     def _other_name(entry, q: str) -> str | None:
         """What Outlook found an entry by, when its name and address don't say: an
         older address or the alias. It also looks at the office, which is no name."""
-        if "@" in q:
+        from . import fold, whole_address
+        if whole_address(q):
             return "by another address"
         for kind in ("GetExchangeUser", "GetExchangeDistributionList"):
             try:
-                if q and str(getattr(entry, kind)().Alias).casefold().startswith(q):
+                if q and fold(str(getattr(entry, kind)().Alias)).startswith(q):
                     return "by the alias"
             except Exception:  # noqa: BLE001 - not of that kind, or not on Exchange
                 continue
@@ -2697,12 +2715,13 @@ class WinBackend:
     def find_people(self, query: str, limit: int, account: str | None = None,
                     match: str = "auto") -> dict[str, Any]:
         import time
-        from . import Matches, how_well
+        from . import Matches, clean, finder, fold, how_well
         ns = self.session()
-        q = query.strip().casefold()
+        q, hit = fold(query), finder(query)
         by_address = q.isascii() and not any(c.isspace() for c in q)
         found = Matches(query, limit, any_match=match == "anywhere")
-        seen: set[str] = set()
+        seen: dict[str, dict[str, Any]] = {}
+        groups: dict[str, dict[str, Any]] = {}  # of the user's own contacts, as Outlook's lookup gives one: just a name
         searched: list[str] = []
         incomplete = False
 
@@ -2718,11 +2737,16 @@ class WinBackend:
                     k = ""
                 k = k or "|".join(str(person.get(f) or "") for f in ("name", "kind", "contact_id")).casefold()
             person["source"] = source
-            if k not in seen and found.add(person):
-                seen.add(k)
-
-        def hit(*texts) -> bool:
-            return any(isinstance(t, str) and q in t.casefold() for t in texts)
+            name = (person.get("name") or "").casefold()
+            had = seen.get(k) or (groups.pop(name, None) if person.get("kind") == "contact group" else None)
+            if had is None:
+                if found.add(person):
+                    seen[k] = person
+                    if person.get("kind") == "group" and not email:
+                        groups[name] = person
+            elif source == "contacts" and had["source"] == "address book" and (
+                    had.get("kind") == "contact" or not had.get("email") or had["name"].casefold() == k):
+                had.update(person)  # Outlook looked it up in the contacts, or knew the address alone: now with its id
 
         # Outlook's recent recipients: what the user actually writes to.
         recent, what = self._recent_recipients(ns)
@@ -2789,22 +2813,30 @@ class WinBackend:
         if gal is not None and not prefix_only:
             scan()
         elif prefix_only:
-            # A large book (sorted by name): the names that start with the query.
-            # GetNext after Item(text) does not continue from that entry, so this
-            # finds the first by bisection and reads on from there.
+            # A large book (sorted by name): the names that start with the query, or
+            # with its words turned around or with a comma. GetNext after Item(text) does not
+            # continue from that entry, so this finds the first by bisection and reads
+            # on from there. The book's own order sees some signs differently, so the
+            # names may begin a little earlier, and have others among them.
+            words = [w for w in re.split(r"[\s,;]+", q) if w]
+            parts = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))] if len(words) < 5 else []
             try:
-                lo, hi = 1, n + 1
-                while lo < hi:
-                    mid = (lo + hi) // 2
-                    if gal.Item(mid).Name.casefold() < q:
-                        lo = mid + 1
-                    else:
-                        hi = mid
-                for i in range(lo, min(n, lo + 500) + 1):
-                    e = gal.Item(i)
-                    if not e.Name.casefold().startswith(q) or found.full:
-                        break
-                    add(self._entry_summary(e), "address book", e)
+                for start in dict.fromkeys([q, *(x for a, b in parts for x in (f"{a}, {b}", f"{b}, {a}", f"{b} {a}"))]):
+                    lo, hi = 1, n + 1
+                    while lo < hi:
+                        mid = (lo + hi) // 2
+                        if fold(gal.Item(mid).Name) < start:
+                            lo = mid + 1
+                        else:
+                            hi = mid
+                    last = lo
+                    for i in range(max(1, lo - NEAR), min(n, lo + 500) + 1):
+                        if i > last + NEAR or found.full:
+                            break
+                        e = gal.Item(i)
+                        if fold(e.Name).startswith(start):
+                            last = max(i, lo)
+                            add(self._entry_summary(e), "address book", e)
             except Exception as ex:  # noqa: BLE001 - keep what was found so far
                 incomplete = True
                 searched.append(f"address book ({n:,} entries): names from their start, stopped by "
@@ -2813,20 +2845,13 @@ class WinBackend:
 
         # Your own contacts, by any part of the name, company or address.
         try:
-            from ..search import like
-            from . import clean
             f = ns.GetDefaultFolder(OL_FOLDER_CONTACTS)
-            flt = ('@SQL=' + " OR ".join(like(c, query) for c in (
-                "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1)))
             searched.append("contacts: any part of the name, company or address")
-            for c in f.Items.Restrict(flt):
+            for c in self._contact_rows(f, query):
                 if found.full:
                     break
-                if str(c.MessageClass).startswith("IPM.DistList"):
-                    add({"name": c.DLName, "kind": "contact group", "contact_id": c.EntryID}, "contacts")
-                else:
-                    add(clean({"name": c.FullName, "email": c.Email1Address, "kind": "contact",
-                               "company": c.CompanyName, "contact_id": c.EntryID}), "contacts")
+                add(clean({"name": c["name"], "email": self._contact_address(c["email"], c["shown"], ask=False), "kind": c["kind"] or "contact",
+                           "company": c["company"], "contact_id": c["lasting_id"]}), "contacts")
         except Exception:  # noqa: BLE001
             pass
 
@@ -2837,6 +2862,8 @@ class WinBackend:
                 searched.append(f"address book ({n:,} entries): names from their start")
         people = found.people()
         out = {"query": query, "count": len(people), "people": people, "searched": searched}
+        if found.more:
+            out["more"] = True
         if incomplete:
             out["incomplete"] = True
         return out
@@ -2907,32 +2934,49 @@ class WinBackend:
         return item
 
     def list_contacts(self, folder, query, limit, offset) -> dict[str, Any]:
-        from ..search import like
         from . import clean
         f = self._typed_folder(folder, OL_FOLDER_CONTACTS, 2, "contacts")
-        flt = ""
-        if query:
-            flt = '@SQL=' + " OR ".join(like(c, query) for c in (
-                "urn:schemas:contacts:cn", "urn:schemas:contacts:o", DASL_EMAIL1))
-        table = f.GetTable(flt)
+        found = list(self._contact_rows(f, query))
+        rows = [clean({**c, "email": self._contact_address(c["email"], c["shown"], ask=False), "shown": None, "lasting_id": None}) for c in found[offset:offset + limit]]
+        return {"folder": path_of(f), "total": len(found), "offset": offset, "contacts": rows}
+
+    @staticmethod
+    def _contact_rows(f, query: str | None) -> Iterator[dict[str, Any]]:
+        """The contacts of a folder by name, those that fit `query`. They are
+        compared here: to Outlook's own filter "Jose" is not "José"."""
+        from . import finder
+        hit = finder(query) if query else None
+        table = f.GetTable()
         cols = table.Columns
         cols.RemoveAll()
-        for c in ("EntryID", "FullName", "CompanyName", "Email1Address", "BusinessTelephoneNumber",
-                  "MobileTelephoneNumber", "MessageClass"):
+        for c in ("EntryID", "FullName", "CompanyName", "Email1Address", DASL_EMAIL1_SHOWN, "BusinessTelephoneNumber", "MobileTelephoneNumber",
+                  "MessageClass", PR_LONG_ID):
             cols.Add(c)
         table.Sort("[FileAs]")
-        rows, total = [], 0
         while not table.EndOfTable:
-            row = table.GetNextRow()
-            total += 1
-            if total <= offset or len(rows) >= limit:
-                continue
-            v = row.GetValues()
-            group = str(v[6]).startswith("IPM.DistList")
-            rows.append(clean({"id": v[0], "name": v[1], "company": v[2], "email": v[3],
-                               "business_phone": v[4], "mobile_phone": v[5],
-                               "kind": "contact group" if group else None}))
-        return {"folder": path_of(f), "total": total, "offset": offset, "contacts": rows}
+            for id, name, company, email, shown, business, mobile, cls, lasting in table.GetArray(200):
+                # Exchange's own address of a colleague says nothing; what is shown for it has the real one.
+                if hit is None or hit(name, company, shown if str(email or "").startswith("/") else email):
+                    yield {"id": id, "lasting_id": bytes(lasting).hex().upper() if lasting else id, "name": name, "company": company, "email": email, "shown": shown, "business_phone": business,
+                           "mobile_phone": mobile, "kind": "contact group" if str(cls).startswith("IPM.DistList") else None}
+
+    def _contact_address(self, address: str | None, shown: str | None, ask: bool = True) -> str | None:
+        """A contact's e-mail address. One added from the address book has
+        Exchange's own, "/o=ExchangeLabs/...": the address that stands for now,
+        or the one shown with it, "Ben Cohen (ben@example.com)". Asking takes
+        8 ms, too long for a list of contacts."""
+        if not address or not address.startswith("/"):
+            return address or None
+        m = re.search(r"[^\s()<>]+@[^\s()<>]+", shown or "")
+        if ask or not m:
+            try:
+                r = self.session().CreateRecipient(address)
+                now = self._smtp(r.AddressEntry) if r.Resolve() else ""
+                if now and not now.startswith("/"):
+                    return now
+            except Exception:  # noqa: BLE001 - offline, or no longer there
+                pass
+        return m[0] if m else address
 
     def get_contact(self, id: str) -> dict[str, Any]:
         from . import clean
@@ -2946,7 +2990,8 @@ class WinBackend:
                 members.append({"name": m.Name, "email": self._smtp(m.AddressEntry, m.Address)})
             return {"id": id, "kind": "contact group", "name": c.DLName, "members": members,
                     "folder": path_of(c.Parent)}
-        emails = [x for x in (c.Email1Address, c.Email2Address, c.Email3Address) if x]
+        emails = [self._contact_address(address, shown) for address, shown in (
+            (c.Email1Address, c.Email1DisplayName), (c.Email2Address, c.Email2DisplayName), (c.Email3Address, c.Email3DisplayName)) if address]
         return clean({
             "id": id, "kind": "contact", "name": c.FullName, "first_name": c.FirstName,
             "last_name": c.LastName, "company": c.CompanyName, "job_title": c.JobTitle,
@@ -3391,49 +3436,46 @@ class WinBackend:
         except Exception:  # noqa: BLE001
             return False
 
+    @staticmethod
+    def _rule_parts(parts, kind: str, names: dict[int, str], values: dict[str, Any]) -> dict[str, Any]:
+        """What is turned on in a rule's conditions, exceptions or actions: with its
+        value where `values` reads one, and the names of the rest in `other`."""
+        out: dict[str, Any] = {}
+        other = []
+        for x in parts:
+            name = "unknown"
+            try:
+                if not x.Enabled:
+                    continue
+                name = names.get(getattr(x, kind), name)
+                if name in values:
+                    out[name] = values[name]()
+                else:
+                    other.append(name)
+            except Exception:  # noqa: BLE001 - such as a folder that is gone
+                other.append(name + " (can't be read)")
+        return {**out, **({"other": other} if other else {})}
+
     def _rule_summary(self, r) -> dict[str, Any]:
         from . import clean
-        c, a = r.Conditions, r.Actions
-        cond: dict[str, Any] = {}
-        try:
-            if c.From.Enabled:
-                cond["senders"] = [x.Name for x in c.From.Recipients]
-            if c.Subject.Enabled:
-                cond["subject_contains"] = list(c.Subject.Text)
-            if c.Body.Enabled:
-                cond["body_contains"] = list(c.Body.Text)
-            if c.SentTo.Enabled:
-                cond["sent_to"] = [x.Name for x in c.SentTo.Recipients]
-            if c.HasAttachment.Enabled:
-                cond["has_attachment"] = True
-        except Exception:  # noqa: BLE001
-            pass
-        others = [x.ConditionType for x in c if x.Enabled]
-        act: dict[str, Any] = {}
-        try:
-            if self._moves_to_deleted(r):
-                act["delete"] = True
-            elif a.MoveToFolder.Enabled:
-                act["move_to"] = path_of(a.MoveToFolder.Folder)
-            if a.CopyToFolder.Enabled:
-                act["copy_to"] = path_of(a.CopyToFolder.Folder)
-            if a.AssignToCategory.Enabled:
-                act["categories"] = list(a.AssignToCategory.Categories)
-            if a.Delete.Enabled:
-                act["delete"] = True
-            if a.Stop.Enabled:
-                act["stop"] = True
-            for kind, label in ((a.Forward, "forward_to"), (a.Redirect, "redirect_to")):
-                if kind.Enabled:
-                    act[label] = [x.Name for x in kind.Recipients]
-        except Exception:  # noqa: BLE001
-            pass
+
+        def conditions(c) -> dict[str, Any]:
+            return self._rule_parts(c, "ConditionType", RULE_CONDITIONS, {
+                "senders": lambda: [x.Name for x in c.From.Recipients], "sent_to": lambda: [x.Name for x in c.SentTo.Recipients],
+                "subject_contains": lambda: list(c.Subject.Text), "body_contains": lambda: list(c.Body.Text), "has_attachment": lambda: True})
+        a = r.Actions
+        actions = self._rule_parts(a, "ActionType", RULE_ACTIONS, {
+            "move_to": lambda: path_of(a.MoveToFolder.Folder), "copy_to": lambda: path_of(a.CopyToFolder.Folder),
+            "categories": lambda: list(a.AssignToCategory.Categories), "delete": lambda: True, "stop": lambda: True,
+            "forward_to": lambda: [x.Name for x in a.Forward.Recipients], "redirect_to": lambda: [x.Name for x in a.Redirect.Recipients]})
+        if "move_to" in actions and self._moves_to_deleted(r):
+            del actions["move_to"]
+            actions["delete"] = True
         return clean({
             "name": r.Name, "enabled": bool(r.Enabled), "order": r.ExecutionOrder,
             "kind": "send" if r.RuleType == 1 else "receive",
             "runs_on_server": not bool(r.IsLocalRule),
-            "conditions": cond, "actions": act,
-            "more_conditions_than_shown": len(others) > len(cond),
+            "conditions": conditions(r.Conditions), "exceptions": conditions(r.Exceptions) or None, "actions": actions,
         })
 
     def list_rules(self, store) -> dict[str, Any]:
@@ -3478,8 +3520,13 @@ class WinBackend:
             raise OutlookError(f"Outlook refused the rule: {reason(exc)}") from None
         out = self._rule_summary(self._rule(s.GetRules(), p.name))
         if p.run_now:
-            self._rule(s.GetRules(), p.name).Execute(True, s.GetDefaultFolder(OL_FOLDER_INBOX))
-            out["ran_on"] = path_of(s.GetDefaultFolder(OL_FOLDER_INBOX))
+            inbox = s.GetDefaultFolder(OL_FOLDER_INBOX)
+            try:
+                self._rule(s.GetRules(), p.name).Execute(True, inbox)
+                out["ran_on"] = path_of(inbox)
+            except Exception as exc:  # noqa: BLE001 - an error alone would have it made again
+                out["not_run"] = (f"The rule is saved, but running it on the Inbox failed: {reason(exc)}. Some messages may have been "
+                                  "taken already. Don't create it again: it can be run from Outlook's own Rules window.")
         return out
 
     def _rule_people(self, people: list[str] | None) -> list[str] | None:
