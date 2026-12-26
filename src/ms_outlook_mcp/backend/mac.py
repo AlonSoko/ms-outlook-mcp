@@ -386,6 +386,112 @@ class MacBackend:
             + [{"name": name_in_path(h.name.get()), "kind": "on this computer"} for h in self._used_here()],
         }
 
+    def time_zone(self) -> str | None:
+        import os
+        try:
+            return os.readlink("/etc/localtime").partition("zoneinfo/")[2] or None
+        except OSError:
+            return None
+
+    def working_week(self) -> dict[str, Any] | None:
+        """The days and hours set in Outlook's Calendar settings. They are in
+        its own folder, which macOS keeps from programs without Full Disk
+        Access: `defaults` then finds nothing, and no question is asked."""
+        import plistlib
+
+        from . import DAYS, week
+        try:
+            kept = plistlib.loads(subprocess.run(["/usr/bin/defaults", "export", "com.microsoft.Outlook", "-"],
+                                                 capture_output=True, check=True, timeout=5).stdout)
+            bits, start, end = (int(kept[n]) for n in ("OLWorkWeek", "OLStartOfWorkDay", "OLEndOfWorkDay"))
+        except Exception:  # noqa: BLE001 - not to be read, or never changed
+            return None
+        # Sunday is 1, Monday 2, up to Saturday, 64; the hours are in seconds
+        return week([d for i, d in enumerate(DAYS) if bits & (1 if d == "sun" else 2 << i)], start // 60, end // 60)
+
+    # -- what the user has in front of them --
+    def selection(self, limit: int) -> dict[str, Any]:
+        import appscript
+
+        from . import readable
+        k = appscript.k
+        ol = self.app()
+        shown = [w for w in ol.windows.get() if w.visible.get() is True]
+        if not shown:
+            return {"note": "No window of Outlook is showing: they are closed, or Outlook is hidden."}
+        out: dict[str, Any] = {}
+        if shown[0].class_.get() != k.main_window:
+            # In a window of its own: the item, or in a draft the text marked in it.
+            item = ol.selection.get()
+            if not isinstance(item, appscript.reference.Reference):
+                item = next(iter(ol.current_messages.get() or []), None)
+            if item is not None:
+                out["open"] = readable(lambda: self._shown(item))
+            else:
+                out["window"] = {"title": shown[0].name.get(),
+                                 "note": "Outlook gives only the title of the window in front. If it is an event's or a "
+                                         "task's, look for that item by its name; else the user may mean what is selected."}
+        if any(w.class_.get() == k.main_window for w in shown):
+            folder = ol.selected_folder.get()
+            if isinstance(folder, appscript.reference.Reference):
+                try:
+                    out["folder"] = self._folder_path(folder)
+                except Exception:  # noqa: BLE001 - of no account; the selection is there all the same
+                    pass
+            items = ol.selected_objects.get()
+            items = items if isinstance(items, list) else []
+            out["selected_count"] = len(items)
+            out["selected"] = [readable(lambda i=i: self._shown(i)) for i in items[:limit]]
+        return out
+
+    def _shown(self, item) -> dict[str, Any]:
+        """A selected or open item, as a list has it."""
+        import appscript
+
+        from . import clean
+        k = appscript.k
+        p = item.properties.get()
+
+        def text(key):
+            return p[key] if isinstance(p.get(key), str) else None
+        what, id = item.class_.get(), str(item.id.get())
+        if what == k.calendar_event:
+            out = clean({"kind": "event", "id": id, "subject": text(k.subject), "start": iso(p.get(k.start_time)),
+                         "end": iso(p.get(k.end_time)), "all_day": bool(p.get(k.all_day_flag)), "location": text(k.location)})
+            if p.get(k.is_occurrence) is True:  # moved or changed by itself
+                return {**out, "recurring": True, "series_id": str(item.master.id.get()), "changed_occurrence": True}
+            if p.get(k.is_recurring) is True:
+                out |= {"recurring": True, "note": "The whole series: `start` is its first time, and Outlook does not say which of its "
+                                                   "occurrences the user has in front of them. Ask them, or see outlook_list_events."}
+            return out
+        if what == k.contact:
+            emails = [m.get(k.address) for m in (p.get(k.email_addresses) or []) if isinstance(m, dict)]
+            return clean({"kind": "contact", "id": id, "name": text(k.display_name), "company": text(k.company),
+                          "email": next(iter(emails), None)})
+        if what == k.task:
+            return clean({"kind": "task", "id": id, "subject": text(k.name), "due": self._day(p.get(k.due_date))})
+        if what not in (k.message, k.incoming_message, k.outgoing_message, k.meeting_message):
+            return clean({"kind": "other", "type": str(what).partition(".")[2], "id": id, "subject": text(k.name)})
+        out = {"kind": "message", "id": id, "subject": text(k.subject)}
+        if what == k.outgoing_message and p.get(k.was_sent) is not True:
+            return {**out, "draft": True}
+        sender = p.get(k.sender)
+        sender = self._address(sender) if isinstance(sender, dict) else {}
+        return {**out, "from": sender.get("name") or sender.get("email"), "received": iso(p.get(k.time_received) or p.get(k.time_sent)),
+                "unread": p.get(k.is_read) is False}
+
+    def open_item(self, id: str, kind: str) -> dict[str, Any]:
+        one = kind == "event" and "@" in id
+        item = self._to_read(id)[0] if one else {"message": self._message, "event": self._event, "contact": self._contact, "task": self._task}[kind](id)
+        ol = self.app()
+        ol.open(item)
+        ol.activate()
+        name = (item.display_name if kind == "contact" else item.name if kind == "task" else item.subject).get()
+        out = {"opened": True, "subject": name if isinstance(name, str) else None}
+        if one:
+            out["note"] = "This is the window of the whole series: programs can't open one occurrence in Outlook for Mac."
+        return out
+
     def list_folders(self, store: str | None, with_counts: bool, depth: int,
                      refresh: bool = False) -> dict[str, Any]:
         import appscript

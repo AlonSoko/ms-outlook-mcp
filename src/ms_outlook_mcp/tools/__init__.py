@@ -86,8 +86,61 @@ class NoParams(Params):
 @tool("outlook_get_status", NoParams)
 def get_status(p: NoParams) -> dict[str, Any]:
     """Which Outlook is running, its accounts and its stores (mailboxes, shared
-    mailboxes, local files). Store names are the first part of a folder path."""
-    return be.backend().status()
+    mailboxes, local files). Store names are the first part of a folder path.
+    Also the date and time now, for "today" and "next week", the time zone all
+    times are in (on Windows by its Windows name, "Israel Standard Time", on the
+    Mac as "Asia/Jerusalem"), and the working week set in Outlook, where it can
+    be read (with a `time_zone` of its own when its hours are set in another one;
+    a break in the day is not told)."""
+    b = be.backend()
+    out, now = b.status(), dt.datetime.now().astimezone()
+    out["now"] = now.isoformat(timespec="minutes")
+    out["weekday"] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][now.weekday()]
+    for name in ("time_zone", "working_week"):
+        try:
+            found = getattr(b, name)()
+        except Exception:  # noqa: BLE001 - a detail: the rest is worth having without it
+            found = None
+        if found:
+            out[name] = found
+    return out
+
+
+# -- what the user has in front of them ---------------------------------------
+class GetSelection(Params):
+    limit: int = Field(25, ge=1, le=200, description="At most this many of the selected items.")
+
+
+@tool("outlook_get_selection", GetSelection)
+def get_selection(p: GetSelection) -> dict[str, Any]:
+    """What the user is looking at in Outlook: for "this email", "the meeting I
+    have open", "the ones I selected". `open` is the item in a window of its own
+    in front of the main window; without it they mean `selected`, the items
+    selected in the main window's list, in `folder`. `writing` is a reply being
+    written in the reading pane (Windows). The user may be typing in it, or in a
+    draft in `open`: before changing one, ask them to save and close it.
+    A conversation that is selected gives its newest message:
+    outlook_get_conversation reads the rest. On the Mac the window of an event or
+    a task gives only its title, as `window`.
+    `kind` says which tool reads an item (outlook_get_message, outlook_get_event,
+    outlook_get_contact, outlook_get_task) with its id; "other" is something none
+    of them reads, such as a note, with Outlook's name for it as `type`."""
+    return be.backend().selection(p.limit)
+
+
+class OpenItem(Params):
+    id: str = Field(description="The id of a message, draft, event, contact or task.")
+    kind: Literal["message", "event", "contact", "task"] = Field("message", description="What the id is of (a draft is a message). An invitation's id with \"event\" opens the event itself.")
+
+
+@tool("outlook_open_item", OpenItem, read_only=False)
+def open_item(p: OpenItem) -> dict[str, Any]:
+    """Open a message, draft, event, contact or task in its own window in
+    Outlook, in front of the user, who can then read, change or send it. For
+    when they ask to see it: it takes the screen, and Outlook marks a message
+    read when it is opened, which can send its sender a read receipt. To read one
+    yourself, use outlook_get_message."""
+    return be.backend().open_item(p.id, "event" if "@" in p.id else p.kind)  # an occurrence of a series
 
 
 # -- folders ------------------------------------------------------------------
@@ -1051,23 +1104,20 @@ class FindTime(Params):
     duration_minutes: int = Field(30, ge=5, le=600)
     start: dt.datetime = Field(description="Look from this local time (ISO 8601; a date alone means its morning).")
     end: EndTime = Field(description="Up to this local time; a date alone takes in that whole day.")
-    day_start: dt.time = Field(dt.time(9, 0), description="The working day's start, local time.")
-    day_end: dt.time = Field(dt.time(17, 0), description="The working day's end.")
-    days: list[Day] = Field(["mon", "tue", "wed", "thu", "fri"], description="Working days (Sunday to Thursday in Israel, for example).")
-    step_minutes: int = Field(30, ge=5, le=120, description="Times start on this grid (30: on the hour and half hour).")
+    day_start: dt.time | None = Field(None, description="The working day's start, local time. Left out: as set in Outlook, else 9:00.")
+    day_end: dt.time | None = Field(None, description="The working day's end. Left out: as set in Outlook, else 17:00.")
+    days: list[Day] | None = Field(None, description="Working days. Left out: those set in Outlook, else Monday to Friday.")
+    step_minutes: int = Field(30, ge=5, le=120, description="Try a time every so many minutes, counted from the working day's start.")
     tentative_is_free: bool = Field(False, description="Count tentative time as free.")
     max_per_day: int = Field(3, ge=1, le=20, description="At most this many suggestions a day, spread over the day.")
     limit: int = Field(10, ge=1, le=50)
 
 
-DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-
-
 @tool("outlook_find_time", FindTime)
 def find_time(p: FindTime) -> dict[str, Any]:
     """Suggest meeting times: when everyone in `people` is free for
-    `duration_minutes` within working hours, with one of `rooms` free if rooms
-    are given. Times when the `optional` people are free too come first, then
+    `duration_minutes` within working hours (`looked_in` says which), with one
+    of `rooms` free if rooms are given. Times when the `optional` people are free too come first, then
     the earliest. Built on outlook_get_free_busy; someone whose calendar
     Outlook cannot see is listed under `unknown` and left out of the check;
     when that is everyone in `people`, it suggests nothing. Then create the event with outlook_create_event."""
@@ -1077,11 +1127,28 @@ def find_time(p: FindTime) -> dict[str, Any]:
         raise OutlookError("`start` must be before `end`.")
     if _longer(start, end, 31):
         raise OutlookError("Look at most a month ahead at a time.")
-    if p.day_start >= p.day_end:
-        raise OutlookError("`day_start` must be before `day_end`.")
-    if p.duration_minutes > (dt.datetime.combine(dt.date.min, p.day_end)
-                             - dt.datetime.combine(dt.date.min, p.day_start)).seconds // 60:
-        raise OutlookError("The meeting is longer than the working day.")
+    week = None
+    if p.day_start is None or p.day_end is None or p.days is None:
+        try:
+            week = be.backend().working_week()
+        except Exception:  # noqa: BLE001 - as if it said nothing
+            pass
+    usual = {"days": be.DAYS[:5], "start": "09:00", "end": "17:00"}
+    night = week is not None and week["start"] >= week["end"]  # it ends the next day, or is no time at all
+    hours = usual if week is None or night else week
+    day_start = p.day_start or dt.time.fromisoformat(hours["start"])
+    day_end = p.day_end or dt.time.fromisoformat(hours["end"])
+    days = (week or usual)["days"] if p.days is None else p.days
+
+    def closing(day: dt.date) -> dt.datetime:
+        # A time of day goes no later than 23:59, which stands for midnight.
+        return dt.datetime.combine(day, day_end) if day_end < dt.time(23, 59) else dt.datetime.combine(day + dt.timedelta(days=1), dt.time())
+    if day_start >= day_end:
+        whose = ", as set in Outlook" if hours is week else ", the usual"
+        raise OutlookError(f"`day_start` ({day_start:%H:%M}{'' if p.day_start else whose}) must be before "
+                           f"`day_end` ({day_end:%H:%M}{'' if p.day_end else whose}).")
+    if dt.timedelta(minutes=p.duration_minutes) > closing(start.date()) - dt.datetime.combine(start.date(), day_start):
+        raise OutlookError(f"The meeting is longer than the working day ({day_start:%H:%M}-{day_end:%H:%M}).")
     now = dt.datetime.now().replace(second=0, microsecond=0)
     start = max(start, now)
     if start >= end:
@@ -1128,9 +1195,9 @@ def find_time(p: FindTime) -> dict[str, Any]:
     candidates = []
     day = start.date()
     while day <= end.date():
-        if DAYS[day.weekday()] in p.days:
-            t = dt.datetime.combine(day, p.day_start)
-            close = dt.datetime.combine(day, p.day_end)
+        if be.DAYS[day.weekday()] in days:
+            t = dt.datetime.combine(day, day_start)
+            close = closing(day)
             while t + length <= min(close, end):
                 if t >= start and all(free(w, t, t + length) for w in need):
                     free_rooms = [name(r) for r in rooms if free(r, t, t + length)]
@@ -1167,25 +1234,38 @@ def find_time(p: FindTime) -> dict[str, Any]:
     chosen = chosen[:p.limit]
     out: dict[str, Any] = {
         "duration_minutes": p.duration_minutes,
+        "looked_in": {"days": [d for d in be.DAYS if d in days], "hours": f"{day_start:%H:%M}-{day_end:%H:%M}"},
         "suggestions": [{"start": t.isoformat(timespec="minutes"),
                          "end": (t + length).isoformat(timespec="minutes"),
                          **({"optional_busy": missing} if want else {}),
                          **({"rooms_free": free_rooms} if rooms else {})}
                         for t, missing, free_rooms in chosen],
     }
+    notes = []
     if unknown:
         out["unknown"] = unknown
-    if chosen and unknown:
-        out["note"] = "Not checked for " + ", ".join(u["who"] for u in unknown) + ": they may be busy at these times."
+        if chosen:
+            notes.append("Not checked for " + ", ".join(u["who"] for u in unknown) + ": they may be busy at these times.")
+    if week is None and None in (p.day_start, p.day_end, p.days):
+        notes.append("The user's working week could not be read in Outlook: the days and hours in `looked_in` that you "
+                     "did not give are a guess. Check them with the user.")
+    if night and None in (p.day_start, p.day_end):
+        notes.append(f"The working hours in Outlook ({week['start']}-{week['end']}) go past midnight, where no time is looked for: "
+                     "the hours in `looked_in` that you did not give are a guess. Check them with the user.")
+    elif (week or {}).get("time_zone") and None in (p.day_start, p.day_end):
+        notes.append(f"The working hours in Outlook are set in another time zone ({week['time_zone']}) than this "
+                     "computer's: they were taken as this computer's time. Check the hours with the user.")
     if not chosen:
-        out["note"] = ("No time fits. Try a longer range, a shorter meeting, other working "
-                       "hours or days, or tentative_is_free.")
+        notes.append("No time fits. Try a longer range, a shorter meeting, other working "
+                     "hours or days, or tentative_is_free.")
         for unsure, why in (([name(w) for w in need if any(b.get("may_hide_meetings") for b in found[w]["busy"])],
                              "some of this time is marked \"working elsewhere\", where Outlook shows no meetings"),
                             ([name(w) for w in need if any(b["status"] == "unknown" for b in found[w]["busy"])],
                              "Outlook doesn't say whether they are free for some of this time")):
             if unsure:
-                out["note"] += " For " + ", ".join(unsure) + ", " + why + ", so it counts as busy here: ask them."
+                notes.append("For " + ", ".join(unsure) + ", " + why + ", so it counts as busy here: ask them.")
+    if notes:
+        out["note"] = " ".join(notes)
     return out
 
 

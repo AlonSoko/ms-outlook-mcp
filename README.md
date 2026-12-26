@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->66<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->68<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | Area | Tools |
 |---|---|
 | Accounts and folders | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| Reading mail | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| Reading mail | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | Attachments and files | `read_attachment`, `save_attachment`, `save_message` |
 | Writing mail | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts` (mail merge) |
 | Organizing | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, categories |
@@ -278,15 +278,18 @@ The tools, their arguments and their answers are the same on both platforms. Leg
 - Delayed delivery, receipts and sensitivity on drafts, and the `signature` "default" (the Mac takes a signature by its name)
 - Saving a message as .msg (the Mac saves .eml), and reading an attached .msg file
 - How far along a task is (`percent_complete`; the Mac knows only done or not done)
+- Which event or task is open in a window of its own (the Mac gives the window's title), a reply being written in the reading pane, and opening one occurrence of a series (the Mac opens the series)
 
-Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so there the tools say so. On the Mac, categories and signatures belong to the app, not to one account.
+Out-of-office works on the Mac; classic Outlook on Windows gives scripts no working way to it, so there the tools say so. On the Mac, categories and signatures belong to the app, not to one account. The working week set in Outlook can be read there only if the app the server runs under has Full Disk Access; without it `outlook_find_time` takes Monday to Friday, 9:00 to 17:00, and says so.
 
 ## 📚 Every Tool
 
 <details>
-<summary>All <!--tools-->66<!--/tools--> tools, with their platform limits</summary>
+<summary>All <!--tools-->68<!--/tools--> tools, with their platform limits</summary>
 
-- `outlook_get_status`: which Outlook, its accounts and stores
+- `outlook_get_status`: which Outlook, its accounts and stores, today's date and the working week set in Outlook
+- `outlook_get_selection`: what the user has selected or open in Outlook ("this email")
+- `outlook_open_item`: opens a message, draft, event, contact or task in its own window in Outlook
 - `outlook_list_folders`: folder paths and types, counts on request; on Windows the list is kept two minutes (`refresh` walks again), since a shared mailbox takes seconds to walk
 - `outlook_list_messages`: a folder's messages, newest first, paged
 - `outlook_get_message`: one message in full (addresses, body, attachments, meeting details); reading does not mark it read
@@ -307,7 +310,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): send the invitations or an update, or cancel; need `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: accept, tentative or decline; telling the organizer needs `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: when people and rooms are busy, and when all are free
-- `outlook_find_time`: meeting times that suit everyone
+- `outlook_find_time`: meeting times that suit everyone, in the working week set in Outlook unless you give another
 - `outlook_list_rooms` (Windows): the address book's room list
 - `outlook_find_people`, `outlook_get_person`: Outlook's recent recipients (Windows), the organization's address book and your contacts, matching any part of a name or address (`match` for large address books); each result says where it was found; a person's details (Windows), a group's members (both)
 - `outlook_resolve_recipient`: what the user typed, made into one address the way the To box does it: recent recipients first, then contacts, then the address book, saying which one answered

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->66<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
+  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->68<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | Bereich | Tools |
 |---|---|
 | Konten und Ordner | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| E-Mails lesen | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| E-Mails lesen | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | Anhänge und Dateien | `read_attachment`, `save_attachment`, `save_message` |
 | E-Mails schreiben | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts` (Seriendruck) |
 | Organisieren | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, Kategorien |
@@ -278,15 +278,18 @@ Die Tools, ihre Argumente und ihre Antworten sind auf beiden Plattformen gleich.
 - Verzögerte Zustellung, Bestätigungen und Vertraulichkeit bei Entwürfen sowie der Wert „default“ für `signature` (auf dem Mac wird die Signatur beim Namen genannt)
 - Eine Nachricht als .msg speichern (der Mac speichert .eml) und eine angehängte .msg-Datei lesen
 - Wie weit eine Aufgabe ist, in Prozent (`percent_complete`; der Mac kennt nur erledigt oder nicht)
+- Welcher Termin oder welche Aufgabe in einem eigenen Fenster geöffnet ist (der Mac nennt den Titel des Fensters), eine Antwort, die gerade im Lesebereich geschrieben wird, und das Öffnen eines einzelnen Vorkommens einer Serie (der Mac öffnet die Serie)
 
-Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Windows bietet Skripten keinen funktionierenden Weg dorthin, daher sagen die Tools es dort. Auf dem Mac gehören Kategorien und Signaturen zur App, nicht zu einem einzelnen Konto.
+Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Windows bietet Skripten keinen funktionierenden Weg dorthin, daher sagen die Tools es dort. Auf dem Mac gehören Kategorien und Signaturen zur App, nicht zu einem einzelnen Konto. Die in Outlook eingestellte Arbeitswoche lässt sich dort nur lesen, wenn die App, unter der der Server läuft, Festplattenvollzugriff hat; ohne ihn nimmt `outlook_find_time` Montag bis Freitag, 9:00 bis 17:00 Uhr, und sagt es.
 
 ## 📚 Alle Tools
 
 <details>
-<summary>Alle <!--tools-->66<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
+<summary>Alle <!--tools-->68<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
 
-- `outlook_get_status`: welches Outlook, seine Konten und Speicher
+- `outlook_get_status`: welches Outlook, seine Konten und Speicher, das heutige Datum und die in Outlook eingestellte Arbeitswoche
+- `outlook_get_selection`: was in Outlook ausgewählt oder geöffnet ist („diese E-Mail“)
+- `outlook_open_item`: öffnet eine Nachricht, einen Entwurf, einen Termin, einen Kontakt oder eine Aufgabe in Outlook in einem eigenen Fenster
 - `outlook_list_folders`: Ordnerpfade und -typen, auf Wunsch mit Anzahlen; unter Windows wird die Liste zwei Minuten lang behalten (`refresh` durchläuft sie neu), da das Durchlaufen eines freigegebenen Postfachs Sekunden dauert
 - `outlook_list_messages`: die Nachrichten eines Ordners, neueste zuerst, seitenweise
 - `outlook_get_message`: eine Nachricht vollständig (Adressen, Text, Anhänge, Besprechungsdetails); Lesen markiert sie nicht als gelesen
@@ -307,7 +310,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_send_meeting`, `outlook_cancel_meeting` (Windows): senden die Einladungen oder eine Aktualisierung oder sagen ab; brauchen `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`: zusagen, mit Vorbehalt oder absagen; den Organisator zu benachrichtigen braucht `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`: wann Personen und Räume gebucht sind und wann alle frei sind
-- `outlook_find_time`: Besprechungszeiten, die allen passen
+- `outlook_find_time`: Besprechungszeiten, die allen passen, in der in Outlook eingestellten Arbeitswoche, wenn Sie keine andere angeben
 - `outlook_list_rooms` (Windows): die Raumliste des Adressbuchs
 - `outlook_find_people`, `outlook_get_person`: die zuletzt verwendeten Empfänger von Outlook (Windows), das Adressbuch der Organisation und Ihre Kontakte, mit Treffern auf jeden Teil eines Namens oder einer Adresse (`match` für große Adressbücher); jedes Ergebnis nennt seine Quelle; die Details einer Person (Windows), die Mitglieder einer Gruppe (beide)
 - `outlook_resolve_recipient`: das Eingegebene als eine Adresse, wie im Feld „An“: zuerst die zuletzt verwendeten Empfänger, dann die Kontakte, dann das Adressbuch, mit der Angabe, welche Quelle geantwortet hat

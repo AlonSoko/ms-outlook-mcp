@@ -81,7 +81,7 @@ def run(code, *args, encoding):
 def test_check_prints_a_name_the_output_has_no_letters_for(encoding):
     done = run(CHECK, "--check", encoding=encoding)
     assert done.returncode == 0, done.stderr.decode(errors="replace")
-    assert json.loads(done.stdout.decode(encoding.split(":")[0])) == {"stores": [{"name": NAME}]}
+    assert json.loads(done.stdout.decode(encoding.split(":")[0]))["stores"] == [{"name": NAME}]
     assert (NAME.encode() in done.stdout) == (encoding == "utf-8")
 
 

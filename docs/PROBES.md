@@ -686,3 +686,49 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - A mailbox whose own Inbox is called something else ("Postvak IN") may have
   another folder "Inbox" at its top. A path couldn't tell them apart, so that one
   is written "%49nbox". Not tried in such a mailbox: we have none.
+
+## What the user has in front of them (2026-12-25)
+
+### Windows
+
+- `ActiveWindow` is the window in front among Outlook's own, whether or not
+  Outlook is: an Inspector (class 35, `CurrentItem`) or the Explorer (34).
+  `ActiveExplorer().Selection` has the main window's items meanwhile.
+- **An occurrence of a series in a window of its own** has the message class
+  `IPM.OLE.CLASS.{00061055-0000-0000-C000-000000000046}`; its `Class` is 26
+  as for any event. A new message not saved yet has the `EntryID` "".
+- Changes made in an open window and not saved: `Saved` is False. An
+  occurrence moved that way already has its new `Start`, though the series
+  doesn't know that time yet.
+- A received mail opened from a .msg file has the `EntryID` "" too, but is
+  `Sent` and `Saved`. A post (class 45) has no `Sent`.
+- With messages shown as conversations, selecting a collapsed one gives its
+  newest message (`Selection.Count` 1). `SelectAllItems` is refused there.
+- `Display` fails while a dialog is open: "Outlook can't do this because a
+  dialog box is open."
+- **The working week** (File > Options > Calendar) is in the default
+  calendar's hidden item `IPM.Configuration.WorkHours`, property 0x7C080102:
+  XML with `WorkDays`, and `TimeSlot`s with `Start` and `End`. Those times are
+  in the zone its `TimeZone` describes (`Bias` in minutes behind UTC, as in
+  `CurrentTimeZone.Bias`), not always the computer's. The computer has
+  a copy: `HKCU\Software\Microsoft\Office\16.0\Outlook\Options\Calendar`,
+  `WorkDay` (Sunday 128, Monday 64 ... Saturday 2) and `CalDefStart` and
+  `CalDefEnd` in minutes. The two can differ.
+
+### macOS (Outlook 16.118)
+
+- `selection` is what is in the frontmost window: the item of a message's or
+  contact's window, or the text marked in a draft (`current messages` has the
+  draft itself). `selected objects` is the main window's selection whatever is
+  in front. The window of an event or a task gives neither the item nor an
+  `object`, only its title.
+- **One occurrence selected in the calendar** gives the whole series, with the
+  series' first time. `open` on a series opens the window of the series.
+- `windows` is in order, front first; hidden ones (`visible` false) are listed
+  too, such as "0 Reminders". When Outlook is hidden all of them are.
+- `open` opens a message, event, contact or task in a window of its own;
+  `activate` brings Outlook to the front.
+- **The working week** is in Outlook's preferences: `OLWorkWeek` (Sunday 1,
+  Monday 2 ... Saturday 64), `OLStartOfWorkDay` and `OLEndOfWorkDay` in
+  seconds. They are in the app's container: a program without Full Disk Access
+  is told that the domain is not there, with no question to the user.

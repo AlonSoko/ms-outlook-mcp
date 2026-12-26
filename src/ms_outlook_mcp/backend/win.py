@@ -40,8 +40,13 @@ NEAR = 10  # entries of the address book read before and after those that fit, w
 GAL_SCAN_LIMIT = 3000  # read an address book this size whole; larger: search by name start
 GAL_SCAN_SECONDS = 20  # the longest a whole large address book is read for one search
 OL_FOLDER_TASKS = 13
+# What an item is, by its Class: mail, posts, reports, requests to do a task,
+# invitations and the answers to them are all read as messages.
+KINDS = {26: "event", 48: "task", 40: "contact", 69: "contact",
+         **dict.fromkeys((43, 45, 46, *range(49, 58), 104, 181), "message")}
 PROPTAG = "http://schemas.microsoft.com/mapi/proptag/0x"
 PR_DISPLAY_TYPE_EX = PROPTAG + "39050003"
+PR_ROAMING_XMLSTREAM = "http://schemas.microsoft.com/mapi/proptag/0x7C080102"
 PR_ROAMING_BINARYSTREAM = "http://schemas.microsoft.com/mapi/proptag/0x7C090102"
 PSETID_ADDRESS = "http://schemas.microsoft.com/mapi/id/{00062004-0000-0000-C000-000000000046}/"
 # An item's id in a table of an Exchange mailbox is a short one, which Microsoft
@@ -687,6 +692,109 @@ class WinBackend:
                 entry["cannot_open"] = o.why
             out["stores"].append(entry)
         return out
+
+    def time_zone(self) -> str | None:
+        return self.app().TimeZones.CurrentTimeZone.ID or None
+
+    def working_week(self) -> dict[str, Any] | None:
+        """The days and hours set under File > Options > Calendar: Outlook
+        keeps them in the mailbox, and on the computer too."""
+        import winreg
+
+        from . import DAYS, week, week_in_xml
+        try:
+            kept = self.session().GetDefaultFolder(9).GetStorage("IPM.Configuration.WorkHours", 2)  # olIdentifyByMessageClass
+            found = week_in_xml(bytes(kept.PropertyAccessor.GetProperty(PR_ROAMING_XMLSTREAM)).decode("utf-8-sig"),
+                                self.app().TimeZones.CurrentTimeZone.Bias)
+            if found:
+                return found
+        except Exception:  # noqa: BLE001 - no mailbox on a server, or never set
+            pass
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Office\16.0\Outlook\Options\Calendar") as k:
+                bits, start, end = (int(winreg.QueryValueEx(k, n)[0]) for n in ("WorkDay", "CalDefStart", "CalDefEnd"))
+        except (OSError, ValueError):
+            return None
+        # Sunday is 128, Monday 64, down to Saturday, 2
+        return week([d for i, d in enumerate(DAYS) if bits & (128 if d == "sun" else 64 >> i)], start, end)
+
+    # -- what the user has in front of them --
+    def selection(self, limit: int) -> dict[str, Any]:
+        from . import readable
+        app = self.app()
+        out: dict[str, Any] = {}
+        window = app.ActiveWindow()
+        if window is not None and window.Class == 35:  # olInspector: a window with one item
+            out["open"] = readable(lambda: self._shown(window.CurrentItem))
+        main = app.ActiveExplorer()
+        if main is not None:
+            try:
+                out["folder"] = path_of(main.CurrentFolder)
+            except Exception:  # noqa: BLE001 - a search over all mailboxes, or a store that is closing
+                pass
+            try:
+                items = main.Selection
+                count = items.Count
+            except Exception:  # noqa: BLE001 - a view with no list, such as Outlook Today
+                count = 0
+            out["selected_count"] = count
+            out["selected"] = [readable(lambda i=i: self._shown(items.Item(i))) for i in range(1, min(count, limit) + 1)]
+            try:
+                reply = main.ActiveInlineResponse
+            except Exception:  # noqa: BLE001
+                reply = None
+            if reply is not None:
+                out["writing"] = readable(lambda: self._shown(reply))
+        if not out:
+            out["note"] = "No window of Outlook is open."
+        return out
+
+    def _shown(self, item) -> dict[str, Any]:
+        """A selected or open item, as a list has it. One not saved yet has no id."""
+        from . import clean
+        # Not the message class: an open occurrence of a series says IPM.OLE.CLASS.{...}.
+        kind = item.Class
+        what = KINDS.get(kind, "other")
+        if what == "event":
+            out = {"kind": "event", **self._event_row(item)}
+        elif what == "task":
+            out = {"kind": "task", **self._task_row(item)}
+        elif what == "contact" and kind == 40:
+            out = clean({"kind": "contact", "id": item.EntryID, "name": item.FullName, "company": item.CompanyName,
+                         "email": self._contact_address(item.Email1Address, item.Email1DisplayName, ask=False)})
+        elif what == "contact":  # a group
+            out = {"kind": "contact", "id": item.EntryID, "name": item.DLName, "group": True}
+        elif what == "message":
+            out = {"kind": "message", "id": item.EntryID, "subject": item.Subject}
+            if getattr(item, "Sent", True):
+                out |= {"from": getattr(item, "SenderName", None) or None, "received": iso(getattr(item, "ReceivedTime", None)),
+                        "unread": bool(item.UnRead)}
+            else:
+                out["draft"] = True
+        else:
+            out = {"kind": "other", "type": str(item.MessageClass), "id": item.EntryID, "subject": item.Subject}
+        if not item.EntryID:
+            out["id"] = None
+            out["note"] = ("Opened from a file, or from inside another mail: it is in no folder, so it has no id for the other tools."
+                           if what == "message" and getattr(item, "Sent", False) else
+                           "Not saved yet, so it has no id: it gets one when the user saves it (Ctrl+S).")
+        elif not item.Saved:
+            out["note"] = "It has changes the user has not saved yet."
+            if "@" in out["id"]:  # made of the time it has now, which may be one of the changes
+                out["id"] = None
+                out["note"] += " This occurrence of the series has an id again once they are saved."
+        return out
+
+    def open_item(self, id: str, kind: str) -> dict[str, Any]:
+        item = self._appointment(id) if "@" in id else self._item(id)
+        its = KINDS.get(item.Class, "other")
+        if (kind, its) == ("event", "message"):
+            item = self._appointment(id)  # an invitation: the event it is about
+        elif its != kind:
+            raise OutlookError(f"That item is not a {kind} ({item.MessageClass})." + (f' Give `kind` "{its}".' if its != "other" else ""))
+        item.Display()
+        item.GetInspector.Activate()
+        return {"opened": True, "subject": item.Subject}
 
     def _tree(self, s, refresh: bool = False) -> list[dict[str, Any]]:
         """Every visible folder of store `s`, walked once and kept a while.

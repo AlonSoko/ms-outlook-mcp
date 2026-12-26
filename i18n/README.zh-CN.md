@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->66<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
+  <strong>在 Windows 和 macOS 上由 AI 智能体操作你自己的 Outlook —<br>提供 <!--tools-->68<!--/tools--> 个工具的 MCP 服务器，涵盖邮件、日历、联系人、任务和设置。</strong>
 </p>
 
 <p align="center">
@@ -150,7 +150,7 @@ uv sync
 | 领域 | 工具 |
 |---|---|
 | 账户和文件夹 | `get_status`, `list_folders`, `create_folder`, `rename_folder`, `delete_folder` |
-| 阅读邮件 | `list_messages`, `search_messages`, `get_message`, `get_conversation` |
+| 阅读邮件 | `list_messages`, `search_messages`, `get_message`, `get_conversation`, `get_selection`, `open_item` |
 | 附件和文件 | `read_attachment`, `save_attachment`, `save_message` |
 | 撰写邮件 | `create_draft`, `reply`, `forward`, `update_draft`, `send_draft`, `discard_draft`, `create_drafts`（邮件合并） |
 | 整理 | `mark_read`, `flag_messages`, `set_categories`, `move_messages`, `delete_messages`, 类别 |
@@ -278,15 +278,18 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - 草稿的延迟传递、回执和敏感度，以及 `signature` 的 "default"（Mac 按名称使用签名）
 - 把邮件保存为 .msg（Mac 保存为 .eml），以及读取附带的 .msg 文件
 - 任务的完成百分比（`percent_complete`；Mac 只区分已完成和未完成）
+- 识别在单独窗口中打开的是哪个日程或任务（Mac 只给出窗口标题）、读取阅读窗格中正在撰写的答复，以及打开系列中的某一次（Mac 会打开整个系列）
 
-外出自动回复在 Mac 上可用；Windows 上的经典版 Outlook 没有给脚本提供可行的途径，所以在那里工具会明确说明。在 Mac 上，类别和签名属于应用，而不属于某个账户。
+外出自动回复在 Mac 上可用；Windows 上的经典版 Outlook 没有给脚本提供可行的途径，所以在那里工具会明确说明。在 Mac 上，类别和签名属于应用，而不属于某个账户。Outlook 中设置的工作周，只有当运行服务器的应用拥有“完全磁盘访问权限”时才能在 Mac 上读取；否则 `outlook_find_time` 按周一至周五 9:00 到 17:00 计算，并会说明这一点。
 
 ## 📚 全部工具
 
 <details>
-<summary>全部 <!--tools-->66<!--/tools--> 个工具及其平台限制</summary>
+<summary>全部 <!--tools-->68<!--/tools--> 个工具及其平台限制</summary>
 
-- `outlook_get_status`：哪个 Outlook、其中的账户和存储
+- `outlook_get_status`：哪个 Outlook、其中的账户和存储、今天的日期，以及 Outlook 中设置的工作周
+- `outlook_get_selection`：用户在 Outlook 中选中或打开的内容（“这封邮件”）
+- `outlook_open_item`：在 Outlook 中用单独的窗口打开邮件、草稿、事件、联系人或任务
 - `outlook_list_folders`：文件夹路径和类型，可按需给出计数；在 Windows 上列表会保留两分钟（`refresh` 重新遍历），因为遍历一个共享邮箱需要几秒钟
 - `outlook_list_messages`：某个文件夹中的邮件，从新到旧，分页返回
 - `outlook_get_message`：一封邮件的完整内容（地址、正文、附件、会议详情）；读取不会把它标为已读
@@ -307,7 +310,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：发送邀请或更新，或取消会议；需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_get_free_busy`：人员和会议室何时忙碌，以及何时都有空
-- `outlook_find_time`：人人都合适的会议时间
+- `outlook_find_time`：人人都合适的会议时间；如未另行指定，则在 Outlook 中设置的工作周内选择
 - `outlook_list_rooms`（Windows）：通讯簿中的会议室列表
 - `outlook_find_people`、`outlook_get_person`：Outlook 的最近收件人（Windows）、组织的通讯簿和你的联系人，匹配姓名或地址的任意部分（大型通讯簿用 `match`）；每个结果都注明在哪里找到；某人的详细信息（Windows）、某个组的成员（两个平台）
 - `outlook_resolve_recipient`：像“收件人”框那样，把用户输入的内容确定为一个地址：先查最近收件人，再查联系人，最后查通讯簿，并说明是哪一处给出的
