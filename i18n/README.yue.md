@@ -301,8 +301,8 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_save_message`：將成封郵件存做檔案：.msg（Windows）、.eml（Mac），或者連 From/To/Subject 行嘅 HTML、純文字或 PDF
 - `outlook_read_attachment`：原地讀一個附件，乜都唔會儲存
 - `outlook_create_drafts`：合併郵件，清單、CSV 檔案或者 Excel 活頁簿每一行整一封草稿
-- `outlook_create_draft`、`outlook_reply`、`outlook_forward`：只整草稿（Windows 仲有：延遲傳送 `send_at`、讀取回條同送達回條、敏感度）。讀取回條只係一個要求：收唔收到返，要睇收件人嘅 Outlook
-- `outlook_update_draft`：改未寄出嘅草稿：主旨、收件人、重要性、附件同內文，可以一次改幾隻字，亦可以成篇換
+- `outlook_create_draft`、`outlook_reply`、`outlook_forward`：只整草稿（Windows 仲有：延遲傳送 `send_at`、讀取回條同送達回條、敏感度）。讀取回條只係一個要求：收唔收到返，要睇收件人嘅 Outlook。結果會列出草稿上面每個收件人嘅地址，同埋封信係邊個寄出
+- `outlook_update_draft`：改未寄出嘅草稿：主旨、收件人（成個名單，或者淨係加一個人、減一個人）、重要性、附件同內文，可以一次改幾隻字，亦可以成篇換
 - `outlook_send_draft`：寄出草稿，要設定咗 `OUTLOOK_MCP_ALLOW_SEND=1` 先得
 - `outlook_discard_draft`：刪除未寄出嘅草稿（搬去「刪除的郵件」）
 - `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆
@@ -317,7 +317,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_find_people`、`outlook_get_person`：Outlook 嘅最近收件人（Windows）、機構嘅通訊錄同你嘅聯絡人，名或者地址任何一部分都搵得到（大通訊錄用 `match`）；每個結果都講明喺邊度搵到；某人嘅詳細資料（Windows）、群組成員（兩個平台都得）
 - `outlook_resolve_recipient`：好似「收件人」格咁，將用戶打嘅嘢變成一個地址：先查最近收件人，再查聯絡人，最後查通訊錄，講明係邊度答嘅
 - `outlook_list_contacts`、`outlook_get_contact`、`outlook_create_contact`、`outlook_update_contact`、`outlook_delete_contact`：你自己嘅聯絡人
-- `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次呼叫最多 100 封郵件，逐封回覆結果
+- `outlook_mark_read`、`outlook_flag_messages`、`outlook_set_categories`、`outlook_move_messages`、`outlook_delete_messages`：每次呼叫最多 100 封郵件，逐封回覆結果。搬同刪除嗰陣仲會講每封郵件原本喺邊個資料夾，方便放返去
 - `outlook_list_categories`、`outlook_create_category`、`outlook_update_category`、`outlook_delete_category`：喺 Mac 改名或者刪除會連郵件都一齊改；喺 Windows 郵件會保留舊名
 - `outlook_create_folder`、`outlook_rename_folder`、`outlook_delete_folder`：你自己開嘅郵件資料夾；Outlook 本身嘅資料夾會拒絕處理
 - `outlook_get_auto_reply`、`outlook_set_auto_reply`（Mac）：外出自動回覆開定關、時間表，同對機構內外嘅回覆

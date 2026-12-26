@@ -1192,14 +1192,26 @@ class MacBackend:
             return found[0].get(k.name) or address, found[0].get(k.address)
         return address, None
 
-    def _add_recipients(self, msg, acct, people: list[str], kind) -> list[str]:
+    def _add_recipients(self, msg, acct, people: list[str], kind, there: list[tuple[dict[str, Any], str]] | None = None,
+                        notes: list[str] | None = None) -> list[str]:
         """Those Outlook finds no address for stay in the draft by name, as on
-        Windows: the user sees them there, and send_draft refuses."""
+        Windows: the user sees them there, and send_draft refuses. `there` are
+        who is on it already, with their field: they are left out, with a note."""
         import appscript
+        from . import already_on, fitting, person_key
         k = appscript.k
         unresolved = []
         for text in people:
-            name, address = self._resolve(acct, text)
+            at = next(iter(fitting(text, [x for x, _ in there], part=False)), None) if there is not None else None
+            name, address = self._resolve(acct, text) if at is None else (None, None)
+            person = {"name": name or address or text, "email": address}
+            if there is not None:
+                if at is None:
+                    at = next((i for i, (x, _) in enumerate(there) if person_key(x) == person_key(person)), None)
+                if at is not None:
+                    notes.append(already_on(*there[at]))
+                    continue
+                there.append((person, {k.to_recipient: "to", k.cc_recipient: "cc", k.bcc_recipient: "bcc"}[kind]))
             if address is None:
                 unresolved.append(text)
                 record = {k.name: text}
@@ -1217,16 +1229,31 @@ class MacBackend:
             self.app().make(new=appscript.k.attachment, at=msg,
                             with_properties={appscript.k.file: mactypes.File(path)})
 
+    def _people_in(self, ref) -> list[dict[str, Any]]:
+        """The name and address of each of a message's To, Cc or Bcc recipients."""
+        return [self._address(r) for r in ref.email_address.get()]
+
+    @staticmethod
+    def _from_whom(account) -> dict[str, str]:
+        """The `from` of an answer. Without it if Outlook doesn't say: an error
+        here would read as if the draft had failed, and a new one be deleted."""
+        from . import as_recipient
+        try:
+            acct = account()
+            return {"from": as_recipient(acct.name.get(), acct.email_address.get())}
+        except Exception as exc:  # noqa: BLE001 - such as no account at all, for a draft On My Computer
+            if no_answer(exc):
+                raise
+            return {}
+
     def _summary(self, msg, unresolved: list[str]) -> dict[str, Any]:
-        def names(ref):
-            out = []
-            for r in ref.email_address.get():
-                a = self._address(r)
-                out.append(a["name"] or a["email"])
-            return out
+        from . import as_recipient
+
+        def shown(ref):
+            return [as_recipient(p["name"], p["email"]) for p in self._people_in(ref)]
         out = {"id": str(msg.id.get()), "folder": self._folder_path(msg.folder.get()),
-               "subject": msg.subject.get(), "to": names(msg.to_recipients),
-               "cc": names(msg.cc_recipients), "bcc": names(msg.bcc_recipients),
+               "subject": msg.subject.get(), **self._from_whom(lambda: self._writes_from(msg)), "to": shown(msg.to_recipients),
+               "cc": shown(msg.cc_recipients), "bcc": shown(msg.bcc_recipients),
                "attachments": len(msg.attachments.get()), "sent": False}
         if unresolved:
             out["unresolved"] = unresolved
@@ -1242,9 +1269,10 @@ class MacBackend:
                                "delivery, receipts, sensitivity or other sender. Nothing was changed; set them in "
                                "Outlook's message window, or use Windows.")
 
-    def writes_for(self, who: str, account: str | None) -> dict[str, Any]:
+    def writes_for(self, who: str | None, account: str | None) -> dict[str, Any]:
         self._no_options(SimpleNamespace(from_mailbox=who))
-        return {}
+        acct = self._account(account)
+        return self._from_whom(lambda: acct)
 
     def create_draft(self, p) -> dict[str, Any]:
         self._no_options(p)
@@ -1344,12 +1372,24 @@ class MacBackend:
         return m
 
     def update_draft(self, p) -> dict[str, Any]:
+        """Each change is saved at once here, and none can be taken back: when
+        one fails, what was changed before it is said."""
+        changed: list[str] = []
+        try:
+            return self._change_draft(p, changed)
+        except Exception as exc:
+            if not changed or no_answer(exc):
+                raise
+            why = str(exc) if isinstance(exc, OutlookError) else unexpected(exc)
+            raise OutlookError(f"{why.rstrip().rstrip('.')}. This was changed on the draft before that: " + ", ".join(dict.fromkeys(changed))
+                               + " (the last of them perhaps only in part). Read the draft before going on.") from exc
+
+    def _change_draft(self, p, changed: list[str]) -> dict[str, Any]:
         import appscript
-        from . import edit_html_text, rewrite, text_to_html, topic
+        from . import FIELDS, edit_html_text, moves, on_draft, rewrite, text_to_html, topic
         k = appscript.k
         self._no_options(p)
         m = self._draft(p.id)
-        changed: list[str] = []
         kept, note, notes = [], None, []
         atts = m.attachments.get()
         names = [str(a.name.get()) for a in atts]
@@ -1365,39 +1405,55 @@ class MacBackend:
             if not p.whole:
                 subject = (m.subject.get() or "").strip()  # all there is here to tell a reply; its quote has an element or headers
                 new, kept, note = rewrite(self._html_of(m), new, self._signatures_html, topic(subject) != subject)
-        acct = self._writes_from(m) if p.to or p.cc or p.bcc else None  # for finding people by name
+        acct = (self._writes_from(m) if any(getattr(p, f) or getattr(p, f"add_{f}") for f in FIELDS) else None)  # for finding people by name
+        rows = [(m.to_recipients, k.to_recipient), (m.cc_recipients, k.cc_recipient), (m.bcc_recipients, k.bcc_recipient)]
+        off: list[tuple[int, int, Any]] = []  # who is taken off: the field, the place in it, and Outlook's record
+        if p.remove_recipients:
+            places = [(f, n, record) for f, (ref, _) in enumerate(rows) for n, record in enumerate(ref.email_address.get())]
+            people = [self._address(record) for *_, record in places]
+            off = [places[i] for i in sorted({i for who in p.remove_recipients for i in on_draft(who, people)})]
+        moved, add = moves(p, [self._address(record) for *_, record in off])
         unresolved: list[str] = []
+        # `changed` has each field before it is touched, for when that fails.
         if p.subject is not None:
-            m.subject.set(p.subject)
             changed.append("subject")
-        for field, ref, kind in (("to", m.to_recipients, k.to_recipient),
-                                 ("cc", m.cc_recipients, k.cc_recipient),
-                                 ("bcc", m.bcc_recipients, k.bcc_recipient)):
-            people = getattr(p, field)
-            if people is None:
-                continue
-            for r in reversed(ref.get()):
-                r.delete()
-            unresolved += self._add_recipients(m, acct, people, kind)
+            m.subject.set(p.subject)
+        for i, field in moved.items():  # added first: if that fails, nobody is lost
             changed.append(field)
+            self.app().make(new=rows[FIELDS.index(field)][1], at=m, with_properties={k.email_address: off[i][2]})
+        for f, n, _ in sorted(off, key=lambda x: (x[0], -x[1])):  # from the end of each, so the others keep their place
+            changed.append(FIELDS[f])
+            rows[f][0].get()[n].delete()
+        for field, (ref, kind) in zip(FIELDS, rows):
+            people, more = getattr(p, field), add[field]
+            if people is not None:
+                changed.append(field)
+                for r in reversed(ref.get()):
+                    r.delete()
+                unresolved += self._add_recipients(m, acct, people, kind)
+            if more:
+                there = [(x, f) for f, (r, _) in zip(FIELDS, rows) for x in self._people_in(r)]
+                said = len(notes)
+                changed.append(field)
+                unresolved += self._add_recipients(m, acct, more, kind, there, notes)
+                if len(notes) - said == len(more):  # all of them were there
+                    changed.pop()
         if p.importance:
+            changed.append("importance")
             m.priority.set({"low": k.priority_low, "normal": k.priority_normal,
                             "high": k.priority_high}[p.importance])
-            changed.append("importance")
-        if p.body is not None:
-            m.content.set(new)
+        if p.body is not None or p.edits:
             changed.append("body")
-        if p.edits:
-            m.content.set(html)
-            changed.append("body")
+            m.content.set(new if p.body is not None else html)
+        if p.remove_attachments or p.attach:
+            changed.append("attachments")
         for name in p.remove_attachments:
             for a in m.attachments.get():
                 if str(a.name.get()).casefold() == name.casefold():
                     a.delete()
                     break
         self._attach(m, p.attach)
-        if p.remove_attachments or p.attach:
-            changed.append("attachments")
+        changed[:] = dict.fromkeys(changed)
         out = self._summary(m, unresolved)
         out["changed"] = changed
         if kept:
@@ -1433,17 +1489,17 @@ class MacBackend:
             raise OutlookError("Outlook has no address for " + ", ".join(repr(b) for b in bad)
                                + "; nothing was sent. Fix the addresses in the draft first.")
         m.send()
-        return {"sent": True, "subject": summary["subject"], "to": summary["to"],
+        return {"sent": True, "subject": summary["subject"], **({"from": summary["from"]} if "from" in summary else {}), "to": summary["to"],
                 "cc": summary["cc"], "bcc": summary["bcc"],
                 "note": "Handed to Outlook. The first send by a script makes Outlook ask "
                         "whether to allow it: if this one does not arrive, look at Outlook."}
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
+        from . import NOT_FOUND_AGAIN
         self._not_deleted(m.folder.get())
-        subject = m.subject.get()
-        m.delete()
-        return {"discarded": True, "subject": subject, "where": "Deleted Items"}
+        out = {"discarded": True, "subject": m.subject.get(), **self._delete(m, id, self._paths())}
+        return out if out["new_id"] else {**out, "note": NOT_FOUND_AGAIN}
 
     # -- calendar ---------------------------------------------------------
     WINDOWS_ONLY = ("{what} isn't possible on the Mac: legacy Outlook's scripting cannot send "
@@ -2407,8 +2463,9 @@ class MacBackend:
         return acct, f
 
     def move_messages(self, ids, folder) -> dict[str, Any]:
-        from . import each
+        from . import each, told_once
         acct, dest = self._mail_folder(folder)
+        path = self._paths()
         there = dest.id.get()
         home = self._account_id(dest)
         # The ids in the folder, which take long to read in a big one. A move
@@ -2430,20 +2487,45 @@ class MacBackend:
             m = self._message(i)
             if is_there(i):
                 return {"new_id": i, "note": "already there"}
-            if before is None or self._account_id(m.folder.get()) != home:
+            at = m.folder.get()
+            if before is None or self._account_id(at) != home:
                 before = set(dest.messages.id.get())
+            came = {"from_folder": path(at)}
             m.move(to=dest)
             if is_there(i):  # as it is within an account
                 before.add(int(i))
-                return {"new_id": i}
+                return {"new_id": i, **came}
             # Moving returns nothing: the new id is the one that was not in the
             # folder before.
             new, before = set(dest.messages.id.get()) - before, None
             if len(new) != 1:
-                return {"new_id": None, "note": "moved, but its new id could not be told apart"}
-            return {"new_id": str(new.pop())}
+                return {"new_id": None, **came, "note": "moved, but its new id could not be told apart"}
+            return {"new_id": str(new.pop()), **came}
         out = each(ids, work)
         out["folder"] = self._folder_path(dest)
+        return told_once(out, "from_folder")
+
+    def _paths(self):
+        """The path of a folder, asked for once: it takes a question for each
+        folder above it."""
+        known: dict[Any, str] = {}
+
+        def path(folder) -> str:
+            id = folder.id.get()
+            if id not in known:
+                known[id] = self._folder_path(folder)
+            return known[id]
+        return path
+
+    def _delete(self, m, id: str, path) -> dict[str, Any]:
+        """Delete a message that is not in Deleted Items yet, and say where it
+        came from and is now. It keeps its id there."""
+        out = {"from_folder": path(m.folder.get()), "where": "Deleted Items", "new_id": None}
+        m.delete()
+        try:
+            out |= {"where": path(self.app().messages.ID(int(id)).folder.get()), "new_id": id}
+        except Exception:  # noqa: BLE001 - it is deleted all the same
+            pass
         return out
 
     def _special_folders(self, acct) -> dict[str, Any]:
@@ -2498,14 +2580,17 @@ class MacBackend:
             raise OutlookError(f"{what} is permanent, which is left to you in Outlook.")
 
     def delete_messages(self, ids) -> dict[str, Any]:
-        from . import each
+        from . import NOT_FOUND_AGAIN, each, told_once
+        path = self._paths()
 
         def work(i):
             m = self._message(i)
             self._not_deleted(m.folder.get())
-            m.delete()
-            return {"where": "Deleted Items"}
-        return each(ids, work)
+            return self._delete(m, i, path)
+        out = each(ids, work)
+        if any(r["new_id"] is None for r in out["results"]):
+            out["note"] = NOT_FOUND_AGAIN
+        return told_once(out, "from_folder", "where")
 
     def _category_colors(self, names) -> dict[str, str]:
         """Each name's color as RGB, as outlook_list_categories gives it."""

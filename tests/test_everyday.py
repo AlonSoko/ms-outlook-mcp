@@ -467,7 +467,7 @@ def windows(monkeypatch, item, signatures=()):
     b = object.__new__(WinBackend)
     b._item = lambda id: item
     b.list_signatures = lambda: {"signatures": list(signatures)}
-    b._finish = lambda m, files: {"id": m.EntryID}
+    b._save, b._saved = lambda m, files: [], lambda m, unresolved: {"id": m.EntryID}
     b._options = lambda m, p: []
     item.Attachments = []
     return b
@@ -726,10 +726,11 @@ def fake():
 
 
 def test_a_mail_merge_passes_on_what_was_said_of_the_signature(fake):
-    fake.create_draft = lambda p: {"id": p.to[0], "notes": ["Outlook has no default signature for this account; none was added."]}
+    fake.writes_for = lambda who, account: {}
+    fake.create_draft = lambda p: {"id": p.to[0], "to": p.to, "notes": ["Outlook has no default signature for this account; none was added."]}
     args = {"subject": "s", "body": "b", "rows": [{"to": "a@example.com"}, {"to": "b@example.com"}], "signature": "default"}
     assert call("outlook_create_drafts", args)["notes"] == ["Outlook has no default signature for this account; none was added."]
-    fake.create_draft = lambda p: {"id": "1"}
+    fake.create_draft = lambda p: {"id": "1", "to": p.to}
     assert "notes" not in call("outlook_create_drafts", args)
 
 

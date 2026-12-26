@@ -303,8 +303,8 @@ uv sync
 - `outlook_save_message`: הודעה שלמה לקובץ: ‎.msg (Windows), ‎.eml (Mac), או HTML, טקסט או PDF עם שורות ה־From/To/Subject שלה
 - `outlook_read_attachment`: קובץ מצורף אחד שנקרא במקום, בלי לשמור דבר
 - `outlook_create_drafts`: מיזוג דואר, טיוטה אחת לכל שורה ברשימה, בקובץ CSV או בחוברת Excel
-- `outlook_create_draft`, ‏`outlook_reply`, ‏`outlook_forward`: טיוטות בלבד (ב־Windows גם: מסירה מושהית `send_at`, אישורי קריאה ומסירה, רמת רגישות). אישור קריאה רק מתבקש: אם הוא יחזור, תלוי ב־Outlook של הקורא
-- `outlook_update_draft`: משנה טיוטה שלא נשלחה: נושא, נמענים, חשיבות, קבצים מצורפים, והגוף, כמה מילים בכל פעם או כולו
+- `outlook_create_draft`, ‏`outlook_reply`, ‏`outlook_forward`: טיוטות בלבד (ב־Windows גם: מסירה מושהית `send_at`, אישורי קריאה ומסירה, רמת רגישות). אישור קריאה רק מתבקש: אם הוא יחזור, תלוי ב־Outlook של הקורא. התשובה מציגה את הכתובת של כל הנמענים בטיוטה וממי היא
+- `outlook_update_draft`: משנה טיוטה שלא נשלחה: נושא, נמענים (כל הרשימה, או אדם אחד להוסיף או להסיר), חשיבות, קבצים מצורפים, והגוף, כמה מילים בכל פעם או כולו
 - `outlook_send_draft`: שולח טיוטה, רק עם `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: מוחק טיוטה שלא נשלחה (לפריטים שנמחקו)
 - `outlook_list_events`, ‏`outlook_get_event`: האירועים ביומן בטווח זמן, ואירוע אחד במלואו, עם התשובות של המשתתפים
@@ -319,7 +319,7 @@ uv sync
 - `outlook_find_people`, ‏`outlook_get_person`: הנמענים האחרונים של Outlook (Windows), פנקס הכתובות של הארגון ואנשי הקשר שלכם, לפי כל חלק של שם או כתובת (‎`match`‎ לפנקסים גדולים); כל תוצאה מציינת היכן נמצאה; הפרטים של אדם (Windows), חברי קבוצה (בשתיהן)
 - `outlook_resolve_recipient`: מה שהמשתמש הקליד, ככתובת אחת, כמו בשדה "אל": קודם הנמענים האחרונים, אחר כך אנשי הקשר ואז פנקס הכתובות, עם ציון המקור שענה
 - `outlook_list_contacts`, ‏`outlook_get_contact`, ‏`outlook_create_contact`, ‏`outlook_update_contact`, ‏`outlook_delete_contact`: אנשי הקשר שלכם
-- `outlook_mark_read`, ‏`outlook_flag_messages`, ‏`outlook_set_categories`, ‏`outlook_move_messages`, ‏`outlook_delete_messages`: עד 100 הודעות בקריאה, עם תשובה לכל הודעה
+- `outlook_mark_read`, ‏`outlook_flag_messages`, ‏`outlook_set_categories`, ‏`outlook_move_messages`, ‏`outlook_delete_messages`: עד 100 הודעות בקריאה, עם תשובה לכל הודעה. בהעברה ובמחיקה נאמר גם מאיזו תיקייה הגיעה כל הודעה, כדי שאפשר יהיה להחזיר אותה
 - `outlook_list_categories`, ‏`outlook_create_category`, ‏`outlook_update_category`, ‏`outlook_delete_category`: ב־Mac שינוי שם או מחיקה מגיעים גם להודעות; ב־Windows ההודעות שומרות את השם הישן
 - `outlook_create_folder`, ‏`outlook_rename_folder`, ‏`outlook_delete_folder`: תיקיות דואר שיצרתם; התיקיות של Outlook עצמו נדחות
 - `outlook_get_auto_reply`, ‏`outlook_set_auto_reply` (Mac): מענה אוטומטי פועל או כבוי, תזמון, תשובות בתוך הארגון ומחוצה לו

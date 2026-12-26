@@ -301,8 +301,8 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_save_message`: un intero messaggio in un file: .msg (Windows), .eml (Mac), oppure HTML, testo o PDF con le righe Da/A/Oggetto
 - `outlook_read_attachment`: un allegato letto sul posto, senza salvare nulla
 - `outlook_create_drafts`: stampa unione, una bozza per ogni riga di un elenco, di un file CSV o di una cartella di lavoro Excel
-- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: solo bozze (su Windows anche: recapito ritardato `send_at`, conferme di lettura e di recapito, riservatezza). Una conferma di lettura viene solo richiesta: se arriverà dipende dall'Outlook del destinatario
-- `outlook_update_draft`: modifica una bozza non inviata: oggetto, destinatari, priorità, allegati e il corpo, poche parole alla volta o per intero
+- `outlook_create_draft`, `outlook_reply`, `outlook_forward`: solo bozze (su Windows anche: recapito ritardato `send_at`, conferme di lettura e di recapito, riservatezza). Una conferma di lettura viene solo richiesta: se arriverà dipende dall'Outlook del destinatario. La risposta mostra l'indirizzo di tutti i destinatari della bozza e da chi parte
+- `outlook_update_draft`: modifica una bozza non inviata: oggetto, destinatari (l'elenco intero, o una persona in più o in meno), priorità, allegati e il corpo, poche parole alla volta o per intero
 - `outlook_send_draft`: invia una bozza, solo con `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_discard_draft`: elimina una bozza non inviata (in Posta eliminata)
 - `outlook_list_events`, `outlook_get_event`: gli eventi di un calendario in un intervallo di tempo e un singolo evento completo, con le risposte dei partecipanti
@@ -317,7 +317,7 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_find_people`, `outlook_get_person`: i destinatari recenti di Outlook (Windows), la rubrica dell'organizzazione e i tuoi contatti, su qualsiasi parte di un nome o di un indirizzo (`match` per le rubriche grandi); ogni risultato dice dove è stato trovato; i dati di una persona (Windows), i membri di un gruppo (entrambe)
 - `outlook_resolve_recipient`: ciò che l'utente ha scritto, ridotto a un solo indirizzo come fa il campo A: prima i destinatari recenti, poi i contatti, poi la rubrica, indicando quale ha risposto
 - `outlook_list_contacts`, `outlook_get_contact`, `outlook_create_contact`, `outlook_update_contact`, `outlook_delete_contact`: i tuoi contatti
-- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: fino a 100 messaggi per chiamata, con risposta messaggio per messaggio
+- `outlook_mark_read`, `outlook_flag_messages`, `outlook_set_categories`, `outlook_move_messages`, `outlook_delete_messages`: fino a 100 messaggi per chiamata, con risposta messaggio per messaggio. Spostando ed eliminando, dice anche da quale cartella veniva ciascuno, così si può rimettere al suo posto
 - `outlook_list_categories`, `outlook_create_category`, `outlook_update_category`, `outlook_delete_category`: sul Mac una rinomina o un'eliminazione si riflette anche sui messaggi; su Windows i messaggi mantengono il vecchio nome
 - `outlook_create_folder`, `outlook_rename_folder`, `outlook_delete_folder`: cartelle di posta create da te; le cartelle di Outlook vengono rifiutate
 - `outlook_get_auto_reply`, `outlook_set_auto_reply` (Mac): fuori sede attivato o disattivato, pianificazione, risposte all'interno e all'esterno dell'organizzazione

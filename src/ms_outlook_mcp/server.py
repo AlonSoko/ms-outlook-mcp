@@ -92,14 +92,16 @@ them from Outlook.
 5. When the user asks for changes, change the same draft with
    outlook_update_draft: `edits` for a few words (the quoted original, the
    signature and the formatting stay), `body` for a new text (the quoted
-   original and the signature stay). Do not make a new draft for each round.
+   original and the signature stay), `add_cc` and `remove_recipients` for one
+   person more or less. Do not make a new draft for each round.
 6. outlook_send_draft sends only when sending is allowed; otherwise tell the
    user the draft is in Drafts for them to check and send.
 7. Moving or deleting many messages: run outlook_move_messages or
    outlook_delete_messages with dry_run first, show the user what would go,
    and only with their yes call again with confirmed_count. More than 10 at
    once is refused without it, also in a folder you delete, or by a rule with
-   run_now.
+   run_now. To undo, move them back: the answer has their new ids and the
+   folder they came from.
 
 ## Calendar, people, settings
 

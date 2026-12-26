@@ -26,7 +26,12 @@ class Drafts:
         if "fail" in p.to[0]:
             raise RuntimeError("boom")
         self.made.append(p)
-        return {"id": str(len(self.made)), "unresolved": []}
+        return {"id": str(len(self.made)), "to": [f"Found <{x}>" for x in p.to], "cc": [f"Found <{x}>" for x in p.cc], "unresolved": []}
+
+    def writes_for(self, who, account):
+        if account == "typo":
+            raise OutlookError("No account named 'typo'. Accounts: 'ana@x.com'")
+        return {"from": "Ana <ana@x.com>"}
 
 
 @pytest.fixture
@@ -45,6 +50,9 @@ def test_fills_each_draft(box):
     out = call("outlook_create_drafts", {"subject": "Invoice for {{name}}", "rows": ROWS,
                                           "body": "Hi {{ Name }},\n\nYou owe {{AMOUNT}}.", "cc": ["boss@x.com"]})
     assert out["made"] == 2 and [d["id"] for d in out["drafts"]] == ["1", "2"]
+    # whom Outlook found for each, and whom they are from
+    assert out["drafts"][1]["to"] == ["Found <ben@x.com>", "Found <dan@x.com>"] and out["from"] == "Ana <ana@x.com>"
+    assert out["cc"] == ["Found <boss@x.com>"] and "cc" not in out["drafts"][0]  # the same for all, so said once
     a, b = box.made
     assert a.subject == "Invoice for Ana" and a.body == "Hi Ana,\n\nYou owe 120." and a.cc == ["boss@x.com"]
     assert b.to == ["ben@x.com", "dan@x.com"] and b.body.startswith("Hi Ben & Co,")
@@ -204,3 +212,10 @@ def test_a_row_with_more_values_than_columns_is_refused(tmp_path, text):
     (tmp_path / "l.csv").write_text(text, encoding="utf-8")
     with pytest.raises(OutlookError, match="more values than the first row has column names.*double quotes"):
         table(str(tmp_path / "l.csv"))
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_an_account_that_is_not_there_is_told_once_before_any_draft(box, preview):
+    with pytest.raises(OutlookError, match="No account named 'typo'"):
+        call("outlook_create_drafts", {"subject": "s", "body": "b", "rows": ROWS, "account": "typo", "preview": preview})
+    assert not box.made

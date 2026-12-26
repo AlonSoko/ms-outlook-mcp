@@ -39,7 +39,7 @@ class Backend(Protocol):
     def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]: ...
     def message_file_text(self, path: str) -> str: ...
     def create_draft(self, p: Any) -> dict[str, Any]: ...
-    def writes_for(self, who: str, account: str | None) -> dict[str, Any]: ...
+    def writes_for(self, who: str | None, account: str | None) -> dict[str, Any]: ...
     def respond(self, p: Any, how: str, to: list[str]) -> dict[str, Any]: ...
     def update_draft(self, p: Any) -> dict[str, Any]: ...
     def conversation(self, id: str, limit: int, with_deleted: bool = False) -> dict[str, Any]: ...
@@ -1635,6 +1635,100 @@ def common_free(all_codes: list[str], start, interval_minutes: int, min_slots: i
 def clean(d: dict) -> dict:
     """Drop empty values, to keep answers short."""
     return {k: v for k, v in d.items() if v not in (None, "", [], {})}
+
+
+def as_recipient(name: str | None, address: str | None) -> str:
+    """A person as an answer shows them, which is how `to` takes them too:
+    "Dana Levi <dana@example.com>". Only the name where there is no address, or
+    one of Exchange's own ("/o=Org/cn=dana"), which tells a reader nothing."""
+    import re
+    name = (name or "").strip()
+    if not address or "@" not in address:
+        return name or address or "?"
+    # Outlook itself writes "'dana@example.com'" and "Dana Levi (dana@example.com)".
+    bare = re.sub(r"\s*\(" + re.escape(address) + r"\)$", "", name, flags=re.IGNORECASE).strip()
+    if not bare or bare.strip("'\"").casefold() == address.casefold():
+        return address
+    bare = bare.replace("<", "(").replace(">", ")")
+    if "@" in bare or ";" in bare:  # or it reads as two people
+        bare = '"' + bare.strip('"').replace('"', "'") + '"'
+    return f"{bare} <{address}>"
+
+
+FIELDS = ("to", "cc", "bcc")
+
+
+def person_key(person: dict[str, Any]) -> str:
+    return (person["email"] or person["name"] or "").casefold()
+
+
+def fitting(text: str, people: list[dict[str, Any]], part: bool = True) -> list[int]:
+    """The places among `people` of those whom `text` stands for: an address or a
+    whole name, or else (`part`) some words of a name."""
+    import re
+    asked = parse_recipient(text)[1].casefold()
+    words = set(re.findall(r"\w+", fold(asked))) if part else set()
+    return ([i for i, p in enumerate(people) if asked in ((p["email"] or "").casefold(), (p["name"] or "").casefold())]
+            or [i for i, p in enumerate(people) if words and words <= set(re.findall(r"\w+", fold(p["name"])))])
+
+
+def on_draft(text: str, people: list[dict[str, Any]]) -> list[int]:
+    """The places on a draft of the one person `text` stands for. One who is both
+    in To and in Cc has two."""
+    from ..errors import OutlookError
+    hits = fitting(text, people)
+    if not hits:
+        there = ", ".join(dict.fromkeys(as_recipient(p["name"], p["email"]) for p in people)) or "no one"
+        raise OutlookError(f"{text!r} is not on this draft; nothing was changed. On it: {there}.")
+    several = {person_key(people[i]): people[i] for i in hits}.values()
+    if len(several) > 1:  # with Exchange's own address too, where that is all that tells them apart
+        shown = [as_recipient(p["name"], p["email"]) for p in several]
+        shown = [f"{x} ({p['email']})" if p["email"] and p["email"] not in x else x for x, p in zip(shown, several)]
+        raise OutlookError(f"{text!r} fits more than one on this draft: {', '.join(shown)}. "
+                           "Give the address; nothing was changed.")
+    return hits
+
+
+def moves(p, gone: list[dict[str, Any]]) -> tuple[dict[int, str], dict[str, list[str]]]:
+    """Whom a change to a draft both takes off (`gone`) and adds: they are moved as
+    they are, since their name, looked up again, may not be found or be another
+    person's. The field each goes to, by their place in `gone`; and for every
+    field, who else is to be added. A part of a name may be someone else's, unless
+    it is what they were taken off by."""
+    to: dict[int, str] = {}
+    by = {text.casefold() for text in p.remove_recipients}
+    others: dict[str, list[str]] = {}
+    for field in FIELDS:
+        others[field] = []
+        for text in getattr(p, f"add_{field}"):
+            hits = fitting(text, gone, part=text.casefold() in by)
+            if len({person_key(gone[i]) for i in hits}) != 1:
+                others[field].append(text)
+            elif person_key(gone[hits[0]]) in {person_key(gone[i]) for i in to}:  # moved by now, and told as there already
+                others[field].append(as_recipient(gone[hits[0]]["name"], gone[hits[0]]["email"]))
+            else:
+                to[hits[0]] = field
+    return to, others
+
+
+def already_on(person: dict[str, Any], field: str) -> str:
+    return (f"{as_recipient(person['name'], person['email'])} is in {field.capitalize()} already and was not added again. "
+            "To move someone, give them in `remove_recipients` too.")
+
+
+NOT_FOUND_AGAIN = ("Where there is no new id, the message is deleted but was not told apart in Deleted Items (it may not show there yet, "
+                   "or be one of two copies): list that folder to find it.")
+
+
+def told_once(out: dict[str, Any], *keys: str) -> dict[str, Any]:
+    """What every result of a change to many says alike is said once, above them."""
+    for key in keys:
+        values = {r.get(key) for r in out["results"]}
+        if len(values) == 1 and None not in values:
+            out[key] = values.pop()
+            for r in out["results"]:
+                r.pop(key, None)
+    return out
 
 
 def each(ids: list[str], work) -> dict:
