@@ -316,6 +316,14 @@ def replacing(path: str):
         left["note"] = f"What was there before could not be deleted, and is now {' and '.join(stay)}."
 
 
+DAYS_ONLY = ("This is an all-day event: give `start` and `end` as dates, or all_day false with them to give it times; "
+             "nothing was changed.")
+CHANGED_ONES = ("{} occurrence(s) of this series were moved, changed or deleted. With a new time for the series Outlook puts "
+                "them all back as planned, the deleted ones too, so nothing was changed. If the user agrees, make the call "
+                "again with reset_changed_occurrences true.")
+UNCHECKED_ONES = ("Outlook doesn't tell whether occurrences of this series were moved, changed or deleted. With a new time for the "
+                  "series it puts any there are back as planned, the deleted ones too, so nothing was changed. Ask the user: if there "
+                  "are none, or they may go back, make the call again with reset_changed_occurrences true.")
 NO_HTML = "Outlook gives programs no HTML of a meeting message or an event, so this is its plain text."
 
 
@@ -1360,12 +1368,14 @@ def invited_removal(be, id: str, send_response: bool | None, gone) -> dict:
     return out
 
 
-FREE_BUSY_CODES = {"0": "free", "1": "tentative", "2": "busy", "3": "out_of_office", "4": "working_elsewhere"}
+# Outlook for Windows says 5 for "working elsewhere", also where a meeting is in that time.
+FREE_BUSY_CODES = {"0": "free", "1": "tentative", "2": "busy", "3": "out_of_office", "4": "working_elsewhere", "5": "working_elsewhere"}
 
 
 def busy_blocks(codes: str, start, interval_minutes: int) -> list[dict]:
     """A string of free/busy digits, one per interval from `start`, as blocks of
-    the same non-free status: [{"start", "end", "status"}]."""
+    the same non-free status: [{"start", "end", "status"}], with
+    `may_hide_meetings` where Outlook would not show one."""
     import datetime as dt
     step = dt.timedelta(minutes=interval_minutes)
     blocks: list[dict] = []
@@ -1374,12 +1384,12 @@ def busy_blocks(codes: str, start, interval_minutes: int) -> list[dict]:
         if status == "free":
             continue
         s, e = start + i * step, start + (i + 1) * step
-        if blocks and blocks[-1]["status"] == status and blocks[-1]["_end"] == s:
+        if blocks and i and codes[i - 1] == c:
             blocks[-1]["_end"] = e
         else:
-            blocks.append({"status": status, "_start": s, "_end": e})
-    return [{"start": b["_start"].isoformat(timespec="minutes"), "end": b["_end"].isoformat(timespec="minutes"),
-             "status": b["status"]} for b in blocks]
+            blocks.append({"status": status, "_start": s, "_end": e, **({"may_hide_meetings": True} if c == "5" else {})})
+    return [{"start": b.pop("_start").isoformat(timespec="minutes"), "end": b.pop("_end").isoformat(timespec="minutes"), **b}
+            for b in blocks]
 
 
 def clock_after(day, minutes: int):
@@ -1407,9 +1417,7 @@ def busy_spans(codes: str, day, minutes: int) -> list[tuple]:
 
 
 # What a time slot is when several things are in it: the last of these wins.
-# Outlook for Windows says 5 for "working elsewhere", also when a meeting is
-# in that time, so 5 is unknown ("?") and not free.
-STRONGEST = "041?23"
+STRONGEST = "0415?23"
 
 
 def slot_codes(spans: list[tuple], start, end, interval_minutes: int) -> str:

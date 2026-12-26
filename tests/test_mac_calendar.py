@@ -3,6 +3,7 @@ and times with an offset, on both platforms."""
 
 import datetime as dt
 import sys
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -53,6 +54,25 @@ def test_an_all_day_event_is_on_the_days_written_whatever_their_offset(all_day):
     assert UpdateEvent(id="1", all_day=True, start="2026-12-28").end is None
     timed = UpdateEvent(id="1", all_day=False, start="2026-12-28T00:00:00Z").start
     assert timed == D(2026, 12, 28, tzinfo=dt.timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def test_an_all_day_event_that_ends_before_it_starts_is_refused():
+    from ms_outlook_mcp.tools import call
+    for start, end in (("2026-12-28T10:00", "2026-12-28T09:00"), ("2026-12-29", "2026-12-28T09:00"), ("2026-12-28T10:00Z", "2026-12-28T09:00")):
+        for tool, rest in (("outlook_create_event", {"subject": "x"}), ("outlook_update_event", {"id": "1"})):
+            with pytest.raises(OutlookError, match="must be before"):
+                call(tool, {**rest, "start": start, "end": end, "all_day": True})
+
+
+@pytest.mark.parametrize("start, end, days", [("2026-12-28T10:00", "2026-12-28T10:30", (28, 29)), ("2026-12-28T00:00", "2026-12-28T23:59", (28, 29)),
+                                              ("2026-12-28T10:00", "2026-12-30", (28, 30)), ("2026-12-28", "2026-12-29T00:01", (28, 30))])
+def test_an_all_day_event_given_times_takes_the_whole_days(start, end, days):
+    """Outlook kept 10:00 to 10:30 and called it an all-day event."""
+    from ms_outlook_mcp.tools import CreateEvent, UpdateEvent
+    for p in (CreateEvent(subject="x", start=start, end=end, all_day=True), UpdateEvent(id="1", start=start, end=end, all_day=True)):
+        assert (p.start, p.end) == tuple(D(2026, 12, d) for d in days)
+    p = UpdateEvent(id="1", start=start, end=end)
+    assert (p.start, p.end) == (D.fromisoformat(start), D.fromisoformat(end))
 
 
 def test_times_before_1970_where_the_system_converts_none(monkeypatch):
@@ -294,6 +314,9 @@ def test_mac_an_event_keeps_its_length_when_only_its_start_moves():
     assert after(hour(), all_day=True, start="2026-12-30") == (D(2026, 12, 30), D(2026, 12, 31))
     assert after(Event(1, D(2026, 12, 28, 9), D(2026, 12, 30, 17)), all_day=True, start="2027-01-04") == (D(2027, 1, 4), D(2027, 1, 7))
     assert after(Event(1, D(2026, 12, 28), D(2026, 12, 30)), all_day=True, start="2027-01-04") == (D(2027, 1, 4), D(2027, 1, 6))
+    for ev, change, want in ((hour(), {}, (28, 29)), (hour(), {"end": "2026-12-30"}, (28, 30)), (hour(all_day_flag=True), {}, (28, 29)),
+                             (hour(all_day_flag=True), {"start": "2026-12-29"}, (29, 30)), (Event(1, D(2026, 12, 28, 9), D(2026, 12, 30)), {}, (28, 30))):
+        assert after(ev, all_day=True, **change) == tuple(D(2026, 12, d) for d in want) and ev.values["all_day_flag"] is True
     mark = Event(1, D(2026, 12, 28, 9), D(2026, 12, 28, 9))  # a time with no length
     assert after(mark, start="2026-12-29T15:00") == (D(2026, 12, 29, 15), D(2026, 12, 29, 15))
     trip = Event(1, D(2026, 12, 28), D(2026, 12, 31), all_day_flag=True)
@@ -319,6 +342,59 @@ def test_mac_an_event_keeps_its_length_when_only_its_start_moves():
         assert ev.changes == []
     long = series(1, D(2026, 6, 2), "FREQ=MONTHLY", hours=72, all_day_flag=True)
     assert after(long, end="2026-06-04") == (D(2026, 6, 2), D(2026, 6, 4))
+
+    # Outlook puts the changed occurrences back when it is given a time, the same one too (tried 2026-12-26).
+    def holey(start=D(2026, 6, 2, 9), **values):
+        return series(1, start, "FREQ=WEEKLY;BYDAY=TU", "BEGIN:VEVENT", "RECURRENCE-ID:20260609T090000", "DTSTART:20260610T150000", "END:VEVENT", **values)
+    for change in ({"start": "2026-06-02T11:00"}, {"end": "2026-06-02T11:00"}, {"all_day": True}):
+        ev = holey()
+        with pytest.raises(OutlookError, match="^1 occurrence.*nothing was changed.*reset_changed_occurrences true"):
+            after(ev, subject="y", **change)
+        assert ev.changes == []
+        start, end = after(ev, reset_changed_occurrences=True, **change)
+        assert ev.changes[:1] != [] and (start, end) == ((D(2026, 6, 2), D(2026, 6, 3)) if "all_day" in change else (D(2026, 6, 2, 11 if "start" in change else 9),
+                                                                                                                    D(2026, 6, 2, 12 if "start" in change else 11)))
+    ev = holey()
+    after(ev, subject="y", start="2026-06-02T09:00", end="2026-06-02T10:00", all_day=False)
+    after(ev, subject="z", start="2026-06-02T09:00")
+    assert ev.changes == ["subject", "all_day_flag", "subject"]
+    ev = holey()
+    after(ev, start="2026-06-02T09:00", reset_changed_occurrences=True)  # wanted back, at the time there is
+    assert ev.changes == ["start_time", "end_time"]
+    for flag in (True, False):  # the same times: the flag alone puts nothing back (tried 2026-12-26)
+        ev = holey(D(2026, 6, 2), hours=24, all_day_flag=not flag)
+        after(ev, all_day=flag)
+        assert ev.changes == ["all_day_flag"]
+    for text in (holey().values["location"], ""):  # Outlook gives no text
+        ev = holey()
+        ev.values["icalendar_data"] = text
+        with pytest.raises(OutlookError, match="doesn't tell whether.*nothing was changed. Ask the user: if there are none, or they may go back, .*reset_changed_occurrences true"):
+            after(ev, start="2026-06-02T11:00")
+        assert ev.changes == [] and after(ev, start="2026-06-02T11:00", reset_changed_occurrences=True) == (D(2026, 6, 2, 11), D(2026, 6, 2, 12))
+
+
+@mac_only
+def test_mac_what_each_attendee_is():
+    from appscript import k
+    person = lambda name, type: NS(email_address=Prop(name), type=Prop(type), status=Prop(k.accepted))  # noqa: E731
+    ev = Event(1, D(2026, 12, 28, 9), D(2026, 12, 28, 10), attendees=[person("ana", k.required_attendee_type), person("ben", k.optional_attendee_type),
+                                                                     person("blue", k.resource_attendee_type), person("odd", k.missing_value)])
+    ev.values["properties"] = {}
+    ev.attachments = NS(name=Prop([]), file_size=Prop([]))
+    b = backend(ev)
+    b._address = lambda x: {"email": x}
+    assert [(a["email"], a["type"]) for a in b.get_event("1", "none", 0)["attendees"]] == [
+        ("ana", "required"), ("ben", "optional"), ("blue", "room"), ("odd", "required")]
+
+
+@mac_only
+def test_mac_says_that_it_sends_no_meetings_rather_than_ask_for_the_setting(monkeypatch):
+    from ms_outlook_mcp import backend as be, tools
+    monkeypatch.delenv(tools.SEND_ENV, raising=False)
+    monkeypatch.setattr(be, "backend", lambda: backend())
+    for name in ("outlook_send_meeting", "outlook_cancel_meeting"):
+        with pytest.raises(OutlookError, match="isn't possible on the Mac"):
+            tools.TOOLS[name].run(tools.TOOLS[name].params(id="1"))
 
 
 # -- default folders ----------------------------------------------------------

@@ -1,7 +1,7 @@
 """Legacy Outlook for Mac, through Apple Events.
 
 New Outlook for Mac cannot be scripted: its accounts are invisible to Apple
-Events (Phase 0). The server checks for it and says how to switch back.
+Events. The server checks for it and says how to switch back.
 
 Lists are read in bulk (one Apple Event per property for many messages):
 576 subjects took 24 ms that way and 4.8 s one message at a time. In a big
@@ -16,10 +16,10 @@ import subprocess
 from typing import Any
 
 from ..errors import OutlookError, no_answer, reason, unexpected
-from ..recurrence import Unclear, occurrences
+from ..recurrence import Unclear, changed, occurrences
 from ..search import words
 from . import descend, name_in_path, same_name, split_path, written
-from . import DEFAULT_FOLDERS, as_signature, body_of, default_name
+from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, UNCHECKED_ONES, as_signature, body_of, default_name
 
 APP_NAME = "Microsoft Outlook"
 ACCOUNT_KINDS = ("exchange_accounts", "imap_accounts", "pop_accounts")
@@ -1009,7 +1009,7 @@ class MacBackend:
 
     # -- calendar ---------------------------------------------------------
     WINDOWS_ONLY = ("{what} isn't possible on the Mac: legacy Outlook's scripting cannot send "
-                    "meeting invitations (Phase 0). Do it in Outlook itself, or from Windows.")
+                    "meeting invitations. Do it in Outlook itself, or from Windows.")
 
     def _calendar(self, calendar: str | None, owner: str | None):
         if owner:
@@ -1251,7 +1251,7 @@ class MacBackend:
         for a in ev.attendees.get():
             entry = self._address(a.email_address.get())
             try:
-                entry["type"] = {k.required: "required", k.optional: "optional", k.resource: "room"}.get(a.type.get(), "required")
+                entry["type"] = {k.optional_attendee_type: "optional", k.resource_attendee_type: "room"}.get(a.type.get(), "required")
             except Exception:  # noqa: BLE001
                 pass
             try:
@@ -1407,19 +1407,20 @@ class MacBackend:
 
     @staticmethod
     def _with_end(ev, p):
-        """The change with the end it leads to. Outlook for Mac moves the start
-        alone and takes an end before the start; on Windows an event keeps its
-        length. A series' first date is refused as on Windows: a new one would
-        drop the occurrences before it."""
-        if p.start is None and p.end is None:
+        """The change with the start and end it leads to. Outlook for Mac moves the
+        start alone, takes an end before the start and keeps the hours of an event
+        made all-day; on Windows an event keeps its length, and is made whole days.
+        A series' first date is refused as on Windows: a new one would drop the
+        occurrences before it."""
+        if p.start is None and p.end is None and p.all_day is None:
             return p
         first, last = ev.start_time.get(), ev.end_time.get()
         if p.all_day is None and ev.all_day_flag.get() and any(t and t.time() != dt.time() for t in (p.start, p.end)):
-            raise OutlookError("This is an all-day event: give `start` and `end` as dates, or all_day false with them to give it "
-                               "times; nothing was changed.")
-        length = last - first
-        if p.all_day and not ev.all_day_flag.get():  # every day it touches
+            raise OutlookError(DAYS_ONLY)
+        length, was = last - first, (first, last)
+        if p.all_day:  # every day it touches
             length = dt.timedelta(days=max(1, (last.date() - first.date()).days + (last.time() != dt.time())))
+            first = dt.datetime.combine(first, dt.time())
         start = first if p.start is None else p.start
         end = start + length if p.end is None else p.end
         if p.end is not None and end <= start:
@@ -1431,7 +1432,17 @@ class MacBackend:
             if end - start > max(dt.timedelta(days=1), length):
                 raise OutlookError(f"`end` must be within a day of `start`. The series starts {iso(start)[:16]}; "
                                    "nothing was changed.")
-        return p.model_copy(update={"end": end})
+        # A series' changed occurrences go back when Outlook is given a time, also the one it has.
+        if (start, end) == was and not p.reset_changed_occurrences:
+            return p.model_copy(update={"start": None, "end": None})
+        if ev.is_recurring.get() and not p.reset_changed_occurrences:
+            try:
+                moved = changed(ev.icalendar_data.get())
+            except Exception:  # noqa: BLE001 - Outlook gives no text of some, or one that can't be read
+                raise OutlookError(UNCHECKED_ONES) from None
+            if moved:
+                raise OutlookError(CHANGED_ONES.format(moved))
+        return p.model_copy(update={"start": start, "end": end})
 
     def update_event(self, p) -> dict[str, Any]:
         from ..tools import INVITED_NOTE, not_organizer
@@ -2213,7 +2224,7 @@ class MacBackend:
         import appscript
         k = appscript.k
         acct = self._exchange(p.account)
-        # Outlook takes only the whole record back, edited (Phase 0); dict()
+        # Outlook takes only the whole record back, edited; dict()
         # makes a copy, so the record read is never changed in place.
         data = dict(self.app().query_autoreply_data(acct))
         data[k.enabled] = p.enabled

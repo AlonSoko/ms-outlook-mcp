@@ -2,6 +2,8 @@
 gives for the same series (measured 2026-12-25)."""
 
 import datetime as dt
+import re
+import zoneinfo
 
 import pytest
 
@@ -144,3 +146,39 @@ def test_a_text_that_starts_at_another_time_than_the_event_is_not_trusted(here):
 def test_the_end_of_the_calendar_is_no_error():
     for rule in ("FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY"):
         assert occurrences(text("20261201T100000", "20261201T110000", rule, zone=None), D(9999, 12, 1), D(9999, 12, 31)) is not None
+
+
+def test_how_many_occurrences_were_changed():
+    from ms_outlook_mcp.recurrence import changed
+    plain = "BEGIN:VEVENT\nDTSTART:20261201T090000\nDTEND:20261201T093000\nRRULE:FREQ=DAILY\nEND:VEVENT\n"
+    assert changed(plain) == 0
+    with pytest.raises(Unclear):
+        changed("")
+    gone = plain.replace("END:VEVENT", "EXDATE;TZID=\"Israel Standard Time\":20261202T090000\nEXDATE:20261203T090000,20261204T090000\nEND:VEVENT")
+    assert changed(gone) == 3 and changed(gone + "BEGIN:VEVENT\nRECURRENCE-ID:20261205T090000\nDTSTART:20261205T150000\nEND:VEVENT\n") == 4
+
+
+def test_an_occurrence_only_looked_at_is_not_a_changed_one(monkeypatch):
+    """Outlook writes it all the same, with its planned time (tried 2026-12-26)."""
+    from ms_outlook_mcp.recurrence import changed
+    alarm = "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT15M\nEND:VALARM\n"
+    whole = ("BEGIN:VEVENT\nUID:a\nLAST-MODIFIED:1\nDTSTART;TZID=\"Here\":20261201T090000\nDTEND;TZID=\"Here\":20261201T093000\nSUMMARY:Stand-up\n"
+             "RRULE:FREQ=DAILY\nX-MICROSOFT-CDO-BUSYSTATUS:BUSY\nX-MICROSOFT-CDO-INSTTYPE:1\n" + alarm + "END:VEVENT\n")
+    seen = ("BEGIN:VEVENT\nUID:a\nLAST-MODIFIED:2\nRECURRENCE-ID;TZID=\"Here\":20261202T090000\nDTSTART;TZID=\"Here\":20261202T090000\n"
+            "DTEND;TZID=\"Here\":20261202T093000\nSUMMARY:Stand-up\nX-MICROSOFT-CDO-INSTTYPE:3\n" + alarm + "END:VEVENT\n")
+    assert changed(whole + seen) == changed(seen + whole) == 0
+    for was, now in (("DTSTART;TZID=\"Here\":20261202T09", "DTSTART;TZID=\"Here\":20261202T08"), ("T093000\nSUMMARY", "T100000\nSUMMARY"), ("Stand-up", "Lunch"),
+                     ("SUMMARY:", "LOCATION:Blue\nSUMMARY:"), ("SUMMARY:Stand-up\n", ""), ("SUMMARY:", "X-MICROSOFT-CDO-BUSYSTATUS:FREE\nSUMMARY:"), ("-PT15M", "-PT5M"),
+                     (alarm, ""), ("DTEND;TZID=\"Here\":20261202T093000\n", "")):
+        assert was in seen and changed(whole + seen.replace(was, now)) == 1, was
+    assert changed(whole + seen.replace("SUMMARY:", "X-MICROSOFT-CDO-BUSYSTATUS:BUSY\nSUMMARY:")) == 0
+    assert changed(whole + seen.replace("SUMMARY:", "X-MICROSOFT-CDO-APPT-SEQUENCE:1\nX-MICROSOFT-CDO-OWNERAPPTID:7\nSUMMARY:")) == 0
+    gone = 'EXDATE;TZID="Here":20261203T090000\nRRULE:FREQ=DAILY\n'  # counted once, whoever has the line
+    assert changed(whole.replace("RRULE:FREQ=DAILY\n", gone) + seen.replace("SUMMARY:", gone + "SUMMARY:")) == 1
+    zones = "BEGIN:VTIMEZONE\nTZID:Here\nX-ENTOURAGE-CFTIMEZONE:Pretend\nEND:VTIMEZONE\n"
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", lambda name: {"Pretend": dt.timezone(dt.timedelta(hours=2))}[name])  # Windows has no list of its own
+    utc = seen.replace('RECURRENCE-ID;TZID="Here":20261202T090000', "RECURRENCE-ID:20261202T070000Z")
+    assert changed(zones + whole + utc) == 0 and changed(zones + whole + utc.replace("070000Z", "080000Z")) == 1
+    assert changed(whole + utc) == 1  # in a zone that isn't known: may be
+    later = seen.replace('DTSTART;TZID="Here":20261202T09', 'DTSTART;TZID="Here":20261202T11').replace("T093000\nSUMMARY", "T113000\nSUMMARY")
+    assert changed(whole + later) == 1 and changed(re.sub("DTEND.*\n", "", whole + seen)) == 1  # as long, but moved; how long isn't said

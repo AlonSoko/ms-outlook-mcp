@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..errors import OutlookError, reason, unexpected
-from . import DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
+from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
@@ -1909,6 +1909,16 @@ class WinBackend:
         except Exception:  # noqa: BLE001
             return False
 
+    @staticmethod
+    def _never_sent(a) -> bool:
+        """Outlook says that no invitation of this meeting was sent, and no one
+        answered one; a meeting made by another program may not say."""
+        try:
+            return a.PropertyAccessor.GetProperty(PROP_FINVITED) is False and not any(
+                r.MeetingResponseStatus in (2, 3, 4) for r in a.Recipients)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _apply_fields(self, a, p) -> None:
         if p.subject is not None:
             a.Subject = p.subject
@@ -1961,9 +1971,7 @@ class WinBackend:
             raise OutlookError("This is a series of all-day events: its time can't be changed; nothing was changed.")
         changed = rp.Exceptions.Count
         if changed and not p.reset_changed_occurrences:
-            raise OutlookError(f"{changed} occurrence(s) of this series were moved, changed or deleted. With a new time for "
-                               "the series Outlook puts them all back as planned, the deleted ones too, so nothing was "
-                               "changed. If the user agrees, make the call again with reset_changed_occurrences true.")
+            raise OutlookError(CHANGED_ONES.format(changed))
         return start, minutes
 
     def _add_attendees(self, a, people, kind) -> None:
@@ -2089,6 +2097,8 @@ class WinBackend:
         if (p.start or p.end or p.all_day is not None) and a.RecurrenceState == 1:  # a whole series
             times = self._series_times(a, p)
             p = p.model_copy(update={"start": None, "end": None, "all_day": None})
+        elif p.all_day is None and any(t and t.time() != dt.time() for t in (p.start, p.end)) and a.AllDayEvent:
+            raise OutlookError(DAYS_ONLY)
         # Everything that can be refused is checked before the first change:
         # Outlook keeps a changed item in memory even when it is not saved, and
         # the next save would write a half-made change.
@@ -2286,6 +2296,13 @@ class WinBackend:
         a = self._own(id)
         if a.MeetingStatus != 1 or a.Recipients.Count == 0:
             raise OutlookError("That event has no attendees: delete it with outlook_delete_event.")
+        if self._never_sent(a):  # Outlook would send even so, and they'd wonder
+            where = ("Only this occurrence is gone: it does not go to Deleted Items and can't be brought back from here."
+                     if a.RecurrenceState in (2, 3) else "The event is in Deleted Items.")
+            out = {"cancelled": True, "subject": a.Subject, "start": iso(a.Start), "told": [],
+                   "note": "Its invitations were never sent, so no one was told. " + where}
+            a.Delete()
+            return out
         removed, told = self._removed(a), {}
         if removed:
             del a  # see _afresh
@@ -2552,7 +2569,7 @@ class WinBackend:
             except Exception as exc:  # noqa: BLE001
                 out.append({"who": r.Name, "error": f"no free/busy information ({unexpected(exc)})"})
                 continue
-            if set(s) == {"?"} == {digit for first, last, digit in spans if first < end and last > start}:  # no answer, not even "working elsewhere"
+            if set(s) == {"?"}:
                 out.append({"who": r.Name, "error": "no free/busy information for this time"})
                 continue
             codes.append(s)
