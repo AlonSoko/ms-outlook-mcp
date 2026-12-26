@@ -17,7 +17,7 @@
 </p>
 
 <p align="center" dir="rtl">
-  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->68<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
+  <strong>ה־Outlook שלכם, בשליטה של סוכן AI ב־Windows וב־macOS —<br>שרת MCP עם <!--tools-->69<!--/tools--> כלים לדואר, ליומן, לאנשים, למשימות ולהגדרות.</strong>
 </p>
 
 <p align="center" dir="rtl">
@@ -287,7 +287,7 @@ uv sync
 ## 📚 כל הכלים
 
 <details>
-<summary>כל <!--tools-->68<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
+<summary>כל <!--tools-->69<!--/tools--> הכלים, עם המגבלות שלהם בכל פלטפורמה</summary>
 
 - `outlook_get_status`: איזה Outlook, החשבונות והמאגרים שלו, התאריך של היום ושבוע העבודה שהוגדר ב־Outlook
 - `outlook_get_selection`: מה שהמשתמש בחר או פתח ב־Outlook ("המייל הזה")
@@ -297,6 +297,7 @@ uv sync
 - `outlook_get_message`: הודעה אחת במלואה (כתובות, גוף, קבצים מצורפים, פרטי פגישה); קריאה לא מסמנת אותה כנקראה
 - `outlook_get_conversation`: כל השרשור של הודעה מכל התיקיות, מהישנה לחדשה, וכל הודעה רק עם הטקסט שהיא הוסיפה
 - `outlook_search_messages`: לפי טקסט, נושא, שולח, נמען, תאריכים, לא נקראו, קבצים מצורפים, קטגוריה, דגל, חשיבות; בעמודים; בתיקייה, בתיקיות המשנה שלה או במאגר שלם
+- `outlook_list_unanswered`: שרשורים שממתינים לתשובה, מאחרים או מכם, וכמה ימים; תשובה נחשבת מכל תיקייה, מענה אוטומטי על היעדרות לא; ניוזלטרים והודעות שאתם רק מכותבים בהן לא נכללים
 - `outlook_save_attachment`: קובץ מצורף אחד לתיקייה במחשב הזה
 - `outlook_save_message`: הודעה שלמה לקובץ: ‎.msg (Windows), ‎.eml (Mac), או HTML, טקסט או PDF עם שורות ה־From/To/Subject שלה
 - `outlook_read_attachment`: קובץ מצורף אחד שנקרא במקום, בלי לשמור דבר

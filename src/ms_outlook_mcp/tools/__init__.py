@@ -244,6 +244,46 @@ def search_messages(p: SearchMessages) -> dict[str, Any]:
     return be.backend().search_messages(c, p.folder, p.scope, p.limit, p.offset, p.preview_chars)
 
 
+class ListUnanswered(Params):
+    waiting_on: Literal["others", "user"] = Field("others", description="Who has to answer. \"others\": the user wrote last and nobody has answered. \"user\": someone wrote to the user, who has not answered.")
+    person: str | None = Field(None, description="Only what this person was asked, or asks: part of a name, or a whole address. Answers of others in the thread don't count then.")
+    days: int = Field(30, ge=1, le=365, description="Look at the mail of this many last days. The waiting time counts from the first unanswered message within them.")
+    min_days: int = Field(0, ge=0, le=364, description="Only threads that have waited this many days or more.")
+    store: str | None = Field(None, description="The mailbox to look in; the default one if left out. A shared mailbox is read live from the server: slow.")
+    include_all: bool = Field(False, description="With \"user\": also what `left_out` counts.")
+    limit: int = Field(25, ge=1, le=200, description="How many threads to return, the newest first.")
+    offset: int = Field(0, ge=0, description="How many of the newest to skip, for the next page.")
+    preview_chars: int = Field(150, ge=0, le=250, description=PREVIEW)
+
+
+@tool("outlook_list_unanswered", ListUnanswered)
+def list_unanswered(p: ListUnanswered) -> dict[str, Any]:
+    """Threads that wait for an answer: "who hasn't answered me?" and "what have I
+    not answered?". Of each, the last message as in outlook_search_messages, with
+    `waiting_days`; when more than one is without an answer, how many and
+    `waiting_since`. An answer counts from any folder of the mailbox, Deleted
+    Items too, and from local files, but not from another Exchange mailbox; an
+    out-of-office reply does not count (`automatic_reply`), nor does an answer in
+    Junk Email (`answer_in_junk`). `undelivered` is a mail system's report,
+    mostly that the message did not arrive: read it. `draft` is an answer or a
+    reminder already begun. With "user", `left_out` counts threads that are not
+    shown: "automatic" (newsletters, mailing lists, programs) and "only_copied".
+    `not_read` names folders that can't be read: an answer may be there.
+    `not_checked` counts messages that may be a program's, for there was no time
+    to look. Whether an answer is still expected only the text tells: a closing
+    "thanks" is in the list too, so read the previews before telling the user.
+    Invitations are not here: see outlook_get_event."""
+    from ..backend import parse_recipient
+    from ..errors import OutlookError
+    if p.min_days >= p.days:
+        raise OutlookError(f"`min_days` ({p.min_days}) must be less than `days` ({p.days}), which is how far back mail is read.")
+    name, person = parse_recipient(p.person or "")
+    now = dt.datetime.now().replace(microsecond=0)
+    since = (now - dt.timedelta(days=p.days)).replace(hour=0, minute=0, second=0)
+    return be.backend().unanswered(p.waiting_on, since, now, p.min_days, person or None, (name,) if name else (), p.store,
+                                   p.include_all, p.limit, p.offset, p.preview_chars)
+
+
 class GetConversation(Params):
     id: str = Field(description="Any message of the conversation, from outlook_list_messages or outlook_search_messages.")
     body: Literal["new", "full", "none"] = Field("new", description="Each message's text: \"new\" without the earlier messages it quotes, \"full\", or none.")

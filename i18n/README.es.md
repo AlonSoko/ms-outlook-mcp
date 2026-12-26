@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->68<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
+  <strong>Tu propio Outlook, controlado por un agente de IA en Windows y macOS:<br>un servidor MCP con <!--tools-->69<!--/tools--> herramientas para el correo, el calendario, las personas, las tareas y la configuración.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 ## 📚 Todas las herramientas
 
 <details>
-<summary>Las <!--tools-->68<!--/tools--> herramientas, con sus límites por plataforma</summary>
+<summary>Las <!--tools-->69<!--/tools--> herramientas, con sus límites por plataforma</summary>
 
 - `outlook_get_status`: qué Outlook es, sus cuentas y sus almacenes, la fecha de hoy y la semana laboral configurada en Outlook
 - `outlook_get_selection`: lo que el usuario tiene seleccionado o abierto en Outlook («este correo»)
@@ -295,6 +295,7 @@ La respuesta de fuera de la oficina funciona en el Mac; Outlook clásico en Wind
 - `outlook_get_message`: un mensaje completo (direcciones, cuerpo, adjuntos, detalles de la reunión); leerlo no lo marca como leído
 - `outlook_get_conversation`: el hilo completo de un mensaje desde todas las carpetas, del más antiguo al más reciente, cada mensaje solo con el texto que añadió
 - `outlook_search_messages`: por texto, asunto, remitente, destinatario, fechas, no leídos, adjuntos, categoría, marca de seguimiento, importancia; por páginas; en una carpeta, sus subcarpetas o un almacén entero
+- `outlook_list_unanswered`: hilos que esperan una respuesta, de otros o de ti, y desde hace cuántos días; cuenta una respuesta en cualquier carpeta, pero no una respuesta automática de fuera de la oficina; se excluyen los boletines y los mensajes en los que solo estás en copia
 - `outlook_save_attachment`: un adjunto a una carpeta de este equipo
 - `outlook_save_message`: un mensaje completo a un archivo: .msg (Windows), .eml (Mac), o HTML, texto o PDF con sus líneas De/Para/Asunto
 - `outlook_read_attachment`: un adjunto leído donde está, sin guardar nada

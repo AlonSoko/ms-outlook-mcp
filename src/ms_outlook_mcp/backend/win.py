@@ -107,6 +107,16 @@ LISTED = {"id": "EntryID", "subject": "Subject", "kind": "MessageClass", "from":
           "address": "SenderEmailAddress", "to": "To", "received": "ReceivedTime", "unread": "UnRead", "categories": KEYWORDS,
           "importance": "Importance", "attached": HAS_ATTACHMENT, "verb": PR_LAST_VERB, "flag": "FlagStatus", "due": "TaskDueDate",
           "text": PROPTAG + "3FD9001F"}
+# The columns that tell which threads wait for an answer (unanswered.py).
+SEEN = {"id": "EntryID", "when": "ReceivedTime", "class": "MessageClass", "flags": PROPTAG + "0E070003", "thread": PROPTAG + "30130102",
+        "message": PROPTAG + "1035001F", "answers": PROPTAG + "1042001F", "refs": PROPTAG + "1039001F", "from": "SenderName",
+        "smtp": PR_SENDER_SMTP_ADDRESS, "address": "SenderEmailAddress", "for": PROPTAG + "0042001F", "for_smtp": PROPTAG + "5D02001F",
+        "for_address": PROPTAG + "0065001F", "to": "To", "cc": "CC", "to_me": PROPTAG + "0057000B", "cc_me": PROPTAG + "0058000B",
+        "tracked": PROPTAG + "3016000B", "prefix": PROPTAG + "003D001F",
+        "list": PROPTAG + "1045001F", "topic": PROPTAG + "0070001F", "verb": PR_LAST_VERB, "verb_time": PROPTAG + "10820040"}
+UNSENT = 8  # in PR_MESSAGE_FLAGS
+PART_OF_ADDRESS = {"note": "Outlook for Windows lists the recipients of a message by name, so only mail that shows the address itself was found: "
+                           "give a whole address or a name to find the rest."}
 NOT_RUNNING = ("Classic Outlook is not running. Open \"Outlook (classic)\" and try again. "
                "This server never starts Outlook itself: a hidden Outlook can wait on a "
                "sign-in no one sees.")
@@ -156,6 +166,22 @@ def com_time(value):
 def _names(value) -> list[str]:
     """A property that holds a list of texts, as pywin32 gives it."""
     return [str(v) for v in ([value] if isinstance(value, str) else value or ()) if str(v).strip()]
+
+
+def _cut(value) -> bool:
+    """Whether a table may have cut a text: it gives the first 255 signs, an
+    emoji being two."""
+    return isinstance(value, str) and len(value.encode("utf-16-le", "surrogatepass")) >= 510
+
+
+def _people(text: str | None) -> list[set[str]]:
+    """The people in To or Cc, of each their name and address, in small letters,
+    as far as Outlook shows them: "Ben", "'ben@example.com'", "Ben (ben@example.com)"."""
+    out = []
+    for one in (text or "").casefold().split(";"):
+        both = re.fullmatch(r"(.*?)\s*[(<]([^()<>\s]+@[^()<>\s]+)[)>]", one.strip())
+        out.append({re.sub(r"^(['\"])(.*)\1$", r"\2", v.strip()) for v in (both.groups() if both else (one,))} - {""})
+    return [who for who in out if who]
 
 
 def categories_of(item) -> list[str]:
@@ -921,8 +947,7 @@ class WinBackend:
                 offset -= len(got)
                 continue
             for values in got:
-                # A table gives the first 255 signs of a text, an emoji being two.
-                cut = {c for c, v in zip(columns, values) if isinstance(v, str) and len(v.encode("utf-16-le", "surrogatepass")) >= 510}
+                cut = {c for c, v in zip(columns, values) if _cut(v)}
                 m = {c: whole_text(v) if isinstance(v, str) else v for c, v in zip(columns, values)}
                 names = (m["to"] or "").split("; ")
                 if "to" in cut:
@@ -1274,6 +1299,14 @@ class WinBackend:
                 names.setdefault(n.casefold(), n)
         return list(names.values())
 
+    def _shown_as(self, address: str, given: tuple[str, ...]) -> tuple[tuple[str, ...], dict[str, str]]:
+        """The names to look for besides an address, and a note that tells them."""
+        names = tuple(self._names_of(address, given))
+        shown = ", ".join(repr(n) for n in names)
+        return names, {"note": "Outlook for Windows lists the recipients of a message by name. " + (
+            f"This looked for {shown} too: mail that went to them under another name is missing, and mail to a namesake is among it."
+            if shown else "No name is known for this address, so only mail that shows the address itself was found: try the person's name.")}
+
     def search_messages(self, criteria, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]:
         from dataclasses import replace
         from heapq import merge
@@ -1287,14 +1320,10 @@ class WinBackend:
             folders = [start] if scope == "folder" else self._cached_mail_folders(start, scope)
         note = {}
         if whole_address(criteria.recipient):
-            criteria = replace(criteria, names=tuple(self._names_of(criteria.recipient, criteria.names)))
-            shown = ", ".join(repr(n) for n in criteria.names)
-            note = {"note": "Outlook for Windows lists the recipients of a message by name. " + (
-                f"This looked for {shown} too: mail that went to them under another name is missing, and mail to a namesake is among it."
-                if shown else "No name is known for this address, so only mail that shows the address itself was found: try the person's name.")}
+            names, note = self._shown_as(criteria.recipient, criteria.names)
+            criteria = replace(criteria, names=names)
         elif "@" in (criteria.recipient or ""):
-            note = {"note": "Outlook for Windows lists the recipients of a message by name, so only mail that shows the address itself was found: "
-                            "give a whole address or a name to find the rest."}
+            note = PART_OF_ADDRESS
         flt = "@SQL=" + dasl(criteria)
         found: list[list[tuple[str, dict[str, Any]]]] = []
         searched = total = 0
@@ -1317,6 +1346,219 @@ class WinBackend:
         page = [r for _, r in merge(*found, key=lambda hit: hit[0], reverse=True)][offset:offset + limit]
         return {"folders_searched": searched, "total": total, "offset": offset, "count": len(page),
                 "more": total > offset + len(page), **note, "messages": page}
+
+    # -- threads that wait for an answer ----------------------------------
+    @staticmethod
+    def _addresses(entry) -> set[str]:
+        """What mail to and from someone in the address book is addressed to, in
+        small letters: Exchange's own address and theirs, aliases included."""
+        out = set()
+        for ask in (lambda: [entry.Address], lambda: [entry.GetExchangeUser().PrimarySmtpAddress],
+                    lambda: [a[5:] for a in entry.GetExchangeUser().PropertyAccessor.GetProperty(PROPTAG + "800F101F")  # PR_EMS_AB_PROXY_ADDRESSES
+                             if a[:5].casefold() == "smtp:"]):
+            try:
+                out |= {(a or "").casefold() for a in ask()}
+            except Exception:  # noqa: BLE001 - not on Exchange, or not in the address book now
+                pass
+        return out - {""}
+
+    def _user(self) -> tuple[set[str], set[str]]:
+        """The addresses of the user's accounts, and the names they go by, in
+        small letters."""
+        addresses, names = set(), set()
+        for a in self.session().Accounts:
+            for what, ask in ((addresses, lambda: {a.SmtpAddress.casefold()}), (addresses, lambda: self._addresses(a.CurrentUser.AddressEntry)),
+                              (names, lambda: {a.CurrentUser.Name.casefold()})):
+                try:
+                    what |= ask()
+                except Exception:  # noqa: BLE001 - an account that is not signed in
+                    pass
+        return addresses - {""}, names - {""}
+
+    def _owner(self, store) -> set[str]:
+        """The addresses and the name, in small letters, of the person or team
+        whose Exchange mailbox a store is. Nothing for a store that is none."""
+        try:
+            id = store.PropertyAccessor.GetProperty(PROPTAG + "661B0102")  # PR_MAILBOX_OWNER_ENTRYID
+            entry = self.session().GetAddressEntryFromID(bytes(id).hex().upper())
+            return (self._addresses(entry) | {entry.Name.casefold()}) - {""}
+        except Exception:  # noqa: BLE001 - not on Exchange, or out of reach
+            return set()
+
+    def unanswered(self, on: str, since: dt.datetime, now: dt.datetime, min_days: int, person: str | None, names: tuple[str, ...],
+                   store: str | None, everything: bool, limit: int, offset: int, preview: int) -> dict[str, Any]:
+        """All mail folders of the store are read, as an answer may have been
+        moved or deleted, and those of the open data files, where it may have been
+        filed. For another mailbox than the user's own, the user's Sent Items too:
+        that is where Outlook keeps what is sent for it."""
+        from .. import unanswered
+        from . import whole_address
+        s, own = self._store(store), self.session().DefaultStore
+        note = {}
+        if on == "others" and whole_address(person):
+            names, note = self._shown_as(person, names)
+        elif on == "others" and "@" in (person or ""):
+            note = PART_OF_ADDRESS
+        user, called = self._user()
+        owner = self._owner(s)
+        if owner and not owner & user:  # another's mailbox
+            its, called = owner, set()
+        else:
+            its = user
+        places = {"deleted": 3, "junk": 23, "aside": 20, "sent": 5}
+        tops = [(place, f.FolderPath) for place, kind in places.items() if (f := self._own_folder(s, kind)) is not None]
+        for last_try in (False, True):
+            folders = [(f, place) for f in self._cached_mail_folders(s.GetRootFolder(), "store")
+                       if (place := next((place for place, top in tops if (f.FolderPath + "\\").startswith(top + "\\")), "")) != "aside"]
+            unread: list[str] = []
+
+            def read(f, place: str, since=since, its=its, called=called, unread=unread) -> list:
+                try:
+                    return self._seen_in(f, place, since, its, called)
+                except Exception:  # noqa: BLE001 - a folder the user has no right to, say
+                    unread.append(path_of(f))
+                    return []
+            seen = [m for f, place in folders for m in read(f, place)]
+            if folders and len(unread) == len(folders):
+                raise OutlookError(f"Outlook refused to list the messages of every mail folder in {name_in_path(s.DisplayName)!r}.")
+            for o in self._open_stores():
+                if o.id == s.StoreID or o.why:
+                    continue
+                try:
+                    if o.store.ExchangeStoreType == OL_NOT_EXCHANGE or (o.id == own.StoreID and s.ExchangeStoreType == OL_NOT_EXCHANGE):
+                        elsewhere = [(f, "elsewhere") for f in self._cached_mail_folders(o.store.GetRootFolder(), "store")]
+                    elif o.id == own.StoreID and (sent := self._own_folder(own, 5)) is not None:
+                        elsewhere = [(sent, "for it")]
+                    else:
+                        continue
+                    seen += [m for f, place in elsewhere for m in read(f, place)]
+                except Exception:  # noqa: BLE001 - a data file that can't be read now
+                    unread.append(name_in_path(o.name))
+            look, not_checked = self._by_program(10)
+            found, left = unanswered.waiting(seen, on, now, min_days, everything, person, names, look)
+            page = found[offset:offset + limit]
+            rows = self._last_ones(page, preview)
+            if last_try or all(w.last.id in rows for w in page):  # else one was moved meanwhile
+                break
+        messages = unanswered.told([w for w in page if w.last.id in rows], rows, now)
+        return {"waiting_on": on, "since": since.date().isoformat(), "total": len(found), "offset": offset, "count": len(messages),
+                "more": len(found) > offset + len(page), **({"left_out": left} if left else {}), **note, **({"not_read": unread} if unread else {}),
+                **({"not_checked": len(not_checked)} if not_checked else {}), "messages": messages}
+
+    def _seen_in(self, f, place: str, since: dt.datetime, its: set[str], called: set[str]) -> list:
+        """What unanswered.py needs of each message of a folder. `its` are the
+        addresses of the mailbox, `called` the names of the user if it is theirs.
+        The place is "sent" in its own Sent Items, "for it" in the user's when the
+        mailbox is another's, "elsewhere" in another store."""
+        from ..search import Criteria, dasl
+        from ..unanswered import Seen, by_machine, from_mail_system
+        from . import topic
+        table = f.GetTable("@SQL=" + dasl(Criteria(since=since)))
+        if not table.GetRowCount():
+            return []
+        table.Columns.RemoveAll()
+        for c in SEEN.values():
+            table.Columns.Add(c)
+        out = []
+        while not table.EndOfTable:
+            got = table.GetArray(1000)
+            if not got:
+                break
+            for values in got:
+                m = dict(zip(SEEN, values))
+                # All that Outlook has saved has a time: drafts and what was sent too, in a data file as well.
+                kind, when = (m["class"] or "").casefold(), iso(m["when"])
+                if when is None or not kind.startswith(("ipm.note", "ipm.schedule.", "report.")):
+                    continue
+                # Sent by a delegate, it is from the one they sent it for, of whom there may be only a name.
+                sent_for = (m["for"] or "") not in ("", m["from"])
+                smtp, address = ((m[f"for_{x}" if sent_for else x] or "").casefold() for x in ("smtp", "address"))
+                author = {smtp, address, m["for"].casefold()} if sent_for else {smtp, address}
+                email = smtp if "@" in smtp else address
+                by = [{(m[x] or "").casefold() for x in who} - {""} for who in (("from", "smtp", "address"), ("for", "for_smtp", "for_address"))]
+                if not sent_for:
+                    by = [by[0] | by[1]]
+                mine = place in ("sent", "for it") or not author.isdisjoint(its)
+                if (m["flags"] or 0) & UNSENT:
+                    kind, mine = "draft" if kind.startswith("ipm.note") else "other", True
+                elif kind.startswith("report."):
+                    kind = "undelivered" if kind.endswith(".ndr") else "other"
+                elif kind.startswith("ipm.note.rules."):  # out of the office
+                    kind = "automatic"
+                elif kind.startswith("ipm.schedule."):
+                    kind = "meeting"
+                elif from_mail_system(email):
+                    kind = "undelivered"
+                else:
+                    kind = "mail"
+                to = [m["to"], m["cc"]]
+                if mine and (_cut(m["to"]) or _cut(m["cc"])):
+                    try:
+                        item = self._item(m["id"])
+                        to = [item.To, item.CC]
+                    except Exception:  # noqa: BLE001 - it has just gone
+                        pass
+                to = _people(to[0]) + _people(to[1])
+                if mine and kind == "mail" and to and all(who & (called | its) for who in to):  # a note of the user's to themself asks nothing
+                    kind = "other"
+                links = {("id", x) for x in (m["message"], m["answers"], *re.findall(r"<[^<>]+>", m["refs"] or "")) if x}
+                # Without tracking, as in mail that is not on Exchange, the id is
+                # made of the topic, and all mail with that subject has the same.
+                if m["thread"] and m["tracked"]:
+                    links.add(("thread", bytes(m["thread"])))
+                replied = ""
+                if m["verb"] in (102, 103):  # a time asked for by its number is in UTC
+                    at = m["verb_time"]
+                    replied = iso(dt.datetime(*at.timetuple()[:6], tzinfo=dt.timezone.utc).astimezone()) if iso(at) else when
+                # What was sent as another mailbox gets its answers there. In mail
+                # that is not on Exchange the user may have more addresses than
+                # those of the accounts.
+                exchange = sent_for or address.startswith("/o=")
+                other = place == "elsewhere" or (mine and author.isdisjoint(its) and (place == "for it" or exchange))
+                out.append(Seen(m["id"], when, links, kind, mine, place if place in ("deleted", "junk") else "elsewhere" if other else "", by, to,
+                                True if m["to_me"] else False if m["cc_me"] else None,  # neither: through a group, or in Bcc
+                                bool(m["list"]) or by_machine(email), replied, message_id=m["message"] or "",
+                                topic=topic(m["topic"]).casefold(), loose=not m["tracked"] and bool(m["answers"] or m["refs"] or m["prefix"]), at=f))
+        return out
+
+    def _by_program(self, seconds: float):
+        """A function that tells from a message's headers what sort of program
+        sent it, if one did, and the ids of those it had no time for: each is a
+        message to open, in a shared mailbox one that is read from the server, so
+        after so many seconds it looks at no more."""
+        from . import parse_headers
+        until, not_checked = time.monotonic() + seconds, []
+
+        def look(m) -> str | None:
+            if time.monotonic() > until:
+                not_checked.append(m.id)
+                return None
+            try:
+                head = parse_headers(self._item(m.id).PropertyAccessor.GetProperty(PROPTAG + "007D001F"))  # PR_TRANSPORT_MESSAGE_HEADERS
+            except Exception:  # noqa: BLE001 - from the same organization, or gone
+                return None
+            return head["by"]
+        return look, not_checked
+
+    def _last_ones(self, page: list, preview: int) -> dict[str, dict[str, Any]]:
+        """The last message of each of these threads as a search tells it, by id;
+        others from the same days may be among them."""
+        from ..search import Criteria, dasl
+        # Those up to a day apart in one folder are read together.
+        together: list[list] = []
+        for m in sorted((w.last for w in page), key=lambda m: (id(m.at), m.when)):
+            time = dt.datetime.fromisoformat(m.when)
+            if together and together[-1][0] is m.at and time - together[-1][2] <= dt.timedelta(days=1):
+                together[-1][2] = time
+            else:
+                together.append([m.at, time, time])
+        out = {}
+        for f, first, last in together:
+            table = f.GetTable("@SQL=" + dasl(Criteria(since=first, until=last + dt.timedelta(minutes=1))))  # whole minutes
+            path = path_of(f)
+            for r in self._listed(table, 0, table.GetRowCount(), preview)[1]:
+                out[r["id"]] = {"id": r["id"], "folder": path, **{k: v for k, v in r.items() if (k, v) not in ORDINARY}}
+        return out
 
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,

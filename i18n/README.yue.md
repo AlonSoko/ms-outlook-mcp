@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>喺 Windows 同 macOS 上面，由 AI agent 幫你操作你自己嘅 Outlook —<br>一個有 <!--tools-->68<!--/tools--> 個工具嘅 MCP 伺服器，電郵、日曆、聯絡人、工作同設定全部包晒。</strong>
+  <strong>喺 Windows 同 macOS 上面，由 AI agent 幫你操作你自己嘅 Outlook —<br>一個有 <!--tools-->69<!--/tools--> 個工具嘅 MCP 伺服器，電郵、日曆、聯絡人、工作同設定全部包晒。</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 ## 📚 所有工具
 
 <details>
-<summary>全部 <!--tools-->68<!--/tools--> 個工具，連平台限制</summary>
+<summary>全部 <!--tools-->69<!--/tools--> 個工具，連平台限制</summary>
 
 - `outlook_get_status`：邊個 Outlook、入面嘅帳戶同儲存區、今日日期，同埋 Outlook 設定咗嘅工作週
 - `outlook_get_selection`：用戶喺 Outlook 揀咗或者打開咗乜（「呢封電郵」）
@@ -295,6 +295,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_get_message`：一封郵件嘅完整內容（地址、內文、附件、會議詳情）；讀咗都唔會標做已讀
 - `outlook_get_conversation`：一封郵件所屬嘅成個對話串，來自所有資料夾，由舊到新，每封只留佢新加嘅內容
 - `outlook_search_messages`：按文字、主旨、寄件者、收件者、日期、未讀、附件、類別、標幟、重要性搜尋，分頁傳返；範圍可以係一個資料夾、佢嘅子資料夾或者成個儲存區
+- `outlook_list_unanswered`：等緊回覆嘅對話串（等人哋覆，或者等你覆），同埋等咗幾多日；回覆喺邊個資料夾都計，外出自動回覆就唔計；電子報同只係副本畀你嘅郵件唔會列出
 - `outlook_save_attachment`：將一個附件儲存去呢部電腦嘅某個資料夾
 - `outlook_save_message`：將成封郵件存做檔案：.msg（Windows）、.eml（Mac），或者連 From/To/Subject 行嘅 HTML、純文字或 PDF
 - `outlook_read_attachment`：原地讀一個附件，乜都唔會儲存

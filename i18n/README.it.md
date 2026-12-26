@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Il tuo Outlook, guidato da un agente di IA su Windows e macOS:<br>un server MCP con <!--tools-->68<!--/tools--> strumenti per posta, calendario, persone, attività e impostazioni.</strong>
+  <strong>Il tuo Outlook, guidato da un agente di IA su Windows e macOS:<br>un server MCP con <!--tools-->69<!--/tools--> strumenti per posta, calendario, persone, attività e impostazioni.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 ## 📚 Tutti gli strumenti
 
 <details>
-<summary>Tutti i <!--tools-->68<!--/tools--> strumenti, con i loro limiti per piattaforma</summary>
+<summary>Tutti i <!--tools-->69<!--/tools--> strumenti, con i loro limiti per piattaforma</summary>
 
 - `outlook_get_status`: quale Outlook, i suoi account e archivi, la data di oggi e la settimana lavorativa impostata in Outlook
 - `outlook_get_selection`: ciò che l'utente ha selezionato o aperto in Outlook ("questa email")
@@ -295,6 +295,7 @@ Il fuori sede funziona sul Mac; Outlook classico su Windows non offre agli scrip
 - `outlook_get_message`: un messaggio completo (indirizzi, corpo, allegati, dettagli della riunione); leggerlo non lo segna come letto
 - `outlook_get_conversation`: l'intera conversazione di un messaggio da tutte le cartelle, dalla più vecchia, ogni messaggio solo con il testo che ha aggiunto
 - `outlook_search_messages`: per testo, oggetto, mittente, destinatario, date, non letti, allegati, categoria, contrassegno, priorità; a pagine; in una cartella, nelle sue sottocartelle o in un intero archivio
+- `outlook_list_unanswered`: le conversazioni che aspettano una risposta, dagli altri o da te, e da quanti giorni; una risposta conta in qualsiasi cartella, una risposta automatica di fuori sede no; sono escluse le newsletter e i messaggi in cui sei solo in copia
 - `outlook_save_attachment`: un allegato in una cartella di questo computer
 - `outlook_save_message`: un intero messaggio in un file: .msg (Windows), .eml (Mac), oppure HTML, testo o PDF con le righe Da/A/Oggetto
 - `outlook_read_attachment`: un allegato letto sul posto, senza salvare nulla

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->68<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
+  <strong>Votre propre Outlook, piloté par un agent IA sous Windows et macOS —<br>un serveur MCP avec <!--tools-->69<!--/tools--> outils pour la messagerie, le calendrier, les contacts, les tâches et les paramètres.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 ## 📚 Tous les outils
 
 <details>
-<summary>Les <!--tools-->68<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
+<summary>Les <!--tools-->69<!--/tools--> outils, avec leurs limites selon la plateforme</summary>
 
 - `outlook_get_status` : quel Outlook, ses comptes et ses magasins, la date du jour et la semaine de travail réglée dans Outlook
 - `outlook_get_selection` : ce que l'utilisateur a sélectionné ou ouvert dans Outlook (« cet e-mail »)
@@ -295,6 +295,7 @@ L'absence du bureau fonctionne sur Mac ; Outlook classique sous Windows n'offre
 - `outlook_get_message` : un message complet (adresses, corps, pièces jointes, détails de réunion) ; le lire ne le marque pas comme lu
 - `outlook_get_conversation` : le fil complet d'un message depuis tous les dossiers, du plus ancien au plus récent, chaque message réduit au texte qu'il a ajouté
 - `outlook_search_messages` : par texte, objet, expéditeur, destinataire, dates, non lus, pièces jointes, catégorie, indicateur de suivi, importance ; par pages ; dans un dossier, ses sous-dossiers ou tout un magasin
+- `outlook_list_unanswered` : les fils qui attendent une réponse, des autres ou de vous, et depuis combien de jours ; une réponse compte quel que soit son dossier, un message d'absence non ; les newsletters et les messages où vous êtes seulement en copie sont laissés de côté
 - `outlook_save_attachment` : une pièce jointe vers un dossier de cet ordinateur
 - `outlook_save_message` : un message complet vers un fichier : .msg (Windows), .eml (Mac), ou HTML, texte ou PDF avec ses lignes De/À/Objet
 - `outlook_read_attachment` : une pièce jointe lue sur place, sans rien enregistrer

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->68<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
+  <strong>O seu próprio Outlook, controlado por um agente de IA no Windows e no macOS:<br>um servidor MCP com <!--tools-->69<!--/tools--> ferramentas para e-mail, calendário, pessoas, tarefas e configurações.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 ## 📚 Todas as ferramentas
 
 <details>
-<summary>As <!--tools-->68<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
+<summary>As <!--tools-->69<!--/tools--> ferramentas, com os limites de cada plataforma</summary>
 
 - `outlook_get_status`: qual Outlook, as contas e os repositórios dele, a data de hoje e a semana de trabalho definida no Outlook
 - `outlook_get_selection`: o que o usuário selecionou ou abriu no Outlook ("este e-mail")
@@ -295,6 +295,7 @@ A resposta de ausência funciona no Mac; o Outlook clássico no Windows não dá
 - `outlook_get_message`: uma mensagem completa (endereços, corpo, anexos, detalhes da reunião); ler não a marca como lida
 - `outlook_get_conversation`: a conversa inteira de uma mensagem, de todas as pastas, da mais antiga para a mais nova, cada mensagem só com o texto que acrescentou
 - `outlook_search_messages`: por texto, assunto, remetente, destinatário, datas, não lidas, anexos, categoria, sinalizador, importância; em páginas; numa pasta, nas subpastas dela ou num repositório inteiro
+- `outlook_list_unanswered`: conversas que esperam uma resposta, dos outros ou sua, e há quantos dias; uma resposta conta em qualquer pasta, uma resposta automática de ausência não; ficam de fora as newsletters e as mensagens em que você está só em cópia
 - `outlook_save_attachment`: um anexo para uma pasta neste computador
 - `outlook_save_message`: uma mensagem inteira para um arquivo: .msg (Windows), .eml (Mac), ou HTML, texto ou PDF com as linhas De/Para/Assunto
 - `outlook_read_attachment`: um anexo lido no lugar, sem salvar nada

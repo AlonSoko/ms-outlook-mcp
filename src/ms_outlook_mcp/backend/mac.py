@@ -982,6 +982,131 @@ class MacBackend:
         rows = self._rows_at(f, [i for group in near if len(group) > 3 for i in group], preview, names, None, ids)
         return None if rows is None else {ids[i]: row for i, row in rows.items()}
 
+    # -- threads that wait for an answer ----------------------------------
+    def unanswered(self, on: str, since: dt.datetime, now: dt.datetime, min_days: int, person: str | None, names: tuple[str, ...],
+                   store: str | None, everything: bool, limit: int, offset: int, preview: int) -> dict[str, Any]:
+        """All mail folders of the account are read, as an answer may have been
+        moved or deleted, and those On My Computer, where it may have been filed."""
+        from .. import unanswered
+        acct = (self._this_mac(store) or self._account(store)) if store else self._account(None)
+        user = {str(a.email_address.get()).casefold() for _, a in self._accounts()}
+        places = {}
+        for place, name in (("deleted", "Deleted Items"), ("junk", "Junk Email"), ("sent", "Sent Items")):
+            if (own := self._default_folder(acct, name)) is not None:
+                places[own.id.get()] = place
+
+        def folders(at, place: str):
+            for f in at:
+                here = places.get(f.id.get(), place)
+                yield f, here
+                yield from folders(f.mail_folders.get(), here)
+
+        known: dict[int, tuple[list, list]] = {}
+
+        def read():
+            seen = []
+            here = self._used_here() if not isinstance(acct, ThisMac) else [a for _, a in self._accounts()]
+            for f, place in [*folders(acct.mail_folders.get(), ""), *((f, "elsewhere") for a in here for f in self._all_folders(a.mail_folders.get()))]:
+                seen += self._steady(lambda f=f, place=place: self._seen_in(f, place, since, now, user, known))
+            found, left = unanswered.waiting(seen, on, now, min_days, everything, person, names)
+            page = found[offset:offset + limit]
+            by_folder: dict[int, list] = {}
+            for w in page:
+                by_folder.setdefault(id(w.last.at[0]), []).append(w.last.at)
+            rows, called = {}, self._category_names()
+            for ats in by_folder.values():
+                f, _, times = ats[0]
+                got = self._rows_at(f, [i for _, i, _ in ats], preview, called, times, None)
+                if got is None:
+                    return None
+                path = self._folder_path(f)
+                rows.update({r["id"]: {"id": r["id"], "folder": path, **r} for r in got.values()})
+            if any(w.last.id not in rows for w in page):
+                return None
+            return found, left, page, rows
+        found, left, page, rows = self._steady(read)
+        return {"waiting_on": on, "since": since.date().isoformat(), "total": len(found), "offset": offset, "count": len(page),
+                "more": len(found) > offset + len(page), **({"left_out": left} if left else {}),
+                "messages": unanswered.told(page, rows, now)}
+
+    def _seen_in(self, f, place: str, since: dt.datetime, now: dt.datetime, user: set[str], known: dict[int, tuple[list, list]]) -> list | None:
+        """What unanswered.py needs of each message of a folder since then; None
+        if the folder changed meanwhile. `known` keeps it by the folder's id, with
+        the times of its messages: a folder that has not changed is not read again."""
+        import appscript
+
+        from . import links_of, parse_headers, topic
+        from ..unanswered import Seen, by_machine, from_mail_system
+        k, msgs, folder = appscript.k, f.messages, f.id.get()
+        times = msgs.time_received.get()
+        if folder in known and known[folder][0] == times:
+            return known[folder][1]
+        whens = [iso(t) for t in times]
+        if None in whens:  # what was sent from here has only the other; a draft has neither
+            sent = msgs.time_sent.get()
+            if len(sent) != len(times):
+                return None
+            whens = [w or iso(t) for w, t in zip(whens, sent)]
+        first, out = since.isoformat(), []
+        for a, z in _spans([i for i, w in enumerate(whens) if w is None or w >= first]):
+            ask = ("id", "class_", "was_sent", "subject", "sender", *PEOPLE[:2], "replied_to", "replied_to_all")
+            if (z - a) * 8 > len(times):  # of some by their places, it takes Outlook eight times as long for each
+                def read(*props, a=a, z=z):
+                    cols = [_ask(msgs, prop) for prop in props]
+                    return [col[a:z] for col in cols] if all(len(col) == len(times) for col in cols) else None
+            else:
+                def read(*props, a=a, z=z):
+                    return self._parts(msgs, a, z, *props)
+            got, heads, after = read(*ask), self._parts(msgs, a, z, "headers"), read("id", "time_received")
+            if got is None or heads is None or after != [got[0], times[a:z]]:
+                return None
+            for i, (id, what, sent, subject, sender, to, cc, replied, to_all, headers) in enumerate(zip(*got, heads[0]), a):
+                if whens[i] is not None and whens[i] < first:
+                    continue
+                s, head = self._address(sender), parse_headers(headers if isinstance(headers, str) else "")
+                people = [[self._address(r) for r in rs or []] for rs in (to, cc)]
+                addresses = [{str(r["email"]).casefold() for r in rs if r["email"]} for rs in people]
+                email = str(s["email"] or "")
+                mine = sent is True or place == "sent" or email.casefold() in user
+                kind = "mail"
+                if sent is False:
+                    kind, mine = "draft", True
+                elif whens[i] is None:
+                    continue
+                elif head["by"] or from_mail_system(email):
+                    kind = head["by"] or "undelivered"
+                elif what == k.meeting_message:
+                    kind = "meeting"
+                elif mine and any(addresses) and addresses[0] | addresses[1] <= user:  # a note of the user's to themself
+                    kind = "other"
+                when = whens[i] or now.isoformat()
+                by, *went_to = [{str(v).casefold() for v in who.values() if v} for who in (s, *people[0], *people[1])]
+                out.append(Seen(str(id), when, links_of(head), kind, mine, "" if place == "sent" else place, [by], went_to,
+                                True if addresses[0] & user else False if addresses[1] & user else None, head["bulk"] or by_machine(email),
+                                when if replied is True or to_all is True else "", message_id=head["mid"] or "",
+                                topic=topic(head["topic"] or (subject if isinstance(subject, str) else "")).casefold(), at=(f, i, times)))
+        known[folder] = (times, out)
+        return out
+
+    def _parts(self, msgs, a: int, z: int, *props: str) -> list[list] | None:
+        """These properties of the messages at the places a to z, 200 at a time:
+        Outlook can't give the headers of thousands at once. None if there are
+        fewer by now."""
+        if z - a > 200:
+            parts = [self._parts(msgs, i, min(i + 200, z), *props) for i in range(a, z, 200)]
+            return None if None in parts else [sum(cols, []) for cols in zip(*parts)]
+        try:
+            got = [_ask(msgs[a + 1:z], prop) for prop in props]
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "errornumber", None) == -1719:  # no such place any more
+                return None
+            if getattr(exc, "errornumber", None) != -1741 or z - a < 2:  # too much for one answer
+                raise
+            mid = (a + z) // 2
+            parts = [self._parts(msgs, a, mid, *props), self._parts(msgs, mid, z, *props)]
+            return None if None in parts else [x + y for x, y in zip(*parts)]
+        return got if all(len(col) == z - a for col in got) else None
+
     # -- attachments ------------------------------------------------------
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
                         event: bool = False) -> dict[str, Any]:

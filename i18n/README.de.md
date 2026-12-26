@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->68<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
+  <strong>Ihr eigenes Outlook, gesteuert von einem KI-Agenten unter Windows und macOS –<br>ein MCP-Server mit <!--tools-->69<!--/tools--> Tools für E-Mail, Kalender, Personen, Aufgaben und Einstellungen.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 ## 📚 Alle Tools
 
 <details>
-<summary>Alle <!--tools-->68<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
+<summary>Alle <!--tools-->69<!--/tools--> Tools mit ihren Einschränkungen je Plattform</summary>
 
 - `outlook_get_status`: welches Outlook, seine Konten und Speicher, das heutige Datum und die in Outlook eingestellte Arbeitswoche
 - `outlook_get_selection`: was in Outlook ausgewählt oder geöffnet ist („diese E-Mail“)
@@ -295,6 +295,7 @@ Die Abwesenheitsnotiz funktioniert auf dem Mac; das klassische Outlook unter Win
 - `outlook_get_message`: eine Nachricht vollständig (Adressen, Text, Anhänge, Besprechungsdetails); Lesen markiert sie nicht als gelesen
 - `outlook_get_conversation`: der ganze Thread einer Nachricht aus allen Ordnern, älteste zuerst, jede Nachricht nur mit dem Text, den sie hinzugefügt hat
 - `outlook_search_messages`: nach Text, Betreff, Absender, Empfänger, Datum, ungelesen, Anhängen, Kategorie, Kennzeichnung, Wichtigkeit; seitenweise; in einem Ordner, seinen Unterordnern oder einem ganzen Speicher
+- `outlook_list_unanswered`: Threads, die auf eine Antwort warten, von anderen oder von Ihnen, und seit wie vielen Tagen; eine Antwort zählt aus jedem Ordner, eine Abwesenheitsnotiz nicht; Newsletter und E-Mails, die Sie nur in Kopie erhalten, bleiben außen vor
 - `outlook_save_attachment`: einen Anhang in einen Ordner auf diesem Computer
 - `outlook_save_message`: eine ganze Nachricht in eine Datei: .msg (Windows), .eml (Mac) oder HTML, Text oder PDF mit den Zeilen Von/An/Betreff
 - `outlook_read_attachment`: einen Anhang direkt lesen, ohne etwas zu speichern

@@ -32,6 +32,8 @@ class Backend(Protocol):
     def list_messages(self, folder: str, limit: int, offset: int, unread_only: bool, preview: int = 0) -> dict[str, Any]: ...
     def get_message(self, id: str, body: str, max_chars: int) -> dict[str, Any]: ...
     def search_messages(self, criteria: Any, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]: ...
+    def unanswered(self, on: str, since: dt.datetime, now: dt.datetime, min_days: int, person: str | None, names: tuple[str, ...],
+                   store: str | None, everything: bool, limit: int, offset: int, preview: int) -> dict[str, Any]: ...
     def save_attachment(self, id: str, index: int, directory: str, overwrite: bool,
                         event: bool = False) -> dict[str, Any]: ...
     def save_message(self, id: str, directory: str, fmt: str, overwrite: bool) -> dict[str, Any]: ...
@@ -1390,6 +1392,14 @@ class Matches:
 
 
 
+def links_of(m: dict) -> set[tuple[str, str]]:
+    """What the messages of a thread share, from their headers (parse_headers)."""
+    out = {("id", x) for x in [m.get("mid"), m.get("irt"), *m.get("refs", [])] if x}
+    if m.get("index"):
+        out.add(("index", m["index"]))
+    return out
+
+
 def thread_of(start: str, messages: dict[str, dict]) -> list[str]:
     """The keys of the messages in `start`'s thread.
 
@@ -1400,12 +1410,7 @@ def thread_of(start: str, messages: dict[str, dict]) -> list[str]:
     are messages with none of them (unsent drafts), since Outlook groups
     those by topic. A message whose links reach no one in the thread is in
     another thread of the same subject."""
-    def links(m):
-        out = {("id", x) for x in [m.get("mid"), m.get("irt"), *m.get("refs", [])] if x}
-        if m.get("index"):
-            out.add(("index", m["index"]))
-        return out
-    keyed = {k: links(m) for k, m in messages.items()}
+    keyed = {k: links_of(m) for k, m in messages.items()}
     if not keyed.get(start):
         return list(messages)
     seen, have = {start}, set(keyed[start])
@@ -1422,8 +1427,8 @@ def thread_of(start: str, messages: dict[str, dict]) -> list[str]:
 
 def parse_headers(text: str | None) -> dict[str, Any]:
     """Message-ID, In-Reply-To, References, Thread-Topic, the Thread-Index
-    root and the date (in seconds) from a raw header block (the Mac separates
-    lines with bare CR)."""
+    root, the date (in seconds), and whether a program sent it, from a raw header
+    block (the Mac separates lines with bare CR)."""
     import base64
     import datetime as dt
     import email
@@ -1445,9 +1450,15 @@ def parse_headers(text: str | None) -> dict[str, Any]:
             date = (date if date.tzinfo else date.replace(tzinfo=dt.timezone.utc)).timestamp()
     except (TypeError, ValueError, OverflowError, OSError):  # a malformed header
         date = None
+    kind, auto = (one("Content-Type") or "").lower(), (one("Auto-Submitted") or "no").lower()
+    if kind.startswith("multipart/report"):  # on a message that didn't arrive, or (no concern of anyone's) one that was read
+        by = "undelivered" if "delivery-status" in kind else "other"
+    else:
+        by = "automatic" if not auto.startswith("no") or one("X-Autoreply") or one("X-Autorespond") else None
     return {"date": date, "mid": one("Message-ID"), "irt": (one("In-Reply-To") or "").split(" ")[0] or None,
             "refs": re.findall(r"<[^<>]+>", one("References") or ""),
-            "topic": one("Thread-Topic"), "index": index}
+            "topic": one("Thread-Topic"), "index": index, "by": by,
+            "bulk": bool(one("List-Unsubscribe")) or (one("Precedence") or "").lower() in ("bulk", "list", "junk")}
 
 
 def parse_recipient(text: str) -> tuple[str | None, str]:

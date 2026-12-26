@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->68<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
+  <strong>Your own Outlook, driven by an AI agent on Windows and macOS —<br>an MCP server with <!--tools-->69<!--/tools--> tools for mail, calendar, people, tasks and settings.</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 ## 📚 Every Tool
 
 <details>
-<summary>All <!--tools-->68<!--/tools--> tools, with their platform limits</summary>
+<summary>All <!--tools-->69<!--/tools--> tools, with their platform limits</summary>
 
 - `outlook_get_status`: which Outlook, its accounts and stores, today's date and the working week set in Outlook
 - `outlook_get_selection`: what the user has selected or open in Outlook ("this email")
@@ -295,6 +295,7 @@ Out-of-office works on the Mac; classic Outlook on Windows gives scripts no work
 - `outlook_get_message`: one message in full (addresses, body, attachments, meeting details); reading does not mark it read
 - `outlook_get_conversation`: a message's whole thread from every folder, oldest first, each message with only the text it added
 - `outlook_search_messages`: by text, subject, sender, recipient, dates, unread, attachments, category, flag, importance; paged; in a folder, its subfolders or a whole store
+- `outlook_list_unanswered`: threads that wait for an answer, from others or from you, and for how many days; an answer counts from any folder, an out-of-office reply does not; newsletters and mail you are only copied on are left out
 - `outlook_save_attachment`: one attachment to a folder on this computer
 - `outlook_save_message`: a whole message to a file: .msg (Windows), .eml (Mac), or HTML, text or PDF with its From/To/Subject lines
 - `outlook_read_attachment`: one attachment read in place, nothing saved

@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->68<!--/tools--> ツールの MCP サーバー</strong>
+  <strong>Windows と macOS のあなたの Outlook を AI エージェントが操作——<br>メール、予定表、連絡先、タスク、設定を扱う、<!--tools-->69<!--/tools--> ツールの MCP サーバー</strong>
 </p>
 
 <p align="center">
@@ -285,7 +285,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 ## 📚 全ツール一覧
 
 <details>
-<summary>全 <!--tools-->68<!--/tools--> ツールとプラットフォームごとの制限</summary>
+<summary>全 <!--tools-->69<!--/tools--> ツールとプラットフォームごとの制限</summary>
 
 - `outlook_get_status`: どの Outlook か、そのアカウントとストア、今日の日付、Outlook で設定された稼働日と稼働時間
 - `outlook_get_selection`: ユーザーが Outlook で選択しているもの、開いているもの（「このメール」）
@@ -295,6 +295,7 @@ Outlook は、信頼していないプログラムからのスクリプト操作
 - `outlook_get_message`: 1 通のメッセージの全体（アドレス、本文、添付ファイル、会議の詳細）。読んでも既読になりません
 - `outlook_get_conversation`: メッセージのスレッド全体をすべてのフォルダーから古い順に。各メッセージはそのメッセージで追加された文章だけ
 - `outlook_search_messages`: 文章、件名、差出人、宛先、日付、未読、添付ファイル、分類項目、フラグ、重要度で検索し、ページ単位で表示。フォルダー、そのサブフォルダー、またはストア全体が対象
+- `outlook_list_unanswered`: 返信待ちのスレッド（相手からの返信待ち、または自分が未返信のもの）と待っている日数。返信はどのフォルダーにあっても数え、不在時の自動応答は数えない。ニュースレターや CC で受け取っただけのメールは除外
 - `outlook_save_attachment`: 添付ファイル 1 つをこのコンピューターのフォルダーに保存
 - `outlook_save_message`: メッセージ全体をファイルに保存。.msg（Windows）、.eml（Mac）、または差出人・宛先・件名の行付きの HTML、テキスト、PDF
 - `outlook_read_attachment`: 添付ファイル 1 つをその場で読みます。何も保存しません
