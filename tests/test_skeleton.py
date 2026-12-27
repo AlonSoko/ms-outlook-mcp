@@ -296,7 +296,7 @@ def test_describe_gives_the_fields_of_nested_arguments():
     event, draft, all_ = describe(["outlook_create_event"])[0], describe(["outlook_update_draft"])[0], describe(sorted(TOOLS))
     assert "$ref" not in json.dumps(all_)
     repeat = next(x for x in event["arguments"]["recurrence"]["anyOf"] if x.get("type") == "object")
-    assert {"every", "interval", "days", "count", "until"} == set(repeat["properties"]) and repeat["required"] == ["every"]
+    assert {"every", "interval", "days", "which", "count", "until"} == set(repeat["properties"]) and repeat["required"] == ["every"]
     assert {"find", "replace", "every"} <= set(draft["arguments"]["edits"]["items"]["properties"])
 
 
