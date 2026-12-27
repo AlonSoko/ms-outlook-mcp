@@ -1016,8 +1016,9 @@ tried with On My Computer alone.
   not reach Outlook.com's mailboxes: mail came and went within seconds.
 - **`properties` of a message with large attachments fails** with OSERROR -1741
   (`errAECorruptData`): the record includes `source`, and for a message with
-  8 MB of pictures that is 17 MB. Each property alone is answered, except
-  `source`. One such message kept a whole page of a folder from being listed.
+  8 MB of pictures that is 17 MB. Each property alone is answered,
+  `source` too (17 MB in 0.1 s), and saving such a message as .eml works. One of
+  them kept a whole page of a folder from being listed.
 - `headers` of 4,607 messages at once is too much as well, also -1741. In parts
   they took 53 s, so only messages on the same topic are read. The text is not the
   same twice, not even for one message asked again; the `Message-ID` in it is.

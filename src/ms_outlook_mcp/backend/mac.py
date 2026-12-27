@@ -2361,11 +2361,12 @@ class MacBackend:
         })
 
     def _categories(self, names: list[str]):
-        cats = {c.name.get(): c for c in self.app().categories.get()}
-        missing = [n for n in names if n not in cats]
+        """Outlook's categories of these names, whatever their case, once each."""
+        cats = {c.name.get().casefold(): c for c in self.app().categories.get()}
+        missing = [n for n in names if n.casefold() not in cats]
         if missing:
-            raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing))
-        return [cats[n] for n in names]
+            raise OutlookError("No such categories: " + ", ".join(repr(c) for c in missing) + ". outlook_create_category adds one.")
+        return [cats[n] for n in dict.fromkeys(n.casefold() for n in names)]
 
     def _contact_props(self, p) -> dict:
         import appscript

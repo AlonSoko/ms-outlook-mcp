@@ -1709,17 +1709,22 @@ class WinBackend:
                                    "html or msg instead.") from None
             started = True
         with tempfile.TemporaryDirectory(prefix="ms-outlook-mcp-") as tmp:
-            src = os.path.join(tmp, "message.htm")
-            m.SaveAs(src, 5)
-            doc = word.Documents.Open(src, False, True, False, Visible=False)  # ConfirmConversions, ReadOnly, AddToRecent
+            doc = None
             try:
+                src = os.path.join(tmp, "message.htm")
+                m.SaveAs(src, 5)
+                doc = word.Documents.Open(src, False, True, False, Visible=False)  # ConfirmConversions, ReadOnly, AddToRecent
                 doc.ExportAsFixedFormat(path, 17)  # wdExportFormatPDF
             finally:
-                doc.Close(0)  # wdDoNotSaveChanges
-                if started:
-                    word.Quit(0)
-                del doc, word
-                pythoncom.CoFreeUnusedLibraries()
+                try:
+                    if doc is not None:
+                        doc.Close(0)  # wdDoNotSaveChanges
+                finally:
+                    if started:  # else it stays, hidden
+                        with contextlib.suppress(Exception):  # it would hide what went wrong
+                            word.Quit(0)
+                    del doc, word
+                    pythoncom.CoFreeUnusedLibraries()
 
     def message_file_text(self, path: str) -> str:
         """The text of a saved .msg: Outlook opens it without showing it."""
@@ -4909,6 +4914,13 @@ class WinBackend:
             p = p.model_copy(update={"categories": self._check_categories(p.categories)})
         move = self._mail_folder(p.move_to) if p.move_to else None
         copy = self._mail_folder(p.copy_to) if p.copy_to else None
+        c, a = r.Conditions, r.Actions
+        stop_type = a.Stop.ActionType
+
+        def acts() -> bool:  # does anything but stop
+            return any(x.Enabled and x.ActionType != stop_type for x in a)
+        # A rule may be for every message, only stop, or do what Outlook tells no program.
+        chose, acted, stopped = any(x.Enabled for x in c), acts(), a.Stop.Enabled
         self._set_rule(r, senders=self._rule_people(p.senders), sent_to=self._rule_people(p.sent_to),
                        subject_contains=p.subject_contains, body_contains=p.body_contains,
                        has_attachment=p.has_attachment, move=move, clear_move=p.move_to == "",
@@ -4927,12 +4939,10 @@ class WinBackend:
             r.ExecutionOrder = min(p.order, rules.Count)
         if p.new_name:
             r.Name = p.new_name
-        c, a = r.Conditions, r.Actions
-        if not any(x.Enabled for x in c):
+        if chose and not any(x.Enabled for x in c):
             raise OutlookError("The rule would have no condition left, so it would act on every "
                                "message; nothing was changed.")
-        stop_type = a.Stop.ActionType
-        if not any(x.Enabled and x.ActionType != stop_type for x in a):
+        if not acts() and (acted or stopped and not a.Stop.Enabled):
             raise OutlookError("The rule would have no action left (only \"stop\"); nothing was "
                                "changed. To stop it, turn it off with enabled false or delete it.")
         if a.Delete.Enabled and a.MoveToFolder.Enabled and not self._moves_to_deleted(r):
