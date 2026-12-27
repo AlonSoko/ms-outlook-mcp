@@ -356,6 +356,10 @@ def get_conversation(p: GetConversation) -> dict[str, Any]:
         result["older_left_out"] = dropped + beyond
     if conv.get("unopened"):  # gone a moment ago, or in a store that is out of reach
         result["could_not_open"] = conv["unopened"]
+    if conv.get("same_subject_only"):
+        older = f", and not the {conv['not_looked_at']} oldest of those" if conv.get("not_looked_at") else ""
+        result["note"] = (f"Too many messages have these words in the subject, so only those with this same subject were looked at{older}. "
+                          "If the subject was changed on the way, some are missing here: outlook_search_messages finds them by subject and date.")
     hidden = len(conv["items"]) - len(items) + (0 if p.include_deleted else conv.get("deleted_left_out", 0))
     if hidden:
         result["in_deleted_items"] = hidden
@@ -1471,10 +1475,12 @@ class FindPeople(Params):
     account: str | None = Field(None, description=ACCOUNT_DOC)
 
 
-def _not_found_note(out: dict[str, Any]) -> str:
+def _not_found_note(out: dict[str, Any], query: str) -> str:
     note = "No match. Searched " + "; ".join(out.get("searched") or []) + ". "
     if out.get("incomplete"):
         note += "Not every address book entry was read in the time allowed. "
+    if be.whole_address(query):
+        return note + "It can be written to all the same: give this address as it is, once its spelling is checked."
     return note + "Try another part of the name, or the full address."
 
 
@@ -1494,7 +1500,7 @@ def find_people(p: FindPeople) -> dict[str, Any]:
     the user typed into one address, use outlook_resolve_recipient."""
     out = be.backend().find_people(p.query, p.limit, p.account, p.match)
     if not out.get("count"):
-        out["note"] = _not_found_note(out)
+        out["note"] = _not_found_note(out, p.query)
     return out
 
 
@@ -1521,7 +1527,7 @@ def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
     people = out.get("people") or []
     base = {"query": p.query, "searched": out.get("searched") or []}
     if not people:
-        return {**base, "resolved": False, "note": _not_found_note(out)}
+        return {**base, "resolved": False, "note": _not_found_note(out, p.query)}
     fits = {id(x): be.how_well(p.query, x) for x in people}
     people = sorted(people, key=lambda x: fits[id(x)])  # the best first, else as found
     exact = [x for x in people if fits[id(x)] == 0]

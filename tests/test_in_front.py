@@ -493,7 +493,9 @@ def test_opening_an_item_on_the_mac():
     b.app = lambda: NS(open=lambda item: done.append(item.id), activate=lambda: done.append("in front"))
     name = NS(get=lambda: "Plan")
     b._message = lambda id: NS(id="m" + id, subject=name)
-    b._event = lambda id: NS(id="e" + id, subject=name)
+    class Id(str):
+        get = str.__str__
+    b._event = lambda id, reading=False: NS(id=Id("e" + id), subject=name)
     b._contact = lambda id: NS(id="c" + id, display_name=name)
     b._task = lambda id: NS(id="t" + id, name=name)
     for kind, id in (("message", "m7"), ("event", "e7"), ("contact", "c7"), ("task", "t7")):
