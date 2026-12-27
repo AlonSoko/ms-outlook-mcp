@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+import itertools
 import re
 from typing import Iterator
 
@@ -233,42 +234,66 @@ def changed(text: str) -> int:
             + sum(not as_planned(e) for e in events if line(e, "RECURRENCE-ID")))
 
 
+def identity(text: str) -> tuple[str, dt.date | None] | None:
+    """What an invitation and its event in the calendar have in common: the
+    meeting's own identifier and, for one date of a series, the day it was
+    planned on. The whole series has the same identifier, and no day."""
+    events, zones = _components(text)
+    found = [{line[0]: line for line in lines} for lines in events]
+    one = next((x for x in found if "RECURRENCE-ID" not in x), found[0] if found else {})
+    if "UID" not in one:
+        return None
+    when = _in_zone(*_time(one["RECURRENCE-ID"], zones), None).date() if "RECURRENCE-ID" in one else None
+    return one["UID"][2].strip(), when
+
+
+class _Series:
+    """What the text says of a series: `first` (its start, in its time zone
+    `zone`), `length`, `rule`, its end `count` or `until`, and `gone`, the
+    times of the occurrences that were moved, changed or deleted."""
+
+    def __init__(self, text: str):
+        events, zones = _components(text)
+        masters, gone = [], set()
+        for lines in events:
+            found: dict[str, list[Line]] = {}
+            for line in lines:
+                found.setdefault(line[0], []).append(line)
+            if "RECURRENCE-ID" in found:
+                gone.add(_time(found["RECURRENCE-ID"][0], zones))
+            else:
+                masters.append(found)
+        if len(masters) != 1:
+            raise Unclear(f"its text holds {len(masters)} series")
+        series = masters[0]
+        if not all(len(series.get(x, ())) == 1 for x in ("DTSTART", "DTEND", "RRULE")) or "RDATE" in series or "EXRULE" in series:
+            raise Unclear("its text has no single start, end and rule")
+        first, zone = _time(series["DTSTART"][0], zones)
+        length = _in_zone(*_time(series["DTEND"][0], zones), zone) - first
+        for name, params, value in series.get("EXDATE", ()):
+            gone.update(_time((name, params, one), zones) for one in value.split(","))
+        rule = {}
+        for part in series["RRULE"][0][2].strip().strip(";").split(";"):
+            key, _, value = part.partition("=")
+            rule[key.strip().upper()] = value.strip()
+        count, until = _whole(rule, "COUNT"), None
+        if "UNTIL" in rule:
+            until = _in_zone(*_time(("UNTIL", {}, rule["UNTIL"]), zones), zone).date() if rule["UNTIL"].upper().endswith("Z") \
+                else _time(("UNTIL", {}, rule["UNTIL"]), zones)[0].date()
+        self.first, self.zone, self.length, self.rule, self.count, self.until, self.gone = first, zone, length, rule, count, until, gone
+
+
 def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.datetime | None = None) -> list[tuple[dt.datetime, dt.datetime]]:
     """(start, end) of each occurrence between two times, in this computer's
     time as all of them are. The occurrences that were moved or changed are
     left out, as Outlook has an event for each; so are the deleted ones.
     `begins` is the start Outlook gives for the series, which its text has to
     agree with."""
-    events, zones = _components(text)
-    masters, gone = [], set()
-    for lines in events:
-        found: dict[str, list[Line]] = {}
-        for line in lines:
-            found.setdefault(line[0], []).append(line)
-        if "RECURRENCE-ID" in found:
-            gone.add(_time(found["RECURRENCE-ID"][0], zones))
-        else:
-            masters.append(found)
-    if len(masters) != 1:
-        raise Unclear(f"its text holds {len(masters)} series")
-    series = masters[0]
-    if not all(len(series.get(x, ())) == 1 for x in ("DTSTART", "DTEND", "RRULE")) or "RDATE" in series or "EXRULE" in series:
-        raise Unclear("its text has no single start, end and rule")
-    first, zone = _time(series["DTSTART"][0], zones)
+    s = _Series(text)
+    first, zone, length, rule, count, until = s.first, s.zone, s.length, s.rule, s.count, s.until
     if begins is not None and _in_zone(first, zone, None) != begins:
         raise Unclear(f"its text has it start at {_in_zone(first, zone, None):%Y-%m-%d %H:%M}")
-    length = _in_zone(*_time(series["DTEND"][0], zones), zone) - first
-    for name, params, value in series.get("EXDATE", ()):
-        gone.update(_time((name, params, one), zones) for one in value.split(","))
-    skip = {_in_zone(when, z, zone).date() for when, z in gone}
-    rule = {}
-    for part in series["RRULE"][0][2].strip().strip(";").split(";"):
-        key, _, value = part.partition("=")
-        rule[key.strip().upper()] = value.strip()
-    count, until = _whole(rule, "COUNT"), None
-    if "UNTIL" in rule:
-        until = _in_zone(*_time(("UNTIL", {}, rule["UNTIL"]), zones), zone).date() if rule["UNTIL"].upper().endswith("Z") \
-            else _time(("UNTIL", {}, rule["UNTIL"]), zones)[0].date()
+    skip = {_in_zone(when, z, zone).date() for when, z in s.gone}
     # The days are the series' own time zone's, which can be a day off from here.
     out = []
     try:
@@ -285,3 +310,32 @@ def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.date
     except OverflowError:  # past the year 9999
         pass
     return out
+
+
+def pattern(text: str) -> dict[str, object]:
+    """How a series repeats, in the words outlook_create_event takes."""
+    s = _Series(text)
+    rule, freq, step = s.rule, s.rule.get("FREQ", "").upper(), _whole(s.rule, "INTERVAL", 1)
+    all_days = _days(s.first.date(), rule)
+    next(_days(s.first.date(), rule))  # Unclear, if the rule is
+    if freq == "MONTHLY" and step % 12 == 0:  # Outlook counts years in months
+        freq, step = "YEARLY", step // 12
+    out: dict[str, object] = {"every": {"DAILY": "day", "WEEKLY": "week", "MONTHLY": "month", "YEARLY": "year"}[freq], "interval": step}
+    if "BYDAY" in rule or freq == "WEEKLY":
+        days, place = _weekdays(rule, s.first.weekday())
+        out["days"] = [("mon", "tue", "wed", "thu", "fri", "sat", "sun")[d] for d in sorted(days)]
+        if freq != "WEEKLY":
+            out["which"] = {1: "first", 2: "second", 3: "third", 4: "fourth"}.get(place, "last")
+    elif freq != "DAILY":
+        day = _whole(rule, "BYMONTHDAY", s.first.day)
+        out["day_of_month"] = 31 if day == -1 else day
+    if freq == "YEARLY":
+        out["month"] = _whole(rule, "BYMONTH", s.first.month)
+    until, count = s.until, s.count
+    if until and until.year > 4000:  # another program's way to say that it has no end
+        until = None
+    if count:
+        until = next(itertools.islice(all_days, count - 1, None), None)
+    elif until:
+        count = sum(1 for _ in itertools.takewhile(lambda d: d <= until, all_days))
+    return {**out, "from": s.first.date().isoformat(), "until": until and until.isoformat(), "count": count, "changed_occurrences": changed(text)}

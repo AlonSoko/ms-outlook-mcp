@@ -1005,3 +1005,42 @@ connected, so not tried in one):
 - Counting the changed dates of a series, each once, takes about 3 ms for each:
   0.34 s for `outlook_get_event` on a series with 120 deleted dates.
 - 60 deleted dates of a daily series were put back in 2.7 s.
+
+## The Mac with an Exchange mailbox (2026-12-27)
+
+Legacy Outlook for Mac 16.118 with a personal Outlook.com account, and a person
+in an organization's Microsoft 365 on the other side. Until then the Mac had been
+tried with On My Computer alone.
+
+- **The account connects.** The announced end of support for Exchange Online did
+  not reach Outlook.com's mailboxes: mail came and went within seconds.
+- **`properties` of a message with large attachments fails** with OSERROR -1741
+  (`errAECorruptData`): the record includes `source`, and for a message with
+  8 MB of pictures that is 17 MB. Each property alone is answered, except
+  `source`. One such message kept a whole page of a folder from being listed.
+- `headers` of 4,607 messages at once is too much as well, also -1741. In parts
+  they took 53 s, so only messages on the same topic are read. The text is not the
+  same twice, not even for one message asked again; the `Message-ID` in it is.
+- **`meeting` of an invitation is a copy** without an id: `id` is
+  `k.missing_value`, no error, for each of 24 whose event was gone. `accept`,
+  `accept_tentatively` and `decline` on it change nothing, send nothing and give
+  no error. On the calendar's own event they work, and the organizer gets the
+  answer with its comment.
+- `UID` in `icalendar_data` is the same in the copy and in the calendar, and in a
+  series and each of its changed dates. The text for one date has a
+  `RECURRENCE-ID`, also in the copy. Events and messages have an `account`. Looking
+  for the start within a minute, or for the subject, finds the event in 10 ms;
+  `start_time == ...` finds nothing.
+- Answers for the series and for one changed date right after each other all
+  arrived, in any order, and in the organizer's calendar each was on its own date.
+  A declined date leaves the calendar at once. Once, an answer given two minutes
+  after an update of the series had come in was lost: the event was as before and
+  nothing was in Sent Items. The same calls again, five times, did not show it.
+- An update of a series is in Deleted Items or the Inbox, as the server decides. A
+  cancelled date stays in the calendar as "Canceled: ...", shown as free.
+- `recurrence` is a record of enumerators (`k.weekly`, `{k.monday: True, ...}`).
+  The rule in `icalendar_data` says the same, so that is what is read. An
+  occurrence that was changed has the series as its `master`.
+- An empty `location` is `k.missing_value`.
+- Free times of the user's own account are answered; those of someone in another
+  organization are not, and neither is a name from that organization's address book.

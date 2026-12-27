@@ -351,7 +351,7 @@ def test_the_mac_gives_the_join_link(place, text, link):
     b = object.__new__(MacBackend)
     values = {k.subject: "Call", k.location: place or k.missing_value, k.content: text or k.missing_value, k.plain_text_content: "Join the meeting now"}
     get = lambda v: NS(get=lambda: v)  # noqa: E731
-    b._to_read = lambda id: (NS(properties=get(values), attendees=get([])), None)
+    b._to_read = lambda id: (NS(properties=get(values), attendees=get([]), id=get(1)), None)
     b._event_attachments, b._show_as = lambda ev: [], lambda v: "busy"
     out = b.get_event("1", "text", 100)
     assert out.get("join_link") == link and out["body"] == "Join the meeting now"

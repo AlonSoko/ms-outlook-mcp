@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import itertools
+import re
 import subprocess
 import time
 from types import SimpleNamespace
 from typing import Any
 
 from ..errors import OutlookError, no_answer, reason, unexpected
-from ..recurrence import Unclear, changed, occurrences
+from ..recurrence import Unclear, changed, identity, occurrences, pattern
 from ..search import words
 from . import descend, name_in_path, other_inbox, same_name, split_path, written
 from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, UNCHECKED_ONES, as_signature, body_of, default_name
@@ -83,6 +85,37 @@ def _ask(ref, prop: str):
     for name in prop.split("."):
         ref = getattr(ref, name)
     return ref.get()
+
+
+class _OneByOne:
+    """An item's properties by their keywords, each asked for when it is wanted."""
+
+    def __init__(self, item):
+        self.item = item
+
+    def __getitem__(self, key):
+        return _ask(self.item, str(key).partition(".")[2])
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "errornumber", None) != -1728:
+                raise
+            self.item.id.get()  # the item is there still, only without this one
+            return default
+
+
+def _properties(item):
+    """All properties of an item, in one question. Those of a message hold its
+    `source`, with the attachments: where they are of megabytes that is too much
+    for one answer (-1741)."""
+    try:
+        return item.properties.get()
+    except Exception as exc:  # noqa: BLE001
+        if getattr(exc, "errornumber", None) != -1741:
+            raise
+        return _OneByOne(item)
 
 
 def _spans(places: list[int], apart: int = 6) -> list[tuple[int, int]]:
@@ -379,9 +412,11 @@ class MacBackend:
             raise OutlookError(f"{name!r} already stands for {self._folder_path(own)!r} in paths; choose another name. "
                                "Nothing was changed.")
 
-    NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to Microsoft 365 mailboxes. If an "
+    NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to an organization's Microsoft 365 mailboxes. If an "
               "exchange account here is one, it shows only what was here before, and nothing new arrives or leaves. "
               "An account on an organization's own Exchange server works until October 2029.")
+    # Microsoft's own mailboxes for people, all one service. With one at outlook.com it did still connect in December 2026.
+    PERSONAL = re.compile(r"@(outlook|hotmail|live|msn|windowslive)\.(com|[a-z]{2}|com?\.[a-z]{2})$", re.IGNORECASE)
 
     def status(self) -> dict[str, Any]:
         ol = self.app()
@@ -397,7 +432,7 @@ class MacBackend:
         return {
             "platform": self.platform,
             "outlook": "legacy Outlook " + str(ol.version.get()),
-            **({"note": self.NO_365} if any(a["kind"] == "exchange" for a in accounts) else {}),
+            **({"note": self.NO_365} if any(a["kind"] == "exchange" and not self.PERSONAL.search(str(a["email"])) for a in accounts) else {}),
             "accounts": accounts,
             # On the Mac each account is its own store.
             "stores": [{"name": name_in_path(a["name"]), "kind": a["kind"] + " account"} for a in accounts]
@@ -468,7 +503,7 @@ class MacBackend:
 
         from . import clean
         k = appscript.k
-        p = item.properties.get()
+        p = _properties(item)
 
         def text(key):
             return p[key] if isinstance(p.get(key), str) else None
@@ -499,8 +534,11 @@ class MacBackend:
                 "unread": p.get(k.is_read) is False}
 
     def open_item(self, id: str, kind: str) -> dict[str, Any]:
+        import appscript
         one = kind == "event" and "@" in id
-        item = self._to_read(id)[0] if one else {"message": self._message, "event": self._event, "contact": self._contact, "task": self._task}[kind](id)
+        item = self._to_read(id)[0] if kind == "event" else {"message": self._message, "contact": self._contact, "task": self._task}[kind](id)
+        if kind == "event" and item.id.get() == appscript.k.missing_value:  # an invitation whose event is gone
+            item = self._message(id)
         ol = self.app()
         ol.open(item)
         ol.activate()
@@ -674,7 +712,7 @@ class MacBackend:
         try:
             if m.folder.id.get() != folder:
                 return None
-            p = m.properties.get()
+            p = _properties(m)
             return self._row(id, p.get(k.time_received), {name: p.get(getattr(k, name)) for name in LISTED}, _ask(m, PEOPLE[0]),
                              m.attachments.get(), p.get(k.plain_text_content), preview, names)
         except Exception as exc:  # noqa: BLE001
@@ -756,7 +794,7 @@ class MacBackend:
         from . import cut, join_link, told
         k = appscript.k
         m = self._message(id)
-        p = m.properties.get()
+        p = _properties(m)
         due = p.get(k.due_date)
 
         def people(ref):
@@ -795,8 +833,9 @@ class MacBackend:
         if p.get(k.is_meeting):
             try:
                 ev = m.meeting.get()
+                place = ev.location.get()
                 out["meeting"] = {"start": iso(ev.start_time.get()), "end": iso(ev.end_time.get()),
-                                  "location": ev.location.get(), "recurring": bool(ev.is_recurring.get())}
+                                  "location": place if isinstance(place, str) and place else None, "recurring": bool(ev.is_recurring.get())}
                 link = join_link(out["meeting"]["location"], markup=p.get(k.content))
                 if link:
                     out["meeting"]["join_link"] = link
@@ -806,6 +845,33 @@ class MacBackend:
             text = p.get(k.content) if body == "html" else p.get(k.plain_text_content)
             out.update(cut(text if isinstance(text, str) else "", max_chars))
         return out
+
+    def _headers_of(self, f, ref, ids: list, subjects: list, about: str) -> list:
+        """The headers of the messages `ref` finds in a folder. A short subject
+        is part of thousands of others: when those are too much for one answer,
+        only the ones on the same topic are read, and of these the newest
+        thousand (Outlook takes 11 ms for each). None for all that were not."""
+        from . import topic
+        try:
+            return ref.headers.get()
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "errornumber", None) != -1741:
+                raise
+        same = [id for id, subject in zip(ids, subjects) if isinstance(subject, str) and topic(subject) == about]
+        wanted = set(sorted(same)[-1000:])  # the ids grow
+        found: dict = {}
+
+        def read():
+            found.clear()
+            now = f.messages.id.get()
+            for a, z in _spans([i for i, id in enumerate(now) if id in wanted]):
+                part = self._parts(f.messages, a, z, "id", "headers")
+                if part is None:
+                    return None
+                found.update(zip(*part))
+            return True if f.messages.id.get() == now else None  # else the places were others'
+        self._steady(read)
+        return [found.get(id) for id in ids]
 
     # -- search -----------------------------------------------------------
     def _all_folders(self, folders):
@@ -829,7 +895,7 @@ class MacBackend:
         except Exception:  # noqa: BLE001
             deleted = None
         found: dict[str, dict] = {}
-        refs = []
+        refs, same_subject, older = [], False, 0
         if t:
             for f in self._all_folders(acct.mail_folders.get()):
                 ref = f.messages[its.subject.contains(t)]
@@ -838,7 +904,12 @@ class MacBackend:
                     continue
                 refs.append(ref)
                 fid = f.id.get()
-                for mid, subj, hdr in zip(ids, ref.subject.get(), ref.headers.get()):
+                subjects = ref.subject.get()
+                for mid, subj, hdr in zip(ids, subjects, self._headers_of(f, ref, ids, subjects, t)):
+                    if hdr is None:  # not read: only those on the same subject were, and not the oldest of them
+                        same_subject = True
+                        older += topic(subj if isinstance(subj, str) else "") == t
+                        continue
                     h = parse_headers(hdr if isinstance(hdr, str) else "")
                     if topic(subj if isinstance(subj, str) else "") != t and h["topic"] != (head["topic"] or t):
                         continue
@@ -877,7 +948,8 @@ class MacBackend:
             except Exception:  # noqa: BLE001 - an incoming message has no `was sent`
                 pass
             items.append({"id": key, "deleted": found[key]["deleted"], "draft": draft, "start": key == me})
-        return {"topic": t, "items": items, "how": "headers", "left_out": sum(not found[k]["deleted"] for k in out),
+        return {"topic": t, "items": items, "how": "headers", "same_subject_only": same_subject, "not_looked_at": older,
+                "left_out": sum(not found[k]["deleted"] for k in out),
                 "deleted_left_out": sum(found[k]["deleted"] for k in out)}
 
     def search_messages(self, criteria, folder: str, scope: str, limit: int, offset: int = 0, preview: int = 0) -> dict[str, Any]:
@@ -1694,7 +1766,9 @@ class MacBackend:
                 events[-1].update(recurring=True, series_id=series[masters[i]], changed_occurrence=True)
         return events
 
-    def _event(self, id: str):
+    def _event(self, id: str, reading: bool = False):
+        """The event of an id. That of an invitation has its own, unless it is
+        gone from the calendar: then, for `reading`, what the invitation says."""
         if "@" in id:
             raise OutlookError("On the Mac one occurrence of a series can be read, not changed; nothing was changed. "
                                f"Change that occurrence in Outlook, or the whole series with its id: {id.partition('@')[0]!r}.")
@@ -1710,18 +1784,58 @@ class MacBackend:
             pass
         m = self.app().messages.ID(n)
         try:
-            if m.is_meeting.get():
-                return m.meeting.get()
-        except Exception:  # noqa: BLE001
-            pass
-        raise OutlookError(f"No event with id {id}. Ids come from outlook_list_events.")
+            copy = m.meeting.get() if m.is_meeting.get() else None
+            if copy is not None:
+                copy.start_time.get()  # there is one
+        except Exception as exc:  # noqa: BLE001
+            if no_answer(exc):
+                raise
+            copy = None
+        if copy is None:
+            raise OutlookError(f"No event with id {id}. Ids come from outlook_list_events.")
+        ev = self._in_calendar(m, copy)
+        if ev is None and not reading:
+            raise OutlookError("That meeting message has no event in the calendar (it may be a cancellation or an answer, or the event was "
+                               "deleted); nothing was changed. An invitation without one can only be answered in Outlook.")
+        return copy if ev is None else ev
+
+    @staticmethod
+    def _identity(ev) -> tuple | None:
+        """What an event is known by; None when Outlook gives no text of it."""
+        try:
+            return identity(ev.icalendar_data.get())
+        except Exception as exc:  # noqa: BLE001 - one that can't be read
+            if no_answer(exc):
+                raise
+            return None
+
+    def _in_calendar(self, m, copy):
+        """The event in the calendar that the `meeting` of the invitation `m`
+        stands for, or None. That one is a copy: to accept or change it does
+        nothing, and gives no error. The same meeting can be in the calendar of
+        another account that was invited too, and it is not the one to answer."""
+        import appscript
+        its, near, events = appscript.its, dt.timedelta(minutes=1), self.app().calendar_events
+        own, acct = self._identity(copy), m.account.get()
+        if not own:
+            return None
+        start = copy.start_time.get()
+        for test in ((its.start_time > start - near).AND(its.start_time < start + near), its.subject == copy.subject.get()):
+            known = acct != appscript.k.missing_value
+            found = (ev for ev in events[test].get() if self._identity(ev) == own and (not known or ev.account.get() == acct))
+            found = list(itertools.islice(found, 1 if known else 2))
+            if len(found) > 1:  # moved to On My Computer: no telling whose it was
+                return None
+            if found:
+                return found[0]
+        return None
 
     def _to_read(self, id: str):
         """(event, None), or for one occurrence of a series (the series, the
         occurrence's start and end)."""
         series, at, when = id.partition("@")
         if not at:
-            return self._event(id), None
+            return self._event(id, reading=True), None
         ev = self._event(series)
         try:
             start = dt.datetime.strptime(when, "%Y-%m-%dT%H:%M")
@@ -1743,7 +1857,11 @@ class MacBackend:
         from . import cut, join_link
         k = appscript.k
         ev, when = self._to_read(id)
-        p = ev.properties.get()
+        p = _properties(ev)
+
+        def own_id(ev):  # an invitation whose event is gone has none: k.missing_value
+            own = ev.id.get()
+            return id if own in (None, k.missing_value) else str(own)
         attendees = []
         for a in ev.attendees.get():
             entry = self._address(a.email_address.get())
@@ -1760,8 +1878,8 @@ class MacBackend:
             attendees.append(entry)
         org = p.get(k.organizer)
         out: dict[str, Any] = {
-            "id": id, "subject": p.get(k.subject), "start": iso(p.get(k.start_time)), "end": iso(p.get(k.end_time)),
-            "all_day": bool(p.get(k.all_day_flag)), "location": p.get(k.location) or None,
+            "id": id if when else own_id(ev), "subject": p.get(k.subject), "start": iso(p.get(k.start_time)), "end": iso(p.get(k.end_time)),
+            "all_day": bool(p.get(k.all_day_flag)), "location": p.get(k.location) or None,  # k.missing_value counts as false
             "organizer": org if isinstance(org, str) and org else None,
             "show_as": self._show_as(p.get(k.free_busy_status)),
             "recurring": bool(p.get(k.is_recurring)),
@@ -1781,9 +1899,13 @@ class MacBackend:
         if link:
             out["join_link"] = link
         if out["recurring"]:
-            r = p.get(k.recurrence)
-            if isinstance(r, dict):
-                out["recurrence"] = {str(key).split(".")[-1]: (iso(v) if hasattr(v, "year") else str(v)) for key, v in r.items()}
+            try:
+                of = p[k.master] if p.get(k.master, k.missing_value) != k.missing_value else ev
+                out["recurrence"] = pattern(of.icalendar_data.get())
+            except Exception as exc:  # noqa: BLE001 - a rule that isn't known
+                if no_answer(exc):
+                    raise
+                out["recurrence"] = {"note": "How it repeats can't be read here; Outlook shows it."}
         if body != "none":
             text = p.get(k.content) if body == "html" else p.get(k.plain_text_content)
             out.update(cut(text if isinstance(text, str) else "", max_chars))
@@ -1950,7 +2072,7 @@ class MacBackend:
         if self._invited(ev):
             not_organizer(p)
             self._set_fields(ev, p)
-            out = self.get_event(p.id, "none", 0)
+            out = self.get_event(str(ev.id.get()), "none", 0)
             out["note"] = INVITED_NOTE
             return out
         if p.add_attendees or p.remove_attendees:
@@ -1966,7 +2088,7 @@ class MacBackend:
         for _, a in reversed(detach):  # from the end: Outlook's references are by position
             a.delete()
         self._set_fields(ev, p, cats)
-        out = self.get_event(p.id, "none", 0)
+        out = self.get_event(str(ev.id.get()), "none", 0)
         if detach:
             out["removed_attachments"] = [n for n, _ in detach]
         return out
