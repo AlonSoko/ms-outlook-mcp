@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import sys
 from dataclasses import dataclass
-from typing import Annotated, Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
@@ -905,20 +905,67 @@ def get_event(p: GetEvent) -> dict[str, Any]:
     return be.backend().get_event(p.id, p.body, p.max_body_chars)
 
 
+Every = Literal["day", "week", "month", "year"]
+Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+Which = Literal["first", "second", "third", "fourth", "last"]
+DAYS = ("With every \"week\": which days (default: the start's day); every weekday is every \"week\" with these five. With `which`: "
+        "one day, or mon to fri for a weekday, sat and sun for a weekend day, all seven for any day.")
+WHICH = ("With every \"month\" or \"year\": which of `days` in the month. The last Thursday of each month is every \"month\", which "
+         "\"last\", days [\"thu\"]. Without it, the start's day of the month.")
+
+
+def rhythm_fault(every: str, days, which) -> str | None:
+    """What is wrong with these together, if anything."""
+    if every in ("day", "week") and which:
+        return "`which` goes with every \"month\" or \"year\""
+    if every == "day" and days:
+        return "`days` doesn't go with every \"day\"; for certain days of the week, use every \"week\" with `days`"
+    if every in ("month", "year"):
+        if bool(days) != bool(which):
+            return f"with every \"{every}\", `which` and `days` go together: which \"last\" with days [\"thu\"] is the last Thursday"
+        if days and len(set(days)) > 1 and set(days) not in ({"mon", "tue", "wed", "thu", "fri"}, {"sat", "sun"}, set(get_args(Day))):
+            return "with `which`, `days` is one day, mon to fri, sat and sun, or all seven"
+    return None
+
+
 class Recurrence(Params):
-    every: Literal["day", "week", "month", "year"]
+    every: Every
     interval: int = Field(1, ge=1, le=99, description="Every N days/weeks/months/years.")
-    days: list[Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]] = Field(default_factory=list, description="Only with every \"week\": which days (default: the start's day). Every weekday is every \"week\" with these five.")
+    days: list[Day] = Field(default_factory=list, description=DAYS)
+    which: Which | None = Field(None, description=WHICH)
     count: int | None = Field(None, ge=1, le=999, description="How many times; or give `until`, not both; neither = no end.")
     until: dt.date | None = Field(None, description="The last day it may fall on.")
 
     @model_validator(mode="after")
     def _together(self):
-        if self.days and self.every != "week":
-            raise ValueError("`days` goes with every \"week\" only; for certain days of the week, use every \"week\" with `days`")
-        if self.count and self.until:
-            raise ValueError("give `count` or `until`, not both")
+        fault = rhythm_fault(self.every, self.days, self.which)
+        if fault or (self.count and self.until):
+            raise ValueError(fault or "give `count` or `until`, not both")
         return self
+
+
+class RecurrenceChange(Params):
+    every: Every | None = Field(None, description="Without `interval` it is every single one, also for a series that was every 2 weeks. With the `every` the series has, days left out stay, unless `start` gives another first date; with another one, they follow from the first date.")
+    interval: int | None = Field(None, ge=1, le=99, description="Every N days/weeks/months/years.")
+    days: list[Day] = Field(default_factory=list, description=DAYS)
+    which: Which | None = Field(None, description=WHICH)
+    count: int | None = Field(None, ge=1, le=999, description="A new end: how many times in all, from the first, deleted ones too.")
+    until: dt.date | None = Field(None, description="A new end: the last day it may fall on.")
+    no_end: bool = Field(False, description="Goes on without an end.")
+
+    @model_validator(mode="after")
+    def _together(self):
+        fault = rhythm_fault(self.every, self.days, self.which) if self.every else None
+        if fault or bool(self.count) + bool(self.until) + self.no_end > 1:
+            raise ValueError(fault or "give one of `count`, `until` and `no_end`")
+        if not (self.new_days or self.count or self.until or self.no_end):
+            raise ValueError("say what changes: the pattern (`every`, `interval`, `days`, `which`) or its end (`count`, `until`, `no_end`)")
+        return self
+
+    @property
+    def new_days(self) -> bool:
+        """Whether more than the end is given."""
+        return bool(self.every or self.interval or self.days or self.which)
 
 
 ADDRESS_BOOK_ONLY = ("Refuse, before anything is saved, attendees the address book doesn't have: "
@@ -1029,7 +1076,8 @@ class UpdateEvent(EventFields):
     remove_attendees: People = Field(default_factory=list, description="Names or addresses to take off; outlook_send_meeting then sends them a cancellation. Windows only.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     add_attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
-    reset_changed_occurrences: bool = Field(False, description="Only for a new time of a whole series: Outlook then puts occurrences that were moved, changed or deleted back as planned. Without this such a change is refused; ask the user first. On Windows they stay as they are when the series has that time already.")
+    recurrence: RecurrenceChange | None = Field(None, description="A new end or pattern for a whole series, or makes a single event repeat (`every` needed). Windows only.")
+    reset_changed_occurrences: bool = Field(False, description="Only for a new time or pattern of a whole series. Occurrences that were moved, changed or deleted are kept on Windows; a change that can't keep them all is refused and names them, and goes ahead with this. On the Mac Outlook puts all of them back as planned, so any such change is refused without it. Ask the user first.")
     remove_attachments: list[str | int] = Field(default_factory=list, description="Attachments to take off: file names, or indexes from outlook_get_event (1 = first). A name of digits only is read as an index.")
 
     @field_validator("remove_attachments", mode="before")
@@ -1051,9 +1099,15 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
     """Change an event (the fields given; the rest stay, and `start` alone
     moves the event at its length). An occurrence's id
     changes that occurrence only (Windows); the series' id, the part before the
-    "@", changes every one (give `start` and `end` on the date outlook_get_event
-    gives for the series: only the time of day changes, and the occurrences then
-    have new ids).
+    "@", changes every one, past ones too (give `start` and `end` on the date
+    outlook_get_event gives for the series: only the time of day changes, and the
+    occurrences then have new ids).
+    `recurrence` changes when a series ends ("extend it to June": `until`) or
+    its days ("every two weeks", "on Tuesdays"); `start` may then be on another
+    date, the new first one. To keep the past ones as they were, end the series
+    with `until` and create a new one from the next day. `not_kept` in the
+    result lists moved, changed or deleted dates that are no longer so, and what
+    they had: tell the user.
     For a meeting already sent, the change is saved but attendees hear of it
     only after outlook_send_meeting. On a meeting you were invited to, only
     your own copy's categories, reminder_minutes, show_as and private can
@@ -1071,7 +1125,10 @@ def update_event(p: UpdateEvent) -> dict[str, Any]:
 def send_meeting(p: EventId) -> dict[str, Any]:
     """Send a meeting's invitations, or its update after outlook_update_event.
     Windows only. Needs sending to be allowed (OUTLOOK_MCP_ALLOW_SEND=1). Attendees taken
-    off since the last send get a cancellation (`told_removed`). The result's
+    off since the last send get a cancellation (`told_removed`). After a
+    new pattern or time of a series with outside addresses, its moved and changed
+    dates are sent one by one as well (`changed_dates_sent`), as those people
+    would lose them. The result's
     `reach` counts the people and rooms, gives each group with its number of
     members, and lists the outside addresses."""
     if be.backend().platform != "macos":  # which can't, allowed or not, and says so
@@ -1209,9 +1266,6 @@ def get_free_busy(p: FreeBusy) -> dict[str, Any]:
     if _longer(start, end, 42):
         raise OutlookError("Ask for at most six weeks at a time.")
     return be.backend().get_free_busy(p.people, start, end, p.interval_minutes)
-
-
-Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
 class FindTime(Params):

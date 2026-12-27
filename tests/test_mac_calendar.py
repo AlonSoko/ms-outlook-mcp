@@ -397,6 +397,15 @@ def test_mac_says_that_it_sends_no_meetings_rather_than_ask_for_the_setting(monk
             tools.TOOLS[name].run(tools.TOOLS[name].params(id="1"))
 
 
+@mac_only
+def test_mac_changes_no_pattern_and_says_so():
+    from ms_outlook_mcp.tools import UpdateEvent
+    b = backend()
+    b._event, b._invited = lambda id: None, lambda ev: False
+    with pytest.raises(OutlookError, match="can't be changed on the Mac yet.*Nothing was changed"):
+        b.update_event(UpdateEvent(id="1", subject="x", recurrence={"until": "2027-06-30"}))
+
+
 # -- default folders ----------------------------------------------------------
 class Folder:
     def __init__(self, name, account=None):

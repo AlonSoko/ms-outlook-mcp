@@ -916,3 +916,92 @@ connected, so not tried in one):
   | An Inbox of 6 | 2,810 | 1,679 |
   | 62 folders | 7,912 | 4,890 |
   | outlook_describe without names | 24,509 | 11,139 (Mac: 9,871) |
+
+## Changing a series (Windows, 2026-12-27)
+
+- **Any property set on a `RecurrencePattern`, also to the value it has, makes
+  the next `Save` drop all of the series' moved, changed and deleted
+  occurrences.** A new `PatternEndDate` alone does too. The pattern itself
+  (`PidLidAppointmentRecur`) can't be written: `PropertyAccessor` answers
+  "Object does not support property", and only a `Table` reads it. So what each
+  changed occurrence has of its own is read first and given again after: five of
+  them took 0.08 s.
+- Setting the days or the interval moves the end: 8 Mondays became 9 with the
+  interval set to 1 again, and 7 with Tuesday. So the end is set last. A new
+  `StartTime` or `Duration` leaves it.
+- `Occurrences` set while the series has deleted occurrences adds one for each,
+  so 5 gives 6 places. The end is then set by its date.
+- `PatternStartDate` stays where it was when the days change, also where nothing
+  takes place: a "last Thursday" made on 4 January starts on 4 January, with its
+  first occurrence on the 28th. So the server sets it to the first of the days.
+- In a yearly "last Thursday of November" an `Interval` set after `MonthOfYear`
+  makes it January. In a yearly date it is the other way round (above).
+- `Instance` 5 is the last; `DayOfWeekMask` 62 is any weekday, 65 a weekend day,
+  127 any day. The 31st is the last day of a shorter month.
+- A single event given a pattern keeps its `EntryID`, also when it was sent.
+- **An occurrence moved past the day of another changed one is in `Exceptions`
+  twice:** as itself (`OriginalDate` with its time) and as `Deleted`
+  (`OriginalDate` at midnight), and so is that other one. To delete the first
+  "again" and then move it made it disappear. Moved back past a deleted one, that
+  one is no longer in `Exceptions`, though it is still off the calendar;
+  `GetOccurrence` for its time says so.
+- Outlook moves no occurrence on or past another ("Cannot save this item"). A
+  deleted one, or one that was moved away, does not count, so those go first.
+  Moving one past the end of the series is taken.
+- `StartTime`, `PatternStartDate` and the midnight of a deleted occurrence are by
+  the clock of the series' own time zone (`StartTimeZone`); `GetOccurrence`, a
+  changed occurrence's `OriginalDate` and everything else are local. For a series
+  made in New York, 17:00 as `StartTime` was midnight in Jerusalem.
+  `TimeZones.ConvertTime` turns one into the other; `TimeZones.Item` takes the
+  `ID` of a zone.
+- A series keeps the first day of the week it was made with, also with other days
+  or another interval; `RecurrenceType`, once set, takes the one of Outlook's
+  options. For every 2 weeks on Sunday and Monday it decides which Monday follows.
+  No property tells it. Tried with an imported `WKST=MO`.
+- An event that is never saved works out a pattern as well: with `Occurrences`
+  set, `PatternEndDate` is the last day, and the other way round.
+- On one occurrence `Categories` and `Sensitivity` can't be set ("The object does
+  not support this method").
+- An event may be longer than the time to the next occurrence: 3 days, each day.
+- One `Send` of the series brings an attendee's calendar in line, the moved and
+  changed occurrences included, also those they were never told of. For each
+  upcoming deleted occurrence Outlook sends a cancellation again; for past ones
+  it sends nothing.
+- **One occurrence set to cancelled and sent is off the calendar at once.**
+  `Delete` on it then opens a message box in Outlook, "You changed one of the
+  recurrences of this item, and this instance no longer exists", and the call
+  waits until it is closed.
+- **An attendee elsewhere gets an update of a series without its changed dates.**
+  Inside the organization the calendars were the same. To an Outlook.com mailbox
+  the update came as iCalendar with one `VEVENT`: the new end and `EXDATE` for the
+  deleted date, but no word of the one moved to another day, which stayed at its
+  usual time there. `Send` on that occurrence alone, after it, put it right.
+- **Outlook sends changed dates along with a series, but not after a new pattern.**
+  `Send` on the series also sends each date that is not as planned, as a mail of
+  its own and again with every sending, and an outside calendar then has it right.
+  But once the pattern of a series that was sent has changed, neither this `Send`
+  nor the next ones take them along. The first invitations of a series do, with a
+  new pattern too.
+- **Once a series with a new pattern is sent, its changed dates count as ones as
+  planned:** `RecurrenceState` of each is 2, not 3, also of those that are in
+  `Exceptions`. `Start` set to the value it has, then `Save`, makes it 3 again,
+  and the next `Send` of the series takes it along: someone added after the new
+  pattern had been sent got the series and both changed dates, at their times.
+- **`Save` and `Send` can fail and have done it.** When a moved date in that state
+  is sent by itself, every later `Send` of the series says "Member not found"
+  (-2147352573), and the mail goes out: the time the item was last sent changes
+  on the same object. The next `Save` with another pattern says so too. The
+  pattern is saved then, all changed dates are gone, and a second `Save` of the
+  same object works, so they can be put back. With its `Start` set anew before,
+  none of it happens. Setting it while the date is put back does not help.
+- **Sending dates out of `Exceptions` crashed Outlook** (0xc0000005 in
+  OUTLOOK.EXE 16.0.20326, both times it was tried): `Exceptions.Item(n).AppointmentItem`
+  with the pattern let go of, then `Send`, one date after the other. By
+  `GetOccurrence` with the time each has, on the series opened anew, it did not.
+- **`GetOccurrence` for a time with no occurrence** (deleted, moved away, not a day
+  of the pattern, past the end) is always the same error: -2147352567 as for most
+  of Outlook's errors, and within it (`excepinfo`) the code -2147467259. Others
+  have another one there: -2147221241 for an item that is not found.
+- Counting the changed dates of a series, each once, takes about 3 ms for each:
+  0.34 s for `outlook_get_event` on a series with 120 deleted dates.
+- 60 deleted dates of a daily series were put back in 2.7 s.

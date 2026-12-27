@@ -1955,6 +1955,8 @@ class MacBackend:
             return out
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
+        if p.recurrence:
+            raise OutlookError("How an event repeats can't be changed on the Mac yet; change it in Outlook. Nothing was changed.")
         self._own(p.id, ev)
         p = self._with_end(ev, p)
         cats = self._precheck(p)  # everything that can be refused, before the first change

@@ -173,6 +173,24 @@ def _days(first: dt.date, rule: dict[str, str]) -> Iterator[dt.date]:
         n += step
 
 
+def planned(first: dt.date, every: str, interval: int = 1, days=(), which: str | None = None, day_of_month: int | None = None,
+            month: int | None = None, week: str = "sun") -> Iterator[dt.date]:
+    """Every day of a pattern as the tools say it, from `first` on. `week`: the
+    day its weeks begin with, which matters to every 2 weeks on several days."""
+    rule = {"FREQ": {"day": "DAILY", "week": "WEEKLY", "month": "MONTHLY", "year": "YEARLY"}[every], "INTERVAL": str(interval)}
+    if every == "week":
+        rule["WKST"] = week[:2].upper()
+    if days:
+        rule["BYDAY"] = ",".join(d[:2].upper() for d in days)
+    if which:
+        rule["BYSETPOS"] = {"first": "1", "second": "2", "third": "3", "fourth": "4", "last": "-1"}[which]
+    if day_of_month:
+        rule["BYMONTHDAY"] = str(day_of_month)
+    if month:
+        rule["BYMONTH"] = str(month)
+    return _days(first, rule)
+
+
 # Of an occurrence's own lines, what says nothing of a change: Outlook writes them all for one that was only looked at.
 _NO_CHANGE = {"UID", "X-ENTOURAGE_UUID", "DTSTAMP", "LAST-MODIFIED", "CREATED", "SEQUENCE", "X-MICROSOFT-CDO-INSTTYPE", "RECURRENCE-ID", "RRULE",
               "EXDATE", "DTSTART", "DTEND", *(f"X-MICROSOFT-CDO-{x}" for x in ("APPT-SEQUENCE", "OWNERAPPTID", "REPLYTIME",

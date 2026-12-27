@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import itertools
 import re
 import threading
 import time
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Iterator
 
 from ..errors import OutlookError, reason, unexpected
-from . import CHANGED_ONES, DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, other_inbox, same_name, split_path, written
+from . import DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, other_inbox, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
 OL_FOLDER_CALENDAR = 9
@@ -71,7 +72,9 @@ IMPORTANCE = {0: "low", 1: "normal", 2: "high"}
 TASK_STATUS = {0: "not_started", 1: "in_progress", 2: "completed", 3: "waiting", 4: "deferred"}
 RESPONSES = {0: "none", 1: "organizer", 2: "tentative", 3: "accepted", 4: "declined", 5: "not_responded"}
 SHOW_AS = {0: "free", 1: "tentative", 2: "busy", 3: "out_of_office", 4: "working_elsewhere"}
+WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_MASK = {"sun": 1, "mon": 2, "tue": 4, "wed": 8, "thu": 16, "fri": 32, "sat": 64}
+WHICH = ("first", "second", "third", "fourth", "last")  # a pattern's Instance, from 1
 # PidLidFInvited: set once a meeting's invitations have gone out.
 PROP_FINVITED = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-000000000046}/8229000B"
 # Ours, on a meeting: who was taken off it since it was last sent, so that
@@ -80,6 +83,11 @@ PROP_REMOVED = "http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C00
 # Who was added since then, after the time of that sending: never invited, so
 # taking them off again tells them nothing.
 PROP_ADDED = PROP_REMOVED.replace("-removed", "-added")
+# "yes" on a series whose days, end or time changed since it was last sent, a new
+# end alone too (see _renew_changed).
+PROP_NEW_PATTERN = PROP_REMOVED.replace("-removed", "-new-pattern")
+MEMBER_NOT_FOUND = -2147352573  # what Outlook then says of a Save or Send that is done
+NOT_THERE = -2147467259  # Outlook's own code, within the error, when a series has no occurrence at that time
 # PidLidOwnerCriticalChange: when the organizer last sent the meeting.
 PROP_LAST_SENT = "http://schemas.microsoft.com/mapi/id/{6ED8DA90-450B-101B-98DA-00AA003F1305}/001A0040"
 ITEM_TYPES = {0: "mail", 1: "calendar", 2: "contacts", 3: "tasks", 4: "journal", 5: "notes", 6: "mail"}
@@ -163,6 +171,11 @@ def com_time(value):
     if value.tzinfo is not None:
         value = value.astimezone().replace(tzinfo=None)  # to local wall time
     return value.replace(tzinfo=dt.timezone.utc)
+
+
+def _day(value) -> dt.date:
+    """The date of one of Outlook's times."""
+    return dt.date(value.year, value.month, value.day)
 
 
 def _names(value) -> list[str]:
@@ -2630,9 +2643,7 @@ class WinBackend:
                 pass
             for i in range(1, rp.Exceptions.Count + 1):  # a moved occurrence
                 ex = rp.Exceptions.Item(i)
-                if iso(ex.OriginalDate)[:16] == when[:16]:
-                    if ex.Deleted:
-                        break
+                if not ex.Deleted and iso(ex.OriginalDate)[:16] == when[:16]:
                     return ex.AppointmentItem
             raise OutlookError(f"The series has no occurrence planned for {when} (it may have "
                                "been deleted). List the events again for current ids.")
@@ -2735,16 +2746,7 @@ class WinBackend:
         if out["categories"]:
             out["category_colors"] = self._category_colors(out["categories"])
         if a.IsRecurring:
-            rp = a.GetRecurrencePattern()
-            every, interval = self._how_often(rp)
-            out["recurrence"] = {
-                "every": every,
-                "interval": interval,
-                "from": iso(rp.PatternStartDate)[:10],
-                "until": None if rp.NoEndDate else iso(rp.PatternEndDate)[:10],
-                "count": None if rp.NoEndDate else rp.Occurrences,
-                "changed_occurrences": rp.Exceptions.Count,
-            }
+            out["recurrence"] = self._recurrence_of(a)
         if body != "none":
             out.update(cut(text, max_chars))
             if body == "html":
@@ -2794,34 +2796,276 @@ class WinBackend:
         if p.private is not None:
             a.Sensitivity = 2 if p.private else 0
 
+    def _clocks(self, a) -> tuple[Any, Any]:
+        """Two functions: from local time to the clock of the event's own time
+        zone, and back. A pattern has its days and its time by that clock,
+        everything else in Outlook is local: they differ for a series that was
+        made in another time zone."""
+        zones = self.app().TimeZones
+        here, own = zones.CurrentTimeZone, None if a.AllDayEvent else a.StartTimeZone
+        if own is None or own.ID == here.ID:
+            return (lambda x: x.replace(tzinfo=None),) * 2
+        own = zones.Item(own.ID)  # not the event's, see _afresh
+
+        def turn(one, other):
+            return lambda x: zones.ConvertTime(com_time(x.replace(tzinfo=None)), one, other).replace(tzinfo=None)
+        return turn(here, own), turn(own, here)
+
     @staticmethod
-    def _series_times(a, p) -> tuple[dt.datetime, int] | None:
-        """The new first start and length in minutes of a whole series, or None
-        when they stay as they are. Everything Outlook would refuse, or do
-        besides, is refused here, before anything changes."""
-        rp = a.GetRecurrencePattern()
-        day, clock = rp.PatternStartDate, rp.StartTime
-        first, length = dt.datetime(day.year, day.month, day.day, clock.hour, clock.minute), int(rp.Duration)
+    def _series_times(a, rp, p, was: dt.date, moves: bool, there, here) -> tuple[dt.time, int] | None:
+        """The new time of day, by the series' own clock (_clocks), and length in
+        minutes of a whole series, or None when they stay as they are. Everything Outlook would refuse, or do
+        besides, is refused here, before anything changes. `moves`: a new
+        pattern comes with it, so it may start on another date."""
+        clock, length = rp.StartTime, int(rp.Duration)
+        first = dt.datetime(was.year, was.month, was.day, clock.hour, clock.minute)
         if p.all_day is not None and p.all_day != bool(a.AllDayEvent):
             raise OutlookError("Outlook doesn't let a program turn a whole series into all-day events or back; "
                                "nothing was changed. Delete the series and create it anew.")
-        start = com_time(p.start).replace(tzinfo=None) if p.start else first
-        if start.date() != first.date():
+        start = there(com_time(p.start)) if p.start else first
+        if start.date() != was and not moves:
             raise OutlookError(f"For a whole series only the time of day can change, so `start` keeps the date the series "
-                               f"starts on, {first:%Y-%m-%d}; nothing was changed. To move one occurrence, use its own id.")
-        end = com_time(p.end).replace(tzinfo=None) if p.end else start + dt.timedelta(minutes=length)
+                               f"starts on, {here(first):%Y-%m-%d}; nothing was changed. To move one occurrence, use its own id; for "
+                               "other days, or another first date, say in `recurrence` how it repeats.")
+        end = there(com_time(p.end)) if p.end else start + dt.timedelta(minutes=length)
         minutes = int((end - start).total_seconds() // 60)
-        if not 0 < minutes <= max(1440, length):
+        if minutes != length and not 0 < minutes <= max(1440, length):  # one without a length keeps none
             raise OutlookError(f"`end` must be after `start` and within a day of it. The series starts "
-                               f"{start:%Y-%m-%dT%H:%M}; nothing was changed.")
-        if (start, minutes) == (first, length):
+                               f"{here(start):%Y-%m-%dT%H:%M}; nothing was changed.")
+        if (start.time(), minutes) == (first.time(), length):
             return None
         if a.AllDayEvent:
             raise OutlookError("This is a series of all-day events: its time can't be changed; nothing was changed.")
-        changed = rp.Exceptions.Count
-        if changed and not p.reset_changed_occurrences:
-            raise OutlookError(CHANGED_ONES.format(changed))
-        return start, minutes
+        return start.time(), minutes
+
+    def _series_change(self, a, p) -> dict[str, Any] | None:
+        """What changes in a series' pattern, or None if nothing does. All
+        that can be refused is refused here, before anything changes."""
+        from ..recurrence import planned
+        rp, r = a.GetRecurrencePattern(), p.recurrence
+        there, here = self._clocks(a)
+        now, was = self._rhythm(rp), _day(rp.PatternStartDate)
+        rhythm, first = None, was
+        asked = there(com_time(p.start)).date() if p.start else was
+        moves = bool(r and r.new_days and asked != was)
+        begins = next(planned(was, **now)) if r else None  # a pattern may start on a day it doesn't have
+        if r and r.new_days:
+            rhythm = self._new_rhythm(r, asked if p.start else begins, now, moves)
+            first = next(planned(asked, **{**rhythm, "interval": 1}))
+            if first == was and rhythm == now:  # the pattern it has, said again
+                rhythm = None
+        times = self._series_times(a, rp, p, was, moves, there, here)
+        ends = None if rp.NoEndDate else _day(rp.PatternEndDate)
+        end = None
+        if r and (r.count or r.until or r.no_end):
+            begins = first if rhythm else begins
+            if r.until and r.until < begins:
+                raise OutlookError(f"`until` is before the series' first day, {begins}; nothing was changed. outlook_delete_event "
+                                   "removes a whole series, and outlook_cancel_meeting one whose invitations were sent.")
+            same = ends is None if r.no_end else ends is not None and (r.until == ends or r.count == rp.Occurrences)
+            if rhythm or not same:
+                end = {"count": r.count, "until": r.until}
+        elif rhythm and ends:
+            raise OutlookError(f"The series ends on {ends}, after {rp.Occurrences} times. With other days, say where it ends "
+                               "now: `until`, `count` or `no_end` in `recurrence`. Nothing was changed.")
+        elif rhythm:
+            end = {"count": None, "until": None}
+        if not (rhythm or times or end):
+            return None
+        kept, faults = [], []
+        clock = dt.time(rp.StartTime.hour, rp.StartTime.minute)
+        if rp.Exceptions.Count:
+            changed, last = self._changed_ones(a, rp, there), ends
+            changed += self._hidden_deleted(rp, now, was, ends, changed, lambda d: here(dt.datetime.combine(d, clock)))
+            pattern, far = dict(rhythm or now), max((d for one in changed for d in (one["day"], one["to"])), default=first)
+            beyond = end and ends and far > ends and not (end["until"] and end["until"] <= ends)  # moved past the end, which is further on now
+            if rhythm:
+                pattern["week"] = self._week_start()
+            elif beyond or end and end["count"]:  # its days are looked at, so they have to be known
+                pattern["week"] = self._week_start_of(rp, now, was, ends, {one["day"] for one in changed}, lambda d: here(dt.datetime.combine(d, clock)))
+            if end:
+                if end["count"]:  # Outlook would add one for each that was deleted
+                    end["until"] = next(itertools.islice(planned(first, **pattern), end["count"] - 1, None), None)
+                    if end["until"] is None:
+                        raise OutlookError(f"The calendar ends before that pattern has come {end['count']} times; nothing was changed.")
+                last = end["until"]
+            kept = [one for one in changed if last is None or min(one["day"], one["to"]) <= last]
+            on: set[dt.date] = set()
+            if (rhythm or beyond) and kept:  # the days of the new pattern, as far as the changed ones go
+                on = set(itertools.takewhile(lambda d: d <= min(far, last or far), planned(first, **pattern)))
+            others = on - {one["day"] for one in kept}  # those that were changed too made room before
+            for one in kept:
+                if one.get("gone"):  # it can't be read, which is said already
+                    continue
+                low, high = sorted((one["day"], one["to"]))
+                if last and one["day"] > last:
+                    one["gone"], one["why"] = True, [f"it was moved to {one['to']}, but its own day is after the new end"]
+                elif rhythm and one["day"] not in on:  # a deleted one is off the calendar all the same
+                    one["gone"], one["why"] = True, [] if one["deleted"] else ["the new pattern has nothing on that day"]
+                elif any(low <= d <= high for d in others):
+                    one["gone"], one["why"] = True, [f"it was moved to {one['to']}, on or past another day of the new pattern"]
+            faults = [one for one in kept if one["why"]]
+            if faults and not p.reset_changed_occurrences:
+                today = dt.date.today()
+                faults.sort(key=lambda one: (one["day"] < today, one["day"]))
+                said = "; ".join(f"{one['day']} ({'deleted' if one['deleted'] else 'changed'}): {', '.join(one['why'])}" for one in faults[:10])
+                raise OutlookError(f"{len(faults)} occurrence(s) of this series were moved, changed or deleted and can't be kept as they are: "
+                                   f"{said}{'; and others' if len(faults) > 10 else ''}. Nothing was changed. If the user agrees, make the "
+                                   "call again with reset_changed_occurrences true: the others are kept.")
+        clock = times[0] if times else clock
+        return {"rhythm": rhythm, "first": first, "times": times, "end": end, "kept": kept,
+                "at": lambda day: here(dt.datetime.combine(day, clock))}
+
+    def _week_start(self) -> str:
+        """The first day of the week in Outlook's options, which a new pattern
+        takes. An event that is never saved tells it: from a Sunday on, how many
+        days are left in its week."""
+        a = self.app().CreateItem(1)
+        a.Start = com_time(dt.datetime(2027, 1, 10, 9))
+        rp = a.GetRecurrencePattern()
+        rp.RecurrenceType, rp.DayOfWeekMask, rp.Interval = 1, 127, 2
+        rp.PatternEndDate = com_time(dt.date(2027, 1, 16))
+        return WEEK[(WEEK.index("sun") + rp.Occurrences) % 7]
+
+    def _week_start_of(self, rp, now: dict[str, Any], was: dt.date, ends: dt.date | None, changed: set[dt.date], at) -> str:
+        """The first day of the week a series was made with, which it keeps.
+        Outlook doesn't tell it, only which days the series has."""
+        from ..recurrence import planned
+        if now["every"] != "week" or now["interval"] == 1 or len(now["days"]) == 1:
+            return "sun"  # any gives the same
+        own = self._week_start()
+        for week in (own, *(d for d in WEEK if d != own)):
+            days = itertools.takewhile(lambda d: ends is None or d <= ends, planned(was, **now, week=week))
+            days = (d for d in itertools.islice(days, len(changed) + 14) if d not in changed)
+            if all(self._has(rp, at(d)) for d in itertools.islice(days, 2 * len(now["days"]))):
+                return week
+        raise OutlookError("The days of this series could not be worked out, and its changed occurrences would be lost; "
+                           "nothing was changed. Change the series in Outlook.")
+
+    @staticmethod
+    def _has(rp, when: dt.datetime) -> bool:
+        """Whether a series has an occurrence that starts then. Any other error
+        than that it has none is raised: a busy Outlook deletes nothing."""
+        try:
+            rp.GetOccurrence(com_time(when))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            if (getattr(exc, "excepinfo", None) or [None])[-1] != NOT_THERE:
+                raise
+            return False
+
+    @staticmethod
+    def _exceptions(rp, there) -> list[tuple[dt.date, Any]]:
+        """The occurrences that were moved, changed or deleted, each once, with
+        the day it had. One that was moved past another changed one is in
+        Outlook's list twice: as deleted too."""
+        found = [(ex.Deleted, ex) for ex in map(rp.Exceptions.Item, range(1, rp.Exceptions.Count + 1))]
+        found = [(gone, _day(ex.OriginalDate) if gone else there(ex.OriginalDate).date(), ex) for gone, ex in found]
+        changed = {day for gone, day, _ in found if not gone}
+        return [(day, ex) for gone, day, ex in found if not (gone and day in changed)]
+
+    # What one occurrence may have of its own and can be given again, in this
+    # order: whole days change the times, and the minutes turn a reminder on.
+    OWN = ("AllDayEvent", "Start", "Duration", "Subject", "Location", "BusyStatus", "Importance", "ReminderMinutesBeforeStart", "ReminderSet")
+
+    def _changed_ones(self, a, rp, there) -> list[dict[str, Any]]:
+        """The occurrences that were moved, changed or deleted, with what each
+        has of its own: any change of the pattern makes Outlook drop them all.
+        `why` says what can't be given again, `answers` who answered for that
+        day in another way than for the series."""
+        def people(x):
+            return sorted((str(r.Name), r.Type) for r in x.Recipients)
+
+        def files(x):
+            return sorted(f["name"] for f in self._attachments(x, event=True))
+
+        def answers(x):
+            known = {2: "tentative", 3: "accepted", 4: "declined"}
+            return {(str(r.Name), known[r.MeetingResponseStatus]) for r in x.Recipients if r.MeetingResponseStatus in known}
+
+        out, series = [], {n: getattr(a, n) for n in self.OWN if n not in ("Start", "Duration")}
+        text, who, has, said = (a.Body or "").strip(), people(a), files(a), answers(a)
+        for day, ex in self._exceptions(rp, there):
+            one = {"day": day, "to": day, "deleted": bool(ex.Deleted), "own": {}, "why": [], "answers": []}
+            out.append(one)
+            if ex.Deleted:
+                continue
+            try:
+                o = ex.AppointmentItem
+                own = {n: getattr(o, n) for n in series if getattr(o, n) != series[n]}
+                if o.Start != ex.OriginalDate:
+                    own["Start"], own["Duration"], one["to"] = o.Start, o.Duration, there(o.Start).date()
+                elif int(o.Duration) != int(rp.Duration):
+                    own["Duration"] = o.Duration
+                if "ReminderMinutesBeforeStart" in own:  # these turn it on
+                    own["ReminderSet"] = o.ReminderSet
+                if (o.Body or "").strip() != text:
+                    own["Body"] = o.Body or ""
+                    one["why"].append("it has its own description, which would come back as plain text")
+                if files(o) != has:
+                    one["why"].append("it has its own attachments")
+                if people(o) != who:
+                    one["why"].append("it has its own attendees")
+                one["own"] = {n: own[n] for n in (*self.OWN, "Body") if n in own}
+                one["answers"] = [f"{name} {answer}" for name, answer in sorted(answers(o) - said)]
+            except Exception as exc:  # noqa: BLE001 - one that can't be read
+                one["gone"], one["why"] = True, [f"it can't be read ({reason(exc)})"]
+        return out
+
+    def _hidden_deleted(self, rp, now, was, ends, changed, at) -> list[dict[str, Any]]:
+        """The deleted occurrences that Outlook's list leaves out: one is gone
+        from it once another was moved back past it. They would be on the
+        calendar again, and in the way of the one that was moved."""
+        from ..recurrence import planned
+        known = {one["day"] for one in changed}
+        passed = [sorted((one["day"], one["to"])) for one in changed if one["day"] != one["to"]]
+        if not passed:
+            return []
+        out, far = [], min(filter(None, (max(high for _, high in passed), ends)))  # past the end there is none
+        unsure = {low + dt.timedelta(days=n) for low, high in passed for n in range((high - low).days + 1)} - known
+        week = self._week_start_of(rp, now, was, ends, known | unsure, at)
+        for day in itertools.takewhile(lambda d: d <= far, planned(was, **now, week=week)):
+            if day in unsure and not self._has(rp, at(day)):
+                out.append({"day": day, "to": day, "deleted": True, "own": {}, "why": [], "answers": []})
+        return out
+
+    def _keep(self, id: str, kept: list[dict[str, Any]], at) -> list[dict[str, Any]]:
+        """Move, change and delete again the occurrences that were, now that
+        the series has its new pattern; `at` gives the time of each day. Returns
+        those not as they were. Outlook moves none on or past another one, so
+        the deleted ones go first, and one that it refuses waits for the others."""
+        waiting = sorted((one for one in kept if not one.get("gone") and (one["deleted"] or one["own"])), key=lambda one: not one["deleted"])
+        while waiting:
+            refused = []
+            for one in waiting:
+                o = None
+                try:
+                    o = self._afresh(id).GetRecurrencePattern().GetOccurrence(com_time(at(one["day"])))
+                    if one["deleted"]:
+                        o.Delete()
+                    else:
+                        for name, value in one["own"].items():
+                            setattr(o, name, value)
+                        o.Save()
+                except Exception as exc:  # noqa: BLE001 - the others are still kept
+                    one["refused"] = f"Outlook did not take it ({reason(exc)})"
+                    refused.append(one)
+                del o
+            if len(refused) == len(waiting):
+                break
+            waiting = refused
+        else:
+            refused = []
+        left = []
+        for one in kept:
+            lost, own = one.get("gone") or one in refused, one["own"]
+            why = one["why"] + ([one["refused"]] if one in refused else [])
+            if why:
+                had = {"start": iso(own["Start"]) if "Start" in own else None, "minutes": own.get("Duration"),
+                       "subject": own.get("Subject"), "location": own.get("Location")} if lost else {}
+                left.append({"date": str(one["day"]), "was": "deleted" if one["deleted"] else "changed", "why": "; ".join(why),
+                             **({"had": had} if (had := {k: v for k, v in had.items() if v is not None}) else {})})
+        return left
 
     def _add_attendees(self, a, people, kind) -> None:
         from . import parse_recipient
@@ -2867,11 +3111,13 @@ class WinBackend:
             self._add_attendees(a, p.optional_attendees, 2)
             self._add_attendees(a, p.rooms, 3)
         if p.recurrence:
-            self._recur(a, p.recurrence, p.start)
+            self._recur(a, p.recurrence, p.start)  # local already, whatever offset was given
         self._add_files(a, p.attachments)  # a new item: nothing is saved if this fails
         a.Save()
         out = self._event_result(a, "Saved, NOT sent: outlook_send_meeting sends the invitations."
                                  if meeting else None, invited=meeting)
+        if p.recurrence:
+            out["recurrence"] = self._recurrence_of(a)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
             out["reminder_defaulted"] = True  # Outlook's own default, not the caller's
         return out
@@ -2883,24 +3129,106 @@ class WinBackend:
             return ("month", rp.Interval) if rp.Interval % 12 else (every, rp.Interval // 12)
         return every, rp.Interval
 
-    @staticmethod
-    def _recur(a, r, start) -> None:
+    @classmethod
+    def _rhythm(cls, rp) -> dict[str, Any]:
+        """Which days a series falls on, as the tools say it."""
+        every, interval = cls._how_often(rp)
+        out, kind = {"every": every, "interval": interval}, rp.RecurrenceType
+        if kind in (1, 3, 6):
+            out["days"] = [d for d in WEEK if rp.DayOfWeekMask & DAY_MASK[d]]
+        if kind in (3, 6):
+            out["which"] = WHICH[rp.Instance - 1]
+        if kind in (2, 5):
+            out["day_of_month"] = rp.DayOfMonth
+        if every == "year":
+            out["month"] = rp.MonthOfYear
+        return out
+
+    def _recurrence_of(self, a) -> dict[str, Any]:
         rp = a.GetRecurrencePattern()
-        rp.RecurrenceType = {"day": 0, "week": 1, "month": 2, "year": 5}[r.every]
-        if r.every == "week":
-            days = r.days or [("mon", "tue", "wed", "thu", "fri", "sat", "sun")[start.weekday()]]
-            rp.DayOfWeekMask = sum(DAY_MASK[d] for d in set(days))
-        if r.every == "month":
-            rp.DayOfMonth = start.day
-        if r.every == "year":
-            rp.DayOfMonth, rp.MonthOfYear = start.day, start.month
-        rp.Interval = r.interval * (12 if r.every == "year" else 1)  # Outlook counts years in months
-        if r.count:
-            rp.Occurrences = r.count
-        elif r.until:
-            rp.PatternEndDate = com_time(r.until)
-        else:
+        try:
+            changed = len(self._exceptions(rp, self._clocks(a)[0])) if rp.Exceptions.Count else 0
+        except Exception:  # noqa: BLE001 - by then the change is saved: only a count
+            changed = rp.Exceptions.Count
+        return {**self._rhythm(rp),
+                "from": iso(rp.PatternStartDate)[:10],
+                "until": None if rp.NoEndDate else iso(rp.PatternEndDate)[:10],
+                "count": None if rp.NoEndDate else rp.Occurrences,
+                "changed_occurrences": changed}
+
+    @staticmethod
+    def _new_rhythm(r, day: dt.date, now: dict[str, Any] | None = None, moves: bool = False) -> dict[str, Any]:
+        """The days asked for, for a series that starts on `day` or after it.
+        Without `every`, or with the one it has, the rest stays as `now`; but
+        `every` alone is every single one, and with `moves`, another first day,
+        it says the days anew."""
+        from ..tools import rhythm_fault
+        out = dict(now or {}) if r.every is None or now and r.every == now["every"] and not moves else {}
+        every = r.every or out["every"]
+        days, which = [d for d in WEEK if d in r.days] or out.get("days"), r.which or out.get("which")
+        fault = rhythm_fault(every, days, which)
+        if fault:
+            raise OutlookError(f"The series repeats every {every} now, and {fault}. Say it whole, with `every`; nothing was changed.")
+        new = {"every": every, "interval": r.interval or (1 if r.every else out["interval"])}
+        if every == "week":
+            new["days"] = days or [WEEK[day.weekday()]]
+        elif which:
+            new.update(days=days, which=which)
+        elif every != "day":
+            new["day_of_month"] = day.day if moves else out.get("day_of_month", day.day)
+        if every == "year":
+            new["month"] = day.month if moves else out.get("month", day.month)
+        return new
+
+    @classmethod
+    def _begins(cls, r, day: dt.date) -> tuple[dict[str, Any], dt.date]:
+        """A new series' days, and the first of them from `day` on."""
+        from ..recurrence import planned
+        rhythm = cls._new_rhythm(r, day)
+        first = next(planned(day, **{**rhythm, "interval": 1}))
+        if r.until and r.until < first:
+            raise OutlookError(f"The first day of that pattern is {first}, after `until`; nothing was changed.")
+        return rhythm, first
+
+    @staticmethod
+    def _set_rhythm(rp, every, interval, days=(), which=None, day_of_month=None, month=None) -> None:
+        # Outlook counts years in months. An interval set after the month of a
+        # "last Thursday of November" makes it January.
+        kind = {"day": 0, "week": 1, "month": 3 if which else 2, "year": 6 if which else 5}[every]
+        rp.RecurrenceType = kind
+        if which:
+            rp.Interval = interval * (12 if every == "year" else 1)
+            rp.Instance = WHICH.index(which) + 1
+        if days:
+            rp.DayOfWeekMask = sum(DAY_MASK[d] for d in days)
+        if day_of_month:
+            rp.DayOfMonth = day_of_month
+        if month:
+            rp.MonthOfYear = month
+        if not which:
+            rp.Interval = interval * (12 if every == "year" else 1)
+
+    @staticmethod
+    def _set_end(rp, count, until) -> None:
+        """`until` with a `count`: the day it has to come to."""
+        if count:
+            rp.Occurrences = count
+        if until and not (count and _day(rp.PatternEndDate) == until):
+            rp.PatternEndDate = com_time(until)
+        if not (count or until):
             rp.NoEndDate = True
+
+    @classmethod
+    def _recur(cls, a, r, start, begins=None) -> None:
+        """Make an event a series, from the first day of the pattern on. `start`
+        is local, without an offset: Params in tools makes every time so.
+        `begins`: what _begins said, if it was asked before."""
+        rhythm, first = begins or cls._begins(r, start.date())
+        rp = a.GetRecurrencePattern()
+        cls._set_rhythm(rp, **rhythm)
+        if first != start.date():  # Outlook would keep a first date on which nothing happens
+            rp.PatternStartDate = com_time(first)
+        cls._set_end(rp, r.count, r.until)
 
     @staticmethod
     def _add_files(a, paths: list[str]) -> None:
@@ -2942,10 +3270,18 @@ class WinBackend:
             a.Save()
             return self._event_result(a, INVITED_NOTE)
         self._own(p.id, a)  # yours (0, 1); anything else is refused
-        times = None
-        if (p.start or p.end or p.all_day is not None) and a.RecurrenceState == 1:  # a whole series
-            times = self._series_times(a, p)
-            p = p.model_copy(update={"start": None, "end": None, "all_day": None})
+        plan = None
+        if p.recurrence and a.RecurrenceState in (2, 3):
+            raise OutlookError("How it repeats belongs to the whole series, not to one occurrence; nothing was changed. "
+                               f"Use the series' id: {p.id.partition('@')[0]!r}.")
+        if p.recurrence and a.RecurrenceState == 0:  # an event that is to repeat from now on
+            if not p.recurrence.every:
+                raise OutlookError("This event doesn't repeat, so there is no pattern to change; nothing was changed. To make it "
+                                   "a series, say `every` in `recurrence`.")
+            begins = self._begins(p.recurrence, self._clocks(a)[0](com_time(p.start) if p.start else a.Start).date())
+        if (p.start or p.end or p.all_day is not None or p.recurrence) and a.RecurrenceState == 1:  # a whole series
+            plan = self._series_change(a, p)
+            p = p.model_copy(update={"start": None, "end": None, "all_day": None, "recurrence": None})
         elif p.all_day is None and any(t and t.time() != dt.time() for t in (p.start, p.end)) and a.AllDayEvent:
             raise OutlookError(DAYS_ONLY)
         # Everything that can be refused is checked before the first change:
@@ -2977,15 +3313,26 @@ class WinBackend:
         # Files first: adding is what can still fail (a file Outlook won't
         # take), and the files added so far are taken off again if it does.
         self._add_files(a, p.add_attachments)
+        # The first invitations take the changed dates along, with a new pattern too.
+        flag = plan and a.MeetingStatus == 1 and not self._never_sent(a)
         # From here on nothing is refused: the numbers and fields were checked
         # above, so only an unexpected Outlook error can stop what follows.
         for i in reversed(detach):  # from the end, so the others keep their place
             a.Attachments.Remove(i)
-        if times:  # the pattern holds a series' times: Outlook refuses them on the event itself
+        if plan:  # the pattern holds a series' times: Outlook refuses them on the event itself
             rp = a.GetRecurrencePattern()
-            rp.StartTime = com_time(times[0])
-            rp.Duration = times[1]
+            if plan["rhythm"]:
+                self._set_rhythm(rp, **plan["rhythm"])
+                rp.PatternStartDate = com_time(plan["first"])
+            if plan["times"]:
+                rp.StartTime = com_time(dt.datetime.combine(plan["first"], plan["times"][0]))
+                rp.Duration = plan["times"][1]
+            if plan["end"]:  # last: Outlook moves the end when the days change
+                self._set_end(rp, **plan["end"])
+            del rp
         self._apply_fields(a, p)
+        if p.recurrence:
+            self._recur(a, p.recurrence, self._clocks(a)[0](a.Start), begins)
         untold = []
         if sent:  # noted before anyone is taken off, so no one is without a note
             added, was = self._added(a), self._keys(a)
@@ -2999,18 +3346,49 @@ class WinBackend:
                 self._set_added(a, [*added, *(x for x in self._keys(a) if x not in was)])
         for i in gone:
             a.Recipients.Remove(i)
-        a.Save()
+        if flag:
+            a.PropertyAccessor.SetProperty(PROP_NEW_PATTERN, "yes")
+        try:
+            a.Save()
+        except Exception as exc:  # noqa: BLE001
+            if not plan or getattr(exc, "hresult", None) != MEMBER_NOT_FOUND:
+                raise
+            a.Save()  # see _renew_changed: it is saved, with the changed dates gone already
+        left = []
+        if plan and plan["kept"]:
+            del a  # see _afresh
+            left = self._keep(p.id, plan["kept"], plan["at"])
+            a = self._afresh(p.id)
         note = ("Saved, NOT sent: attendees see the change after outlook_send_meeting."
                 if a.MeetingStatus == 1 and a.Recipients.Count else None)
         if untold:
             note += (" It also tells " + ", ".join(x["name"] for x in untold) + " that the meeting is off for them; "
                      "sending it from Outlook's own window would not.")
-        if times:
+        if plan and plan["kept"] and note and self._was_sent(a):
+            again = sum(one["deleted"] and one["day"] >= dt.date.today() and not one.get("gone") for one in plan["kept"])
+            if again:
+                note += f" Outlook then also sends a cancellation, again, for each upcoming date that is deleted ({again})."
+        answers = [f"{who} {one['day']}" for one in plan["kept"] for who in one["answers"]] if plan else []
+        if answers:
+            note = " ".join(filter(None, [note, f"Answers given for one date alone are not kept: {', '.join(answers)}."]))
+        if plan and (plan["times"] or plan["rhythm"]) or p.recurrence:
             note = " ".join(filter(None, [note, "The occurrences have new ids: list the events again."]))
         out = self._event_result(a, note, invited=bool(adding))
+        if plan or p.recurrence:
+            out["recurrence"] = self._recurrence_of(a)
+        if left:
+            out["not_kept"] = left
         if detached:
             out["removed_attachments"] = detached
         return out
+
+    @staticmethod
+    def _new_pattern(a) -> bool:
+        """Whether a series got other days, another end or time since it was sent."""
+        try:
+            return a.PropertyAccessor.GetProperty(PROP_NEW_PATTERN) == "yes"
+        except Exception:  # noqa: BLE001 - not there
+            return False
 
     @staticmethod
     def _removed(a) -> list[str]:
@@ -3096,7 +3474,7 @@ class WinBackend:
             elif send:  # it would go to the others, as an update
                 raise OutlookError(f"Outlook no longer shows {x} in the meeting.")
         if send:
-            a.Send()  # only to those just taken off, as a cancellation
+            self._send(a)  # only to those just taken off, as a cancellation
         else:
             self._set_removed(a, who)
             a.Save()
@@ -3121,6 +3499,17 @@ class WinBackend:
             why += " They may be attendees again: check the meeting."
         return {"removed_not_told": who or removed, "removed_not_told_reason": why}
 
+    def _send(self, a) -> None:
+        """Send a meeting. For some series Outlook calls it an error, "Member not
+        found", and has sent it (see _renew_changed): it is one only if nothing
+        went out."""
+        series, before = a.RecurrenceState == 1, self._last_sent(a)
+        try:
+            a.Send()
+        except Exception as exc:  # noqa: BLE001
+            if not series or getattr(exc, "hresult", None) != MEMBER_NOT_FOUND or self._last_sent(a) == before:
+                raise
+
     def send_meeting(self, id: str) -> dict[str, Any]:
         a = self._own(id)
         if a.MeetingStatus != 1 or a.Recipients.Count == 0:
@@ -3135,19 +3524,74 @@ class WinBackend:
         except Exception:  # noqa: BLE001
             pass
         removed = self._removed(a)
-        a.Send()
+        # Unknown counts as outside: one mail too many rather than a date missed.
+        abroad = "reach" not in out or "outside_addresses" in out["reach"]
+        renew = a.RecurrenceState == 1 and self._new_pattern(a)
+        self._send(a)
+        del a  # see _afresh
+        if renew:
+            try:
+                out.update(self._renew_changed(id, abroad))
+            except Exception as exc:  # noqa: BLE001 - the series itself is sent: say what was not
+                if abroad:
+                    out["changed_dates_not_sent"] = [reason(exc)]
         if removed:
-            del a  # see _afresh
             out.update(self._tell_removed(id, removed))
         return out
+
+    def _renew_changed(self, id: str, send: bool) -> dict[str, Any]:
+        """Once a series with a new pattern or end was sent, Outlook takes its
+        moved and changed dates for ones as planned: it no longer sends them
+        along with the series, and when a moved one is sent by itself, every
+        later `Send` and the next `Save` of the series are errors, though done.
+        With their start set anew those to come are changed ones again, and go
+        along with every sending after this one, also to someone added later. `send`:
+        send each by itself now, as an outside calendar has them at their usual
+        time; in the same organization the update of the series brought them."""
+        a = self._afresh(id)
+        rp, there, upcoming, sent, failed, done = a.GetRecurrencePattern(), self._clocks(a)[0], [], [], [], True
+        for day, ex in self._exceptions(rp, there) if rp.Exceptions.Count else ():
+            if ex.Deleted:  # Outlook itself sends these cancellations
+                continue
+            try:
+                start = ex.AppointmentItem.Start
+                if max(start, ex.OriginalDate).replace(tzinfo=None) >= dt.datetime.now():
+                    upcoming.append((day, start))
+            except Exception as exc:  # noqa: BLE001 - the series is sent, and so are the others
+                failed.append(f"{day} ({reason(exc)})")
+            del ex
+        del a, rp
+        for day, start in upcoming:  # by its time: Outlook can crash on sending one from the list
+            o = None
+            try:
+                o = self._afresh(id).GetRecurrencePattern().GetOccurrence(start)
+                o.Start = o.Start
+                o.Save()
+            except Exception:  # noqa: BLE001 - it can still be sent
+                o, done = None, False
+            try:
+                if send:
+                    (o or self._afresh(id).GetRecurrencePattern().GetOccurrence(start)).Send()
+                    sent.append(str(day))
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"{day} ({reason(exc)})")
+            o = None
+        if done and not failed:  # else the next send tries them all again
+            try:
+                a = self._afresh(id)
+                a.PropertyAccessor.SetProperty(PROP_NEW_PATTERN, "")
+                a.Save()
+            except Exception:  # noqa: BLE001 - as said
+                pass
+        return {**({"changed_dates_sent": sent} if sent else {}), **({"changed_dates_not_sent": failed} if failed and send else {})}
 
     def cancel_meeting(self, id: str, message: str) -> dict[str, Any]:
         a = self._own(id)
         if a.MeetingStatus != 1 or a.Recipients.Count == 0:
             raise OutlookError("That event has no attendees: delete it with outlook_delete_event.")
+        one = a.RecurrenceState in (2, 3)
+        where = "Only this occurrence is gone: it does not go to Deleted Items and can't be brought back from here." if one else "The event is in Deleted Items."
         if self._never_sent(a):  # Outlook would send even so, and they'd wonder
-            where = ("Only this occurrence is gone: it does not go to Deleted Items and can't be brought back from here."
-                     if a.RecurrenceState in (2, 3) else "The event is in Deleted Items.")
             out = {"cancelled": True, "subject": a.Subject, "start": iso(a.Start), "told": [],
                    "note": "Its invitations were never sent, so no one was told. " + where}
             a.Delete()
@@ -3161,8 +3605,11 @@ class WinBackend:
         a.MeetingStatus = 5  # olMeetingCanceled
         if message:
             a.Body = message
-        a.Send()
-        a.Delete()
+        self._send(a)
+        if one:  # it is off the calendar; deleting it too opens a message box that waits for someone
+            out["note"] = where
+        else:
+            a.Delete()
         return out
 
     def _deleted_event(self, id: str):

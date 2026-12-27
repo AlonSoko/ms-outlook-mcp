@@ -131,76 +131,6 @@ def test_times_are_right_after_the_clocks_go_back(jerusalem):
                     ("2027-11-20T09:00", "2027-11-20T10:00", "out_of_office")]
 
 
-class Pattern:
-    PatternStartDate = D(2027, 5, 3, tzinfo=UTC)
-
-    def __init__(self, changed=0, start=dt.time(9), minutes=30):
-        self.StartTime, self.Duration = D.combine(dt.date(1899, 12, 30), start, UTC), minutes
-        self.Exceptions = type("Exceptions", (), {"Count": changed})()
-
-
-class Series:
-    """The whole series: Outlook refuses Start, End and AllDayEvent on it."""
-
-    MeetingStatus, RecurrenceState, AllDayEvent = 0, 1, False
-
-    def __init__(self, pattern):
-        self.__dict__.update(rp=pattern, set={}, saved=False)
-        self.__dict__["Recipients"] = self.__dict__["Attachments"] = type("None_", (), {"Count": 0})()
-
-    def GetRecurrencePattern(self):
-        return self.rp
-
-    def __setattr__(self, name, value):
-        assert name not in ("Start", "End", "AllDayEvent"), "The object does not support this method."
-        self.set[name] = value
-
-    def Save(self):
-        self.__dict__["saved"] = True
-
-
-def update_series(series, **fields):
-    b = object.__new__(WinBackend)
-    b._appointment = lambda id: series
-    b._event_result = lambda a, note=None, invited=False: {"note": note}
-    return b.update_event(UpdateEvent(id="1", **fields))
-
-
-def test_a_whole_series_gets_its_new_time_in_the_pattern():
-    s = Series(Pattern())
-    out = update_series(s, subject="x", start="2027-05-03T10:30", end="2027-05-03T11:15")
-    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(10, 30), 45)
-    assert s.set == {"Subject": "x"} and s.saved and "new ids" in out["note"]
-    s = Series(Pattern())
-    update_series(s, start="2027-05-03T23:45")  # the length stays, past midnight too
-    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(23, 45), 30)
-    s = Series(Pattern())
-    update_series(s, end="2027-05-03T10:00")
-    assert (s.rp.StartTime.time(), s.rp.Duration) == (dt.time(9), 60)
-
-
-@pytest.mark.parametrize("fields, pattern, words", [
-    ({"start": "2027-05-17T10:00"}, Pattern(), "2027-05-03"),
-    ({"end": "2027-05-03T08:00"}, Pattern(), "after `start`"),
-    ({"end": "2027-05-17T10:00"}, Pattern(), "within a day"),
-    ({"all_day": True}, Pattern(), "all-day"),
-    ({"start": "2027-05-03T10:00"}, Pattern(changed=2), "2 occurrence.*reset_changed_occurrences"),
-])
-def test_a_series_is_left_alone_when_its_new_time_cant_be_set(fields, pattern, words):
-    s = Series(pattern)
-    with pytest.raises(OutlookError, match=words):
-        update_series(s, subject="x", **fields)
-    assert not s.saved and not s.set and (pattern.StartTime.time(), pattern.Duration) == (dt.time(9), 30)
-
-
-def test_the_same_time_again_does_not_touch_changed_occurrences():
-    s = Series(Pattern(changed=2))
-    update_series(s, subject="x", start="2027-05-03T09:00", end="2027-05-03T09:30", all_day=False)
-    assert s.set == {"Subject": "x"} and s.saved
-    update_series(s, start="2027-05-03T10:00", reset_changed_occurrences=True)
-    assert s.rp.StartTime.time() == dt.time(10)
-
-
 class Outlook:
     """One sent meeting. Outlook keeps one copy of an event while anything
     refers to it. Send tells those taken off since the last save, and only
@@ -371,7 +301,7 @@ def test_a_meeting_never_sent_is_cancelled_without_telling_anyone(monkeypatch):
         box.props.update(unsure)
         box.answers = {"ben": 3} if unsure.get(PROP_FINVITED) is False else {}  # said to be unsent, but accepted
         out = b.cancel_meeting("1", "")
-        assert out["told"] == ["ben"] and "note" not in out and len(box.sent) == 1
+        assert out["told"] == ["ben"] and "never sent" not in out["note"] and len(box.sent) == 1
 
 
 @pytest.mark.parametrize("given, refused", [({"start": "2027-05-03T10:00", "end": "2027-05-03T11:00"}, True), ({"end": "2027-05-04T11:00"}, True),
@@ -431,32 +361,6 @@ def test_find_time_asks_from_the_quarter_hour_and_times_may_have_a_zone(monkeypa
         assert s.tzinfo is None and s == D(2027, 5, 3, 10, tzinfo=UTC).astimezone().replace(tzinfo=None) and e - s == dt.timedelta(hours=2)
     finally:
         be.worker().stop()
-
-
-@pytest.mark.parametrize("given, expected", [
-    ({"every": "year", "interval": 2}, {"RecurrenceType": 5, "Interval": 24, "DayOfMonth": 3, "MonthOfYear": 5, "NoEndDate": True}),
-    ({"every": "year"}, {"RecurrenceType": 5, "Interval": 12, "DayOfMonth": 3, "MonthOfYear": 5, "NoEndDate": True}),
-    ({"every": "week", "days": ["mon", "fri"], "interval": 2, "count": 4}, {"RecurrenceType": 1, "DayOfWeekMask": 34, "Interval": 2, "Occurrences": 4}),
-    ({"every": "week", "days": ["mon", "mon"]}, {"RecurrenceType": 1, "DayOfWeekMask": 2, "Interval": 1, "NoEndDate": True}),
-    ({"every": "day", "interval": 3}, {"RecurrenceType": 0, "Interval": 3, "NoEndDate": True}),
-])
-def test_a_series_repeats_as_asked(given, expected):
-    from ms_outlook_mcp.tools import Recurrence
-    pattern = type("P", (), {})()
-    WinBackend._recur(type("A", (), {"GetRecurrencePattern": lambda s: pattern})(), Recurrence(**given), D(2027, 5, 3, 9))
-    assert vars(pattern) == expected
-
-
-@pytest.mark.parametrize("given, words", [
-    ({"every": "day", "days": ["mon"]}, "every \"week\" only"),
-    ({"every": "month", "days": ["mon"]}, "every \"week\" only"),
-    ({"every": "week", "count": 3, "until": "2027-06-01"}, "not both"),
-])
-def test_repeats_outlook_would_drop_are_refused(given, words):
-    from pydantic import ValidationError
-    from ms_outlook_mcp.tools import Recurrence
-    with pytest.raises(ValidationError, match=words):
-        Recurrence(**given)
 
 
 @pytest.mark.parametrize("kind, interval, expected", [(5, 12, ("year", 1)), (6, 24, ("year", 2)), (5, 18, ("month", 18)), (2, 24, ("month", 24)), (1, 2, ("week", 2))])
