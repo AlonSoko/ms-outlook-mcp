@@ -78,6 +78,7 @@ def b(monkeypatch):
     back.app = lambda: app
     back.box = app
     back._account = lambda name: One(name=name or "Me")
+    back._accounts = lambda: [("exchange", One(name="Me"))]
     back._at = lambda acct, folder: folder.values["path"]
     back.book = One(path="Me/Contacts", account=One(name="Me"))
     back.book.__dict__["contacts"] = app.contacts
@@ -123,6 +124,93 @@ def test_no_one_or_more_than_one(b):
         b.box.resolve_names = answer
         with pytest.raises(OutlookError, match="matches no one"):
             b.get_person("dana")
+
+
+# -- a colleague, with a personal mailbox as the default account ------------
+
+
+@pytest.fixture
+def two(b):
+    """The account Me, which knows no one, and Work, which knows Chen."""
+    me, work = One(name="Me", email_address="me@example.com"), One(name="Work", email_address="ben@example.org")
+    b.lookups = []
+
+    def resolve(acct, for_name):
+        b.lookups.append((acct.values["name"], for_name))
+        return [{k.name: "Chen Wei", k.address: "chen@example.org"}] if acct is work and for_name.startswith("Chen") else []
+    b.box.resolve_names = resolve
+    b.box.expand = lambda r, exchange_account: []
+    b._account = lambda name: {None: me, "Me": me, "Work": work}[name]
+    b._accounts = lambda: [("exchange", me), ("exchange", work)]
+    b._book = lambda path=None, acct=None: None
+    b._kind = lambda r: "person"
+    return b
+
+
+def test_a_colleague_is_found_through_the_other_account(two, monkeypatch):
+    monkeypatch.setattr(T.be, "backend", lambda: two)
+    out = T.find_people(T.FindPeople(query="Chen"))
+    assert [x["email"] for x in out["people"]] == ["chen@example.org"] and out["account"] == "Work" and "account 'Work' does: give it as `account`" in out["note"]
+    out = T.resolve_recipient(T.ResolveRecipient(query="Chen"))
+    assert out["resolved"] and out["recipient"]["email"] == "chen@example.org" and out["account"] == "Work" and "'Work' does" in out["account_note"]
+    assert two.get_person("Chen")["email"] == "chen@example.org"
+    two.lookups.clear()
+    out = T.find_people(T.FindPeople(query="Chen", account="Me"))  # named, so only that one is asked
+    assert out["count"] == 0 and "No match" in out["note"] and "other_account" not in out and two.lookups == [("Me", "Chen")]
+    with pytest.raises(OutlookError, match="matches no one"):
+        two.get_person("Chen", "Me")
+    out = T.find_people(T.FindPeople(query="Chen", account="Work"))
+    assert out["count"] == 1 and "note" not in out
+    out = T.find_people(T.FindPeople(query="Zoe"))  # no account knows them: the answer is the default one's
+    assert out["account"] == "Me" and out["count"] == 0 and two.lookups[-2:] == [("Me", "Zoe"), ("Work", "Zoe")]
+    assert "account_note" not in T.resolve_recipient(T.ResolveRecipient(query="Zoe"))
+
+
+def test_a_draft_says_which_account_knows_a_name(two):
+    two._writes_from = lambda msg: two._account(None)
+    out = two._known_elsewhere(None, ["Chen", "Zoe"])
+    assert "'Chen' is Chen Wei <chen@example.org> in the account 'Work'. To write" in out["unresolved_note"] and "Zoe" not in out["unresolved_note"]
+    assert two._known_elsewhere(None, ["Zoe"]) == {} and "first 5" not in out["unresolved_note"]
+    assert "Only the first 5 names" in two._known_elsewhere(None, ["Chen"] * 6)["unresolved_note"]
+    two.lookups.clear()
+    two._known_elsewhere(None, [f"Zoe {i}" for i in range(30)])
+    assert len(two.lookups) == 10  # five names, in each account
+
+    class CommandError(Exception):
+        errornumber = -1728
+
+    def fails(acct, text):
+        raise CommandError
+    two._resolve = fails
+    assert two._known_elsewhere(None, ["Chen"]) == {}
+    CommandError.errornumber = -1712  # Outlook does not answer
+    with pytest.raises(CommandError):
+        two._known_elsewhere(None, ["Chen"])
+
+
+def test_a_name_that_the_drafts_account_knows_twice_is_not_looked_for_elsewhere(two):
+    two._writes_from = lambda msg: two._account(None)
+    two.box.resolve_names = lambda acct, for_name: [{k.name: f"{for_name} {n}", k.address: f"{n}@example.com"} for n in ((1, 2) if acct.values["name"] == "Me" else (3,))]
+    assert two._resolve(two._account("Work"), "Dana")[1] == "3@example.com"
+    assert two._known_elsewhere(None, ["Dana"]) == {}  # one of the two here is meant
+
+
+def test_a_group_is_opened_in_the_account_that_knows_it(two):
+    two._kind = lambda r: "group"
+    two.box.expand = lambda r, exchange_account: [{k.name: exchange_account.values["name"], k.address: "x@example.org"}]
+    assert two.get_person("Chen")["members"][0]["name"] == "Work"
+
+
+def test_out_of_office_in_free_busy(two):
+    """Outlook's word for it, seen 2026-12-28, is "oof"."""
+    asked = []
+    states = ["free", "tentative", "busy", "free", "oof", "free", "out of office", "working elsewhere", "something new"]
+    raw = ["ben@example.org", None] + [x for s in states for x in (None, None, s)]
+    acct = NS(email_address=NS(get=lambda: "ben@example.org"), query_freebusy=lambda **how: asked.append(how["for_attendees"]) or raw)
+    two._accounts = lambda: [("exchange", acct)]
+    start = dt.datetime(2027, 1, 4, 9)
+    out = two.get_free_busy(["chen@example.org"], start, start + dt.timedelta(minutes=270), 30)
+    assert [b["status"] for b in out["people"][0]["busy"]] == ["tentative", "busy", "out_of_office", "out_of_office", "working_elsewhere", "unknown"] and asked == ["chen@example.org"]
 
 
 # -- contacts --------------------------------------------------------------

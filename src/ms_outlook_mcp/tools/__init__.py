@@ -655,6 +655,7 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
         return out
     made, failed = [], []
     notes: list[str] = []
+    elsewhere: list[tuple[int, str]] = []
     for d in drafts:
         params = CreateDraft(to=d["to"], cc=p.cc, subject=d["subject"], body=d["body"],
                              body_format=p.body_format, attachments=p.attachments + d["attachments"],
@@ -668,6 +669,8 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
             made.append({"row": d["row"], "id": r["id"], "to": r.get("to", d["to"]), "subject": d["subject"],
                          **({"unresolved": r["unresolved"]} if r.get("unresolved") else {})})
             notes += [n for n in r.get("notes", []) if n not in notes]  # such as "no signature was added"
+            if r.get("unresolved_note"):
+                elsewhere.append((d["row"], r["unresolved_note"]))
         except Exception as exc:  # noqa: BLE001 - one row's error, Outlook's own too; go on
             from ..errors import NOT_TRIED, item_error, no_answer
             failed.append({"row": d["row"], "error": item_error(exc)})
@@ -678,6 +681,9 @@ def create_drafts(p: CreateDrafts) -> dict[str, Any]:
     out["drafts"] = made
     if failed:
         out["failed"] = failed
+    if elsewhere:  # one tells it: the rest say the same of others
+        out["unresolved_note"] = f"Row {elsewhere[0][0]}: {elsewhere[0][1]}" + (
+            " Another account knows names in these rows too: " + ", ".join(str(row) for row, _ in elsewhere[1:]) + "." if elsewhere[1:] else "")
     if notes:
         out["notes"] = notes
     out["note"] = "Saved in Drafts, NOT sent."
@@ -1460,8 +1466,8 @@ def list_rooms(p: ListRooms) -> dict[str, Any]:
 
 # -- people ------------------------------------------------------------------------
 
-ACCOUNT_DOC = ("Mac: which account's directory and contacts to use (name or address); the "
-               "default account if left out. Windows uses the profile's address book.")
+ACCOUNT_DOC = ("Mac: which account's directory and contacts to use (name or address); if left out, the "
+               "default account's, then the others' when it has no match. Windows uses the profile's address book.")
 
 
 class FindPeople(Params):
@@ -1473,6 +1479,9 @@ class FindPeople(Params):
         "20 s, names first, then addresses if no name matched); \"auto\" does \"start\", then \"anywhere\" if no one's name or address starts with the query. Smaller books, "
         "your contacts and the recent recipients always match any part."))
     account: str | None = Field(None, description=ACCOUNT_DOC)
+
+
+OTHER_ACCOUNT_NOTE = "The default account knows no one by this, the account {!r} does: give it as `account` to write from it."
 
 
 def _not_found_note(out: dict[str, Any], query: str) -> str:
@@ -1501,6 +1510,8 @@ def find_people(p: FindPeople) -> dict[str, Any]:
     out = be.backend().find_people(p.query, p.limit, p.account, p.match)
     if not out.get("count"):
         out["note"] = _not_found_note(out, p.query)
+    elif out.get("other_account"):
+        out["note"] = OTHER_ACCOUNT_NOTE.format(out["other_account"])
     return out
 
 
@@ -1526,6 +1537,8 @@ def resolve_recipient(p: ResolveRecipient) -> dict[str, Any]:
     out = be.backend().find_people(p.query, limit, p.account, "auto")
     people = out.get("people") or []
     base = {"query": p.query, "searched": out.get("searched") or []}
+    if out.get("other_account"):
+        base |= {"account": out["other_account"], "account_note": OTHER_ACCOUNT_NOTE.format(out["other_account"])}
     if not people:
         return {**base, "resolved": False, "note": _not_found_note(out, p.query)}
     fits = {id(x): be.how_well(p.query, x) for x in people}

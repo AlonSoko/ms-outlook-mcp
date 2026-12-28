@@ -3078,10 +3078,31 @@ class WinBackend:
             r = a.Recipients.Add(parse_recipient(text)[1])
             r.Type = kind
 
+    @staticmethod
+    def _places_once(a) -> None:
+        """For a meeting with a room, before it is saved. Outlook adds the rooms to
+        the location when a recipient is resolved, any of them, also those it says
+        already: so all are resolved here, and then each room is kept once."""
+        everyone = list(a.Recipients)
+        if not any(r.Type == 3 for r in everyone):
+            return
+        for r in everyone:
+            r.Resolved or r.Resolve()
+        rooms, said, kept = {r.Name.casefold() for r in everyone if r.Type == 3}, str(a.Location or "").split(";"), []
+        for place in said:
+            name = place.strip().casefold()
+            if name not in rooms or name not in (x.strip().casefold() for x in kept):
+                kept.append(place)
+        if len(kept) < len(said):
+            a.Location = ";".join(kept)
+
     def _event_result(self, a, note: str | None = None, invited: bool = False) -> dict[str, Any]:
         """`invited`: this call invited people, so their groups are counted and
         outside addresses get a note; otherwise only what each attendee is."""
+        place = a.Location
         unresolved = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
+        if a.Location != place:  # trying a name adds the rooms again (see _places_once), and the next save would keep them
+            a.Location = place
         out = self._event_row(a)
         out["calendar"] = path_of(self._event_folder(a))
         from . import OUTSIDE_NOTE
@@ -3115,6 +3136,8 @@ class WinBackend:
             self._add_attendees(a, p.attendees, 1)
             self._add_attendees(a, p.optional_attendees, 2)
             self._add_attendees(a, p.rooms, 3)
+        if p.rooms:
+            self._places_once(a)
         if p.recurrence:
             self._recur(a, p.recurrence, p.start)  # local already, whatever offset was given
         self._add_files(a, p.attachments)  # a new item: nothing is saved if this fails
@@ -3351,6 +3374,8 @@ class WinBackend:
                 self._set_added(a, [*added, *(x for x in self._keys(a) if x not in was)])
         for i in gone:
             a.Recipients.Remove(i)
+        if adding or gone or p.location:
+            self._places_once(a)
         if flag:
             a.PropertyAccessor.SetProperty(PROP_NEW_PATTERN, "yes")
         try:
@@ -3519,6 +3544,7 @@ class WinBackend:
         a = self._own(id)
         if a.MeetingStatus != 1 or a.Recipients.Count == 0:
             raise OutlookError("That event has no attendees, so there is nothing to send.")
+        self._places_once(a)
         bad = [r.Name for r in a.Recipients if not r.Resolved and not r.Resolve()]
         if bad:
             raise OutlookError("Outlook cannot resolve " + ", ".join(repr(b) for b in bad) + "; nothing was sent.")

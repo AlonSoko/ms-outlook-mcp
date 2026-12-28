@@ -70,6 +70,41 @@ def iso(value: Any) -> str | None:
     return None
 
 
+# No time zone's midnight is further than this from ours.
+ZONES = dt.timedelta(hours=26)
+
+
+def whole_days(start, end, all_day, zone) -> tuple:
+    """The times of an event, an all-day one's as midnights of its days. Once
+    such an event was on an Exchange server it is kept in UTC: its days then
+    start at 02:00 here, or at 19:00 on the day before."""
+    import appscript
+    offset = zone.get(appscript.k.offset) if isinstance(zone, dict) else None
+    if all_day is not True or not isinstance(offset, int):
+        return start, end
+
+    def midnight(t):
+        if not isinstance(t, dt.datetime) or t.time() == dt.time():
+            return t
+        try:
+            there = t.astimezone(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(seconds=offset)
+            near = dt.datetime.combine(there + dt.timedelta(hours=12), dt.time())
+        except (ValueError, OverflowError, OSError):  # a time no computer has
+            return t
+        # An hour off: Outlook gives one offset, also when the clocks change on the way.
+        return near if abs(there - near) <= dt.timedelta(hours=1) else t
+    return midnight(start), midnight(end)
+
+
+def _times_of(ev, p=None) -> tuple:
+    """An event's start and end, from its properties `p` if they are read."""
+    import appscript
+    k = appscript.k
+    p = p if p is not None else _OneByOne(ev)
+    all_day = p.get(k.all_day_flag)
+    return whole_days(p.get(k.start_time), p.get(k.end_time), all_day, p.get(k.timezone) if all_day is True else None)
+
+
 def _flag(value) -> str | None:
     import appscript
     return "follow_up" if value == appscript.k.not_completed else "complete" if value in (appscript.k.completed, _flag_done()) else None
@@ -412,8 +447,9 @@ class MacBackend:
             raise OutlookError(f"{name!r} already stands for {self._folder_path(own)!r} in paths; choose another name. "
                                "Nothing was changed.")
 
-    NO_365 = ("Since October 2026 legacy Outlook for Mac no longer connects to an organization's Microsoft 365 mailboxes. If an "
-              "exchange account here is one, it shows only what was here before, and nothing new arrives or leaves. "
+    NO_365 = ("Since October 2026 Microsoft is turning off EWS, by which legacy Outlook for Mac reaches an organization's Microsoft 365 "
+              "mailboxes, and in April 2027 it is gone. Until then such an account works only where the organization's administrator "
+              "has EWS on; otherwise it shows only what was here before, and nothing new arrives or leaves. "
               "An account on an organization's own Exchange server works until October 2029.")
     # Microsoft's own mailboxes for people, all one service. With one at outlook.com it did still connect in December 2026.
     PERSONAL = re.compile(r"@(outlook|hotmail|live|msn|windowslive)\.(com|[a-z]{2}|com?\.[a-z]{2})$", re.IGNORECASE)
@@ -509,8 +545,9 @@ class MacBackend:
             return p[key] if isinstance(p.get(key), str) else None
         what, id = item.class_.get(), str(item.id.get())
         if what == k.calendar_event:
-            out = clean({"kind": "event", "id": id, "subject": text(k.subject), "start": iso(p.get(k.start_time)),
-                         "end": iso(p.get(k.end_time)), "all_day": bool(p.get(k.all_day_flag)), "location": text(k.location)})
+            start, end = _times_of(item, p)
+            out = clean({"kind": "event", "id": id, "subject": text(k.subject), "start": iso(start),
+                         "end": iso(end), "all_day": bool(p.get(k.all_day_flag)), "location": text(k.location)})
             if p.get(k.is_occurrence) is True:  # moved or changed by itself
                 return {**out, "recurring": True, "series_id": str(item.master.id.get()), "changed_occurrence": True}
             if p.get(k.is_recurring) is True:
@@ -833,8 +870,8 @@ class MacBackend:
         if p.get(k.is_meeting):
             try:
                 ev = m.meeting.get()
-                place = ev.location.get()
-                out["meeting"] = {"start": iso(ev.start_time.get()), "end": iso(ev.end_time.get()),
+                place, (start, end) = ev.location.get(), _times_of(ev)
+                out["meeting"] = {"start": iso(start), "end": iso(end),
                                   "location": place if isinstance(place, str) and place else None, "recurring": bool(ev.is_recurring.get())}
                 link = join_link(out["meeting"]["location"], markup=p.get(k.content))
                 if link:
@@ -1251,6 +1288,13 @@ class MacBackend:
         return {"path": path, "size": os.path.getsize(path), "format": fmt, **left}
 
     # -- writing mail -----------------------------------------------------
+    def _entries(self, acct, name: str) -> list:
+        """What an account's directory has for a name (EWS ResolveNames)."""
+        try:
+            return self.app().resolve_names(acct, for_name=name) or []
+        except Exception:  # noqa: BLE001 - not an Exchange account, or no directory
+            return []
+
     def _resolve(self, acct, text: str) -> tuple[str | None, str | None]:
         """(name, address) for a recipient; address None if Outlook cannot find one."""
         import appscript
@@ -1258,10 +1302,7 @@ class MacBackend:
         name, address = parse_recipient(text)
         if is_address(address):
             return name, address
-        try:  # a name: ask the directory (EWS ResolveNames)
-            found = self.app().resolve_names(acct, for_name=address)
-        except Exception:  # noqa: BLE001 - not an Exchange account, or no directory
-            found = []
+        found = self._entries(acct, address)
         if len(found) == 1:
             k = appscript.k
             return found[0].get(k.name) or address, found[0].get(k.address)
@@ -1321,18 +1362,57 @@ class MacBackend:
                 raise
             return {}
 
+    def _other_sender(self, msg) -> dict[str, str]:
+        """The `from` of a draft that the user gave another sender in Outlook,
+        such as a shared mailbox."""
+        from . import as_recipient, is_address
+        try:
+            p = self._address(msg.sender.get())
+            own = str(self._writes_from(msg).email_address.get()).casefold()
+        except Exception as exc:  # noqa: BLE001 - it has none, or no account
+            if no_answer(exc):
+                raise
+            return {}
+        email = (p or {}).get("email") or ""
+        return {"from": as_recipient(p.get("name"), email)} if is_address(email) and email.casefold() != own else {}
+
     def _summary(self, msg, unresolved: list[str]) -> dict[str, Any]:
         from . import as_recipient
 
         def shown(ref):
             return [as_recipient(p["name"], p["email"]) for p in self._people_in(ref)]
         out = {"id": str(msg.id.get()), "folder": self._folder_path(msg.folder.get()),
-               "subject": msg.subject.get(), **self._from_whom(lambda: self._writes_from(msg)), "to": shown(msg.to_recipients),
+               "subject": msg.subject.get(), **(self._other_sender(msg) or self._from_whom(lambda: self._writes_from(msg))),
+               "to": shown(msg.to_recipients),
                "cc": shown(msg.cc_recipients), "bcc": shown(msg.bcc_recipients),
                "attachments": len(msg.attachments.get()), "sent": False}
         if unresolved:
             out["unresolved"] = unresolved
+            out |= self._known_elsewhere(msg, unresolved)
         return out
+
+    def _known_elsewhere(self, msg, names: list[str]) -> dict[str, str]:
+        """Whom of the names that a draft's account doesn't know another one does.
+        Not of those it knows several of: one of these is meant."""
+        from . import as_recipient, parse_recipient
+        known = []
+        try:
+            own = self._writes_from(msg)
+            others = self._others(own)
+            for text in names[:5]:  # each one is a question to a server
+                if others and self._entries(own, parse_recipient(text)[1]):
+                    continue
+                for a in others:
+                    name, address = self._resolve(a, text)
+                    if address:
+                        known.append(f"{text!r} is {as_recipient(name, address)} in the account {name_in_path(a.name.get())!r}")
+                        break
+        except Exception as exc:  # noqa: BLE001 - the draft is there all the same
+            if no_answer(exc):
+                raise
+        return {"unresolved_note": "; ".join(known) + ". To write to them from this draft, give the address; a new message can also be "
+                                   "written from that account, with `account` in outlook_create_draft."
+                                   + (" Only the first 5 names were looked up there." if len(names) > 5 else "")} if known else {}
 
     @staticmethod
     def _no_options(p) -> None:
@@ -1563,11 +1643,14 @@ class MacBackend:
         if bad:
             raise OutlookError("Outlook has no address for " + ", ".join(repr(b) for b in bad)
                                + "; nothing was sent. Fix the addresses in the draft first.")
+        others = bool(self._other_sender(m))
         m.send()
         return {"sent": True, "subject": summary["subject"], **({"from": summary["from"]} if "from" in summary else {}), "to": summary["to"],
                 "cc": summary["cc"], "bcc": summary["bcc"],
                 "note": "Handed to Outlook. The first send by a script makes Outlook ask "
-                        "whether to allow it: if this one does not arrive, look at Outlook."}
+                        "whether to allow it: if this one does not arrive, look at Outlook."
+                        + (" Its sender is not the account's own address: Outlook puts it back in Drafts if the account may "
+                           "not send for that one." if others else "")}
 
     def discard_draft(self, id: str) -> dict[str, Any]:
         m = self._draft(id)
@@ -1598,9 +1681,10 @@ class MacBackend:
         its = appscript.its
         acct, cal = self._calendar(calendar, owner)
         # Outlook has a series as one event, at its first time.
-        events = [r for r in self._event_rows(cal.calendar_events[(its.start_time < end).AND(its.end_time > start)], acct)
-                  if not r["recurring"] or "series_id" in r]
-        series = cal.calendar_events[(its.is_recurring == True).AND(its.start_time < end)]  # noqa: E712 - an appscript test
+        # The times asked for are wider, for the all-day events that Outlook keeps in UTC.
+        events = [r for r in self._event_rows(cal.calendar_events[(its.start_time < end + ZONES).AND(its.end_time > start - ZONES)], acct)
+                  if (not r["recurring"] or "series_id" in r) and self._within(r, start, end)]
+        series = cal.calendar_events[(its.is_recurring == True).AND(its.start_time < end + ZONES)]  # noqa: E712 - an appscript test
         unclear, last = [], self._last_days(series)
         for row in self._event_rows(series, acct):
             if "series_id" in row:  # a changed occurrence, listed above
@@ -1613,7 +1697,7 @@ class MacBackend:
                 times = self._occurrences(row["id"], start, end)
             except Unclear as why:
                 unclear.append(f"{row['subject']!r} (id {row['id']}: {why})")
-                if (row["end"] or "") > iso(start):
+                if self._within(row, start, end):
                     events.append(row)
                 continue
             events += [{**row, "id": self._occurrence_id(row["id"], s), "start": iso(s), "end": iso(e), "series_id": row["id"]}
@@ -1631,6 +1715,10 @@ class MacBackend:
         if notes:
             out["note"] = " ".join(notes)
         return out
+
+    @staticmethod
+    def _within(row, start, end) -> bool:
+        return (row["start"] or "") < iso(end) and (row["end"] or "") > iso(start)
 
     @staticmethod
     def _last_days(series) -> dict[str, dt.datetime]:
@@ -1656,13 +1744,17 @@ class MacBackend:
         """(start, end) of a series' occurrences between two times."""
         ev = self.app().calendar_events.ID(int(series))
         try:
-            text, begins = ev.icalendar_data.get(), ev.start_time.get()
+            text, begins, all_day = ev.icalendar_data.get(), ev.start_time.get(), ev.all_day_flag.get() is True
+            zone = ev.timezone.get() if all_day else None
         except Exception as exc:  # noqa: BLE001 - one bad series must not hide the others
             raise Unclear(f"Outlook does not give its pattern ({exc})") from None
         if not isinstance(text, str):
             raise Unclear("Outlook does not give its pattern")
         try:
-            return occurrences(text, start, end, begins)
+            if not all_day:
+                return occurrences(text, start, end, begins)
+            days = [whole_days(s, e, True, zone) for s, e in occurrences(text, start - ZONES, end + ZONES, begins)]
+            return [(s, e) for s, e in days if s < end and e > start]
         except (ValueError, OverflowError, OSError) as exc:  # a time no computer has, such as after the year 9999
             raise Unclear(f"it has a time that can't be worked out ({exc})") from None
 
@@ -1705,7 +1797,7 @@ class MacBackend:
             cond = both(cond, its.subject.contains(p.subject))
         if p.location:
             cond = both(cond, its.location.contains(p.location))
-        s, u = since, until  # local times, as Outlook takes them
+        s, u = since - ZONES, until + ZONES  # local times, as Outlook takes them; wider, as in list_events
         # a series is listed at its first time, so one begun before `since` still counts
         when = (its.start_time < u).AND(its.end_time > s).OR(
             (its.is_recurring == True).AND(its.start_time < u))  # noqa: E712 - an appscript test
@@ -1731,8 +1823,9 @@ class MacBackend:
                 # Outlook can hold two categories of one name (one per account)
                 rows = [r for r in rows if any(c in wanted for c in (by_id.get(int(r["id"])) or []))]
             for row in rows:
-                row["calendar"] = path
-                events.append(row)
+                if self._within(row, since, until) or (row["recurring"] and "series_id" not in row and (row["start"] or "") < iso(until)):
+                    row["calendar"] = path
+                    events.append(row)
         events.sort(key=lambda x: x["start"] or "")
         return {"searched": searched,
                 "since": iso(since), "until": iso(until), "count": min(len(events), p.limit),
@@ -1743,22 +1836,26 @@ class MacBackend:
         k = appscript.k
         ids = ref.id.get()
         cols = [ref.subject.get(), ref.start_time.get(), ref.end_time.get(), ref.all_day_flag.get(),
-                ref.location.get(), ref.organizer.get(), ref.free_busy_status.get(), ref.is_recurring.get()]
+                ref.location.get(), ref.organizer.get(), ref.free_busy_status.get(), ref.is_recurring.get(),
+                ref.timezone.get(), ref.attendees.get()]
         # An occurrence that was moved or changed is an event of its own.
         masters = ref.master.get() if any(ref.is_occurrence.get()) else [k.missing_value] * len(ids)
         series: dict = {}
         me = acct.email_address.get().casefold()
         events = []
         for i, eid in enumerate(ids):
-            subject, s, e, allday, loc, org, fbs, rec = (c[i] for c in cols)
+            subject, s, e, allday, loc, org, fbs, rec, zone, invited = (c[i] for c in cols)
             if subject == k.missing_value:
                 continue  # Outlook's leftovers without a subject (seen after failed sends)
             organizer = org if isinstance(org, str) and org else None
+            mine = organizer is not None and me in organizer.casefold()
+            s, e = whole_days(s, e, allday, zone)
             events.append({"id": str(eid), "subject": subject, "start": iso(s), "end": iso(e),
                            "all_day": bool(allday), "location": loc if isinstance(loc, str) and loc else None,
-                           "meeting": organizer is not None,
+                           # In an Exchange account every event has an organizer, those without anyone invited too.
+                           "meeting": organizer is not None and (not mine or bool(isinstance(invited, list) and invited)),
                            "organizer": organizer,
-                           "i_organize": organizer is not None and me in organizer.casefold(),
+                           "i_organize": mine,
                            "show_as": self._show_as(fbs), "recurring": bool(rec)})
             if masters[i] != k.missing_value:
                 if masters[i] not in series:
@@ -1796,7 +1893,8 @@ class MacBackend:
         ev = self._in_calendar(m, copy)
         if ev is None and not reading:
             raise OutlookError("That meeting message has no event in the calendar (it may be a cancellation or an answer, or the event was "
-                               "deleted); nothing was changed. An invitation without one can only be answered in Outlook.")
+                               "deleted); nothing was changed. If the invitation has only just come in, Outlook may still be fetching the "
+                               "event: try again in a minute. One that stays without it can only be answered in Outlook.")
         return copy if ev is None else ev
 
     @staticmethod
@@ -1877,8 +1975,9 @@ class MacBackend:
                 entry["response"] = "unknown"
             attendees.append(entry)
         org = p.get(k.organizer)
+        start, end = when or _times_of(ev, p)
         out: dict[str, Any] = {
-            "id": id if when else own_id(ev), "subject": p.get(k.subject), "start": iso(p.get(k.start_time)), "end": iso(p.get(k.end_time)),
+            "id": id if when else own_id(ev), "subject": p.get(k.subject), "start": iso(start), "end": iso(end),
             "all_day": bool(p.get(k.all_day_flag)), "location": p.get(k.location) or None,  # k.missing_value counts as false
             "organizer": org if isinstance(org, str) and org else None,
             "show_as": self._show_as(p.get(k.free_busy_status)),
@@ -1890,7 +1989,7 @@ class MacBackend:
             "attachments": self._event_attachments(ev),
         }
         if when:
-            out.update(start=iso(when[0]), end=iso(when[1]), series_id=id.partition("@")[0])
+            out["series_id"] = id.partition("@")[0]
         elif p.get(k.master, k.missing_value) != k.missing_value:
             out.update(recurring=True, series_id=str(p[k.master].id.get()), changed_occurrence=True)
         if out["categories"]:
@@ -1960,14 +2059,39 @@ class MacBackend:
                                + ". outlook_create_category adds one.")
         return cats
 
+    def _into_this_zone(self, ev, p) -> None:
+        """Keep an event in this computer's time zone from now on. Refused when
+        Outlook doesn't take it and the event's own is another one."""
+        import appscript
+        k, here = appscript.k, self.time_zone()
+        try:
+            if here:
+                ev.timezone.set({k.name: here})
+                return
+        except Exception as exc:  # noqa: BLE001 - a zone Outlook doesn't know
+            if no_answer(exc):
+                raise
+        zone = ev.timezone.get()
+        offset = zone.get(k.offset) if isinstance(zone, dict) else None
+        if isinstance(offset, int) and offset != p.start.astimezone().utcoffset().total_seconds():
+            raise OutlookError(f"Outlook keeps this event in another time zone ({zone.get(k.name)}) and did not take this computer's ({here or 'unknown'}), "
+                               "so its new days would be hours off for everyone else. "
+                               + ("Only its attachments were changed" if p.add_attachments or p.remove_attachments else "Nothing was changed")
+                               + "; change the days in Outlook itself.")
+
     def _set_fields(self, ev, p, cats=None) -> None:
         import appscript
         k = appscript.k
         if cats is None:
             cats = self._precheck(p)
+        whole = (p.start is not None or p.all_day is not None) and ev.all_day_flag.get() is True
+        # In another zone, such as the UTC in which Outlook keeps an all-day event that was on the server, midnight
+        # here would go there as 02:00. So does the event as it is, if it is only told again that it is all-day.
+        if p.start is not None and (whole or p.all_day):  # before the times: it moves those of a timed event
+            self._into_this_zone(ev, p)
         if p.subject is not None:
             ev.subject.set(p.subject)
-        if p.all_day is not None:
+        if p.all_day is not None and p.all_day is not whole:
             ev.all_day_flag.set(p.all_day)
         if p.start is not None:
             ev.start_time.set(p.start)
@@ -2036,10 +2160,11 @@ class MacBackend:
         occurrences before it."""
         if p.start is None and p.end is None and p.all_day is None:
             return p
-        first, last = ev.start_time.get(), ev.end_time.get()
+        first, last = _times_of(ev)
         if p.all_day is None and ev.all_day_flag.get() and any(t and t.time() != dt.time() for t in (p.start, p.end)):
             raise OutlookError(DAYS_ONLY)
-        length, was = last - first, (first, last)
+        # What it keeps when the times are left alone: its days, or for a timed one Outlook's own times.
+        length, was = last - first, (ev.start_time.get(), ev.end_time.get()) if p.all_day is False else (first, last)
         if p.all_day:  # every day it touches
             length = dt.timedelta(days=max(1, (last.date() - first.date()).days + (last.time() != dt.time())))
             first = dt.datetime.combine(first, dt.time())
@@ -2135,7 +2260,7 @@ class MacBackend:
 
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
         ev = self._event(id)
-        subject, start = ev.subject.get(), iso(ev.start_time.get())
+        subject, start = ev.subject.get(), iso(_times_of(ev)[0])
         command = {"accept": ev.accept_meeting, "tentative": ev.accept_tentatively_meeting,
                    "decline": ev.decline_meeting}[response]
         kwargs = {"sending_response": send}
@@ -2157,7 +2282,7 @@ class MacBackend:
                 if a.email_address.get().rpartition("@")[2].casefold() == domain:
                     return a
             return self._account(None)
-        codes_by = {"free": "0", "tentative": "1", "busy": "2", "out of office": "3", "working elsewhere": "4"}
+        codes_by = {"free": "0", "tentative": "1", "busy": "2", "oof": "3", "out of office": "3", "working elsewhere": "4"}
         out, codes = [], []
         for who in people:
             name, address = who, None
@@ -2204,12 +2329,27 @@ class MacBackend:
             return "contact"
         return "person"
 
+    def _others(self, acct) -> list:
+        """The accounts besides this one."""
+        own = str(acct.email_address.get()).casefold()
+        return [a for _, a in self._accounts() if str(a.email_address.get()).casefold() != own]
+
     def find_people(self, query: str, limit: int, account: str | None = None,
                     match: str = "auto") -> dict[str, Any]:
+        acct = self._account(account)
+        out = self._people_of(acct, query, limit, match)
+        if account is None and not out["people"]:
+            # A colleague, asked for while the personal mailbox is the default account.
+            for other in self._others(acct):
+                found = self._people_of(other, query, limit, match)
+                if found["people"]:
+                    return {**found, "other_account": name_in_path(other.name.get())}
+        return out
+
+    def _people_of(self, acct, query: str, limit: int, match: str) -> dict[str, Any]:
         import appscript
         from . import BY_LOOKUP, Matches, clean, finder, how_well, whole_address
         k = appscript.k
-        acct = self._account(account)
         found, seen = Matches(query, limit, any_match=match == "anywhere"), set()
         try:  # the organization's directory (EWS ResolveNames)
             records = self.app().resolve_names(acct, for_name=query) or []
@@ -2261,12 +2401,15 @@ class MacBackend:
     def get_person(self, who: str, account: str | None = None) -> dict[str, Any]:
         import appscript
         k = appscript.k
-        acct = self._account(account)
-        try:
-            records = self.app().resolve_names(acct, for_name=who) or []
-        except Exception:  # noqa: BLE001
-            records = []
-        records = [r for r in records if isinstance(r, dict)]
+        asked, records = self._account(account), []
+        for acct in itertools.chain([asked], self._others(asked) if account is None else ()):
+            try:
+                records = self.app().resolve_names(acct, for_name=who) or []
+            except Exception:  # noqa: BLE001 - not an Exchange account
+                records = []
+            records = [r for r in records if isinstance(r, dict)]
+            if records:
+                break
         if len(records) != 1:
             raise OutlookError(f"{who!r} matches no one, or more than one entry: "
                                "outlook_find_people lists the matches; give an address.")

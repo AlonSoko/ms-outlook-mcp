@@ -189,7 +189,7 @@ class Calendar:
 
 def event(id, own="0400000082-this", start=D(2027, 1, 4, 9), planned=None, account="work", subject="Talk", done=None):
     text = text_of(own, "", "20270104T090000", "20270104T093000", *([f"RECURRENCE-ID:{planned}"] if planned else []))
-    return NS(id=get(id), icalendar_data=get(text), start_time=get(start), subject=get(subject), account=get(account),
+    return NS(id=get(id), icalendar_data=get(text), start_time=get(start), end_time=get(start), all_day_flag=get(False), subject=get(subject), account=get(account),
               **{f"{x}_meeting": lambda x=x, **how: done.append((id, x, how)) for x in ("accept", "accept_tentatively", "decline")})
 
 
@@ -285,7 +285,8 @@ def test_an_invitation_without_a_place_has_none():
     from appscript import k
     b, m = mac(), big_message()
     m.is_meeting = get(True)
-    m.meeting = get(NS(start_time=get(D(2027, 1, 4, 9)), end_time=get(D(2027, 1, 4, 10)), location=get(k.missing_value), is_recurring=get(True)))
+    m.meeting = get(NS(start_time=get(D(2027, 1, 4, 9)), end_time=get(D(2027, 1, 4, 10)), all_day_flag=get(False), location=get(k.missing_value),
+                      is_recurring=get(True)))
     b._message, b._folder_path = lambda id: m, lambda f: "Ben/Inbox"
     assert b.get_message("7", "none", 0)["meeting"]["location"] is None
 

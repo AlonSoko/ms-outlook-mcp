@@ -564,6 +564,38 @@ def test_mac_send_refuses_a_recipient_without_an_address():
 
 
 @mac_only
+def test_mac_a_draft_written_from_another_mailbox():
+    """Its sender set in Outlook: the account is still the user's own."""
+    appscript = pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend.mac import MacBackend
+    k = appscript.k
+
+    class CommandError(Exception):
+        errornumber = -1728
+
+    def fails():
+        raise CommandError
+    give = lambda v: Prop(v if callable(v) else lambda: v)  # noqa: E731
+    b, m = object.__new__(MacBackend), Draft([{k.name: "Ana", k.address: "ana@example.com"}])
+    own = type("A", (), {"name": give("Work"), "email_address": give("ben@example.com")})()
+    b._writes_from, b._draft, b._folder_path = lambda msg: own, lambda id: m, lambda f: "Work/Drafts"
+    b._people_in = lambda ref: [{"name": "Ana", "email": "ana@example.com"}] if ref is m.to_recipients else []
+    m.id, m.subject, m.folder, m.attachments = give(5), give("x"), give("f"), give([])
+    m.sender = give({k.name: "Team", k.address: "team@example.com"})
+    out = b.send_draft("5")
+    assert out["from"] == "Team <team@example.com>" and "puts it back in Drafts" in out["note"]
+    for sender in ({k.name: "Ben", k.address: "BEN@example.com"}, {k.name: "Ben"}, {k.name: "Ben", k.address: k.missing_value}, k.missing_value, fails):
+        m.sender = give(sender)
+        out = b.send_draft("5")
+        assert out["from"] == "Work <ben@example.com>" and "back in Drafts" not in out["note"]
+    b._known_elsewhere = lambda msg, names: {"unresolved_note": f"{names} elsewhere"}
+    assert b._summary(m, ["Chen"])["unresolved_note"] == "['Chen'] elsewhere" and "unresolved_note" not in b._summary(m, [])
+    CommandError.errornumber = -1712  # Outlook does not answer
+    with pytest.raises(CommandError):
+        b.send_draft("5")
+
+
+@mac_only
 def test_mac_unknown_recipients_stay_in_the_draft_by_name():
     appscript = pytest.importorskip("appscript")
     from ms_outlook_mcp.backend.mac import MacBackend

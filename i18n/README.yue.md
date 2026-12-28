@@ -53,7 +53,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 系統要求
 
 - Windows 10 或 11 加**傳統版 Outlook**（"Outlook (classic)"），或者 macOS 加**舊版 Outlook**（Outlook > 舊版 Outlook）。兩個平台嘅新版 Outlook app 都唔可以用 script 控制
-- **喺 Mac 上面用唔到 Microsoft 365 郵箱：** 由 2026 年 10 月開始，舊版 Outlook for Mac 連唔到 Exchange Online。機構自己嘅 Exchange 伺服器就可以用到 2029 年 10 月 9 日（[Microsoft 嘅說明](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)）。個人嘅 Outlook.com 郵箱喺 2026 年 12 月仲連到
+- **喺 Mac 上面，Microsoft 365 郵箱只有開住 EWS 先用到：** 由 2026 年 10 月開始，Microsoft 逐步關閉舊版 Outlook for Mac 用嘅連線（EWS）。只有機構管理員仲開住佢先用到，到 2027 年 4 月就全部停用（[Microsoft 嘅時間表](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online)）。機構自己嘅 Exchange 伺服器就可以用到 2029 年 10 月 9 日（[Microsoft 嘅說明](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)）。個人嘅 Outlook.com 郵箱喺 2026 年 12 月仲連到
 - Outlook 要開住同登入咗：伺服器會連去佢度，但從來唔會幫你開
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（或者 Python 3.10 或以上）
 

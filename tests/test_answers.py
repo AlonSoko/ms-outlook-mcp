@@ -356,7 +356,7 @@ def test_the_mac_gives_the_join_link(place, text, link):
     out = b.get_event("1", "text", 100)
     assert out.get("join_link") == link and out["body"] == "Join the meeting now"
     # an invitation tells its meeting's
-    ev = NS(start_time=get(None), end_time=get(None), location=get(place or k.missing_value), is_recurring=get(False))
+    ev = NS(start_time=get(None), end_time=get(None), all_day_flag=get(False), location=get(place or k.missing_value), is_recurring=get(False))
     values |= {k.is_meeting: True, k.is_read: True}
     none = NS(email_address=get([]))
     b._message = lambda id: NS(properties=get(values), meeting=get(ev), attachments=NS(name=get([]), file_size=get([])), folder=get(None),

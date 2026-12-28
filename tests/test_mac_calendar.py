@@ -3,6 +3,7 @@ and times with an offset, on both platforms."""
 
 import datetime as dt
 import sys
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -111,7 +112,8 @@ class Event:
         self.changes = []
         self.values = {"id": id, "subject": f"e{id}", "start_time": start, "end_time": end, "all_day_flag": False, "location": k.missing_value,
                        "organizer": k.missing_value, "free_busy_status": k.busy, "is_recurring": False, "is_occurrence": False,
-                       "master": k.missing_value, "icalendar_data": "", "attendees": [], "attachments": [], **values}
+                       "master": k.missing_value, "icalendar_data": "", "attendees": [], "attachments": [],
+                       "timezone": k.missing_value, **values}
 
     def __getattr__(self, name):
         p = Prop(lambda: self.values[name])
@@ -140,6 +142,7 @@ class Events:
         every series begun before their end."""
         first = "is_recurring" in repr(cond)
         since, until = Events.asked
+        since, until = since - dt.timedelta(hours=26), until + dt.timedelta(hours=26)  # asked for more widely
         keep = [e for e in self.events if e.values["start_time"] < until and (e.values["is_recurring"] if first else isinstance(e.values["end_time"], D) and e.values["end_time"] > since)]
         return type("Found", (), {"__getattr__": lambda self, name: Prop(lambda: [e.values[name] for e in keep])})()
 
@@ -182,7 +185,8 @@ def test_mac_lists_each_occurrence_of_a_series():
     assert "note" not in listed(b, D(2026, 12, 8, 11), D(2026, 12, 8, 14))
     assert "note" not in listed(b, D(2026, 12, 9, 11), D(2026, 12, 9, 17))  # only a changed one, which has an id of its own
     since, until = D(2026, 12, 9, 11), D(2026, 12, 9, 17)
-    assert Events.tests[-2:] == [f"(its.start_time < {until!r}).AND(its.end_time > {since!r})", f"(its.is_recurring == True).AND(its.start_time < {until!r})"]
+    zones = dt.timedelta(hours=26)  # an all-day event kept in UTC can seem that far off
+    assert Events.tests[-2:] == [f"(its.start_time < {until + zones!r}).AND(its.end_time > {since - zones!r})", f"(its.is_recurring == True).AND(its.start_time < {until + zones!r})"]
 
 
 @mac_only
@@ -357,7 +361,7 @@ def test_mac_an_event_keeps_its_length_when_only_its_start_moves():
     ev = holey()
     after(ev, subject="y", start="2026-06-02T09:00", end="2026-06-02T10:00", all_day=False)
     after(ev, subject="z", start="2026-06-02T09:00")
-    assert ev.changes == ["subject", "all_day_flag", "subject"]
+    assert ev.changes == ["subject", "subject"]  # it was a timed one before
     ev = holey()
     after(ev, start="2026-06-02T09:00", reset_changed_occurrences=True)  # wanted back, at the time there is
     assert ev.changes == ["start_time", "end_time"]
@@ -442,3 +446,229 @@ def test_mac_default_folders_in_another_language():
     named = Folder("Calendar", ben)  # a second one with the English name is the one asked for by name
     b.app = lambda: type("App", (), {"default_account": Prop(ben), "calendars": Prop([cal, named])})()
     assert b._calendar("Ben/Calendar", None) == (ben, named) and b._calendar(None, None) == (ben, cal)
+
+
+# -- all-day events on an Exchange server --------------------------------------
+@pytest.fixture(params=["Asia/Jerusalem", "America/New_York", "Pacific/Auckland", "UTC"])
+def zone(request, monkeypatch):
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
+
+
+def in_utc(*day):
+    """Midnight UTC as Outlook gives it, in this computer's time."""
+    return D(*day, tzinfo=dt.timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def on_server(id=1, first=(2027, 1, 15), after=(2027, 1, 16), **values):
+    """An all-day event once it has been there: Outlook keeps it in UTC."""
+    from appscript import k
+    return Event(id, in_utc(*first), in_utc(*after), all_day_flag=True, **{"timezone": {k.name: "Etc/GMT", k.offset: 0}, **values})
+
+
+@mac_only
+def test_mac_an_all_day_event_is_on_its_own_days_wherever_one_is(zone):
+    b = backend(on_server())
+    def on(*times):  # noqa: E306
+        return [(e["start"], e["end"]) for e in listed(b, *times)["events"]]
+    its = [("2027-01-15T00:00:00", "2027-01-16T00:00:00")]
+    assert on(D(2027, 1, 15), D(2027, 1, 16)) == on(D(2027, 1, 15, 22), D(2027, 1, 15, 23)) == on(D(2027, 1, 15), D(2027, 1, 15, 1)) == its
+    assert on(D(2027, 1, 14), D(2027, 1, 15)) == on(D(2027, 1, 16), D(2027, 1, 17)) == []
+    b._to_read = lambda id: (on_server(), None)
+    one = on_server()
+    one.values["properties"] = {getattr(__import__("appscript").k, n): v for n, v in one.values.items()}
+    b._to_read, b._event_attachments, b._show_as = lambda id: (one, None), lambda ev: [], lambda v: "busy"
+    out = b.get_event("1", "none", 0)
+    assert (out["start"], out["end"], out["all_day"]) == (*its[0], True)
+
+
+@mac_only
+def test_mac_a_search_finds_an_all_day_event_on_its_own_days(zone):
+    """Outlook is asked for wider times, and what is outside those wanted is left out."""
+    from ms_outlook_mcp.tools import SearchEvents
+    late = Event(2, D(2027, 1, 14, 23), D(2027, 1, 14, 23, 30), subject="e late")
+    begun = series(3, D(2026, 6, 5, 9), "FREQ=WEEKLY", subject="e weekly")
+    b = backend(on_server(), late, begun, series(4, D(2027, 1, 16, 9), "FREQ=WEEKLY", subject="e later"))
+    acct, cal = b._calendar(None, None)
+    b._calendars, b._at = lambda: [(acct, cal, True)], lambda acct, cal: "Ben/Calendar"
+
+    def found(*times):
+        Events.tests.clear()
+        got = b.search_events(SearchEvents(text="e"), *times)["events"]
+        zones = dt.timedelta(hours=26)
+        assert f"its.start_time < {times[1] + zones!r}" in Events.tests[0] and f"its.end_time > {times[0] - zones!r}" in Events.tests[0]
+        return [(e["id"], e["start"]) for e in got]
+    # this stand-in answers the question about series only, so the two are asked for apart
+    real = Events.found
+    try:
+        Events.found = lambda self, cond: real(self, "")
+        Events.asked = (D(2027, 1, 10), D(2027, 1, 20))
+        assert found(D(2027, 1, 15), D(2027, 1, 16)) == [("1", "2027-01-15T00:00:00")] == found(D(2027, 1, 15, 23), D(2027, 1, 16))
+        assert found(D(2027, 1, 16), D(2027, 1, 16, 9)) == []
+        Events.found = lambda self, cond: real(self, "is_recurring")
+        assert found(D(2027, 1, 15), D(2027, 1, 16)) == [("3", "2026-06-05T09:00:00")]
+    finally:
+        Events.found = real
+
+
+@mac_only
+def test_mac_an_all_day_event_on_its_own_days_in_the_other_answers(zone):
+    """What is selected, an invitation, and the answer to one."""
+    from appscript import k
+    b, ev = backend(), on_server()
+    ev.values.update(accept_meeting=None)
+    item = NS(properties=Prop(lambda: {getattr(k, n): v for n, v in ev.values.items()}), class_=Prop(k.calendar_event), id=Prop(1))
+    assert (b._shown(item)["start"], b._shown(item)["end"]) == ("2027-01-15T00:00:00", "2027-01-16T00:00:00")
+    none = NS(email_address=Prop([]))
+    m = NS(properties=Prop({k.is_meeting: True, k.is_read: True, k.subject: "e1"}), meeting=Prop(ev), attachments=NS(name=Prop([]), file_size=Prop([])), folder=Prop(None),
+           to_recipients=none, cc_recipients=none, bcc_recipients=none)
+    b._message, b._folder_path, b._address = lambda id: m, lambda f: "Ben/Inbox", lambda r: {}
+    asked = b.get_message("1", "none", 0)["meeting"]
+    assert (asked["start"], asked["end"]) == ("2027-01-15T00:00:00", "2027-01-16T00:00:00")
+    calls = NS(**{n: Prop(v) for n, v in ev.values.items()})
+    calls.accept_meeting = calls.accept_tentatively_meeting = calls.decline_meeting = lambda **how: None
+    b._event = lambda id: calls
+    assert b.respond_to_meeting("1", "accept", "", False)["start"] == "2027-01-15T00:00:00"
+
+
+@mac_only
+def test_mac_the_clocks_change_during_an_all_day_event(monkeypatch):
+    """Outlook gives one offset for an event, here New York's of the summer."""
+    from appscript import k
+    from ms_outlook_mcp.backend.mac import whole_days
+    monkeypatch.setenv("TZ", "Asia/Jerusalem")
+    time.tzset()
+    try:
+        ny = {k.name: "America/New_York", k.offset: -14400}
+        assert whole_days(D(2026, 10, 30, 6), D(2026, 11, 3, 7), True, ny) == (D(2026, 10, 30), D(2026, 11, 3))
+        assert whole_days(D(2026, 10, 30, 6), D(2026, 10, 31, 6), True, {k.offset: -18000}) == (D(2026, 10, 30), D(2026, 10, 31))  # an hour before
+        timed = D(2026, 10, 30, 6), D(2026, 10, 30, 6)
+        assert whole_days(*timed, False, ny) == timed
+        odd = D(2026, 10, 30, 11), D(2026, 10, 30, 12)  # no midnight there either: left as it is
+        assert whole_days(*odd, True, ny) == odd == whole_days(*odd, True, k.missing_value) == whole_days(*odd, False, ny)
+        assert whole_days(None, D(1, 1, 1, 1), True, ny) == (None, D(1, 1, 1, 1))
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+@mac_only
+def test_mac_a_series_of_all_day_events_is_on_its_own_days(zone):
+    from appscript import k
+    text = "\r\n".join(["BEGIN:VEVENT", "DTSTART:20270115T000000Z", "DTEND:20270116T000000Z", "RRULE:FREQ=WEEKLY;COUNT=3;BYDAY=FR", "END:VEVENT"])
+    b = backend(on_server(is_recurring=True, icalendar_data=text))
+    got = [(e["id"], e["start"], e["end"]) for e in listed(b, D(2027, 1, 16), D(2027, 1, 30))["events"]]
+    assert got == [(f"1@2027-01-{d}T00:00", f"2027-01-{d}T00:00:00", f"2027-01-{d + 1}T00:00:00") for d in (22, 29)]
+    assert listed(b, D(2027, 1, 23), D(2027, 1, 29))["events"] == []
+    assert [e["id"] for e in listed(b, D(2027, 1, 15), D(2027, 1, 15, 1))["events"]] == ["1@2027-01-15T00:00"]  # its first hour, before midnight UTC in the east
+    assert listed(b, D(2027, 1, 14), D(2027, 1, 15))["events"] == []
+    b.app().calendar_events.ID(1).values["icalendar_data"] = None  # can't be read, so it is at its first time only
+    assert [e["id"] for e in listed(b, D(2027, 1, 15), D(2027, 1, 15, 1))["events"]] == ["1"] and listed(b, D(2027, 1, 14), D(2027, 1, 15))["events"] == []
+    b.app().calendar_events.ID(1).values["icalendar_data"] = text
+    b._event = lambda id, reading=False: b.app().calendar_events.ID(1)
+    assert b._to_read("1@2027-01-22T00:00")[1] == (D(2027, 1, 22), D(2027, 1, 23)) and k
+
+
+@mac_only
+def test_mac_a_change_to_an_all_day_event_keeps_its_days(zone, monkeypatch):
+    from ms_outlook_mcp.backend.mac import MacBackend
+    from ms_outlook_mcp.tools import UpdateEvent
+    monkeypatch.setattr(MacBackend, "time_zone", lambda self: zone)
+
+    def after(**change):
+        ev = on_server(category=[], has_reminder=False)
+        b = backend(ev)
+        b._event, b._invited, b.get_event = lambda id: ev, lambda ev: False, lambda *a: {}
+        b._add_files = lambda ev, paths: None
+        b.update_event(UpdateEvent(id="1", **change))
+        return ev
+    for change in ({"all_day": True}, {"subject": "x"}, {"start": "2027-01-15"}, {"start": "2027-01-15", "end": "2027-01-16"}):
+        ev = after(**change)  # none of these is another time
+        assert (ev.values["start_time"], ev.values["end_time"]) == (in_utc(2027, 1, 15), in_utc(2027, 1, 16))
+        assert ev.changes == (["subject"] if "subject" in change else [])  # telling Outlook again that it is all-day moves it on the server
+    ev = after(start="2027-01-20")
+    assert (ev.values["start_time"], ev.values["end_time"]) == (D(2027, 1, 20), D(2027, 1, 21))
+    assert ev.changes == ["timezone", "start_time", "end_time"] and list(ev.values["timezone"].values()) == [zone]
+    ev = after(all_day=False)
+    assert (ev.values["start_time"], ev.values["end_time"]) == (D(2027, 1, 15), D(2027, 1, 16))
+    ev = after(all_day=False, start="2027-01-15T09:00", end="2027-01-15T10:00")
+    assert (ev.values["start_time"], ev.values["end_time"]) == (D(2027, 1, 15, 9), D(2027, 1, 15, 10)) and "timezone" in ev.changes
+
+
+@mac_only
+def test_mac_a_timed_event_of_another_zone_is_made_all_day_in_this_one(zone, monkeypatch):
+    """Midnight here in an event kept in UTC reached the server as 02:00 (2026-12-28)."""
+    from appscript import k
+    from ms_outlook_mcp.backend.mac import MacBackend
+    from ms_outlook_mcp.tools import UpdateEvent
+    monkeypatch.setattr(MacBackend, "time_zone", lambda self: zone)
+    for change, moved in (({"all_day": True, "start": "2027-01-20"}, True), ({"all_day": True}, True), ({"start": "2027-01-20T12:00"}, False)):
+        ev, b = Event(1, D(2027, 1, 15, 10), D(2027, 1, 15, 11), timezone={k.name: "Etc/GMT", k.offset: 0}, category=[], has_reminder=False), backend()
+        b._event, b._invited, b.get_event, b._add_files = lambda id: ev, lambda ev: False, lambda *a: {}, lambda ev, paths: None
+        b.update_event(UpdateEvent(id="1", **change))
+        assert ev.changes == (["timezone", "all_day_flag"] if moved else []) + ["start_time", "end_time"]
+
+
+@mac_only
+def test_mac_an_all_day_event_of_someone_far_away():
+    """Midnight there is another time here; it is on the days written there."""
+    from appscript import k
+    for hours in (-11, -5, 5.5, 13):
+        zone = dt.timezone(dt.timedelta(hours=hours))
+        first, after = (D(2027, 1, d, tzinfo=zone).astimezone().replace(tzinfo=None) for d in (15, 16))
+        b = backend(Event(1, first, after, all_day_flag=True, timezone={k.name: "There", k.offset: int(hours * 3600)}))
+        assert [(e["start"], e["end"]) for e in listed(b, D(2027, 1, 15), D(2027, 1, 16))["events"]] == [("2027-01-15T00:00:00", "2027-01-16T00:00:00")]
+
+
+@mac_only
+def test_mac_a_time_zone_that_outlook_does_not_know(monkeypatch):
+    from appscript import k
+    from ms_outlook_mcp.backend.mac import MacBackend
+    from ms_outlook_mcp.tools import UpdateEvent
+
+    class CommandError(Exception):
+        errornumber = -1700
+
+    def change(error, name="Nonsense/Zone", more={}, **values):
+        monkeypatch.setattr(MacBackend, "time_zone", lambda self: name)
+        ev, b, asked = on_server(**values), backend(), []
+        kept = ev.values["timezone"]
+
+        def refuse(v):
+            asked.append(list(v.values()))
+            raise error
+        real = type(ev).__getattr__
+        monkeypatch.setattr(Event, "__getattr__", lambda self, n: real(self, n) if n != "timezone" else type("P", (), {"set": staticmethod(refuse), "get": staticmethod(lambda: kept)}))
+        try:
+            b._set_fields(ev, UpdateEvent(id="1", subject="x", start="2027-01-20", end="2027-01-21", **more), {})
+        except OutlookError:
+            assert ev.changes == []
+            raise
+        finally:
+            monkeypatch.setattr(Event, "__getattr__", real)
+        return ev, asked
+    there = {k.name: "There", k.offset: int(D(2027, 1, 20).astimezone().utcoffset().total_seconds()) + 3600}
+    with pytest.raises(OutlookError, match=r"another time zone \(There\).*this computer's \(Nonsense/Zone\).*Nothing was changed"):
+        change(CommandError(), timezone=there)
+    with pytest.raises(OutlookError, match=r"\(unknown\).*Only its attachments were changed"):
+        change(CommandError(), None, {"remove_attachments": ["1"]}, timezone=there)
+    here = {k.name: "Here", k.offset: there[k.offset] - 3600}
+    for name, zone in (("Nonsense/Zone", here), ("Nonsense/Zone", k.missing_value), (None, here)):  # no other zone, so nothing is off
+        ev, asked = change(CommandError(), name, timezone=zone)
+        assert asked == ([[name]] if name else []) and ev.values["start_time"] == D(2027, 1, 20)
+    CommandError.errornumber = -1712  # Outlook does not answer
+    with pytest.raises(CommandError):
+        change(CommandError())
+
+
+@mac_only
+def test_mac_an_event_without_anyone_invited_is_no_meeting():
+    """In an Exchange account those have an organizer too: oneself."""
+    day = D(2027, 1, 15, 9), D(2027, 1, 15, 10)
+    b = backend(Event(1, *day, organizer="Ben@example.com"), Event(2, *day, organizer="ben@example.com", attendees=["ana"]),
+                Event(3, *day, organizer="ana@example.com"), Event(4, *day))
+    got = {e["id"]: (e["meeting"], e["i_organize"]) for e in listed(b, D(2027, 1, 15), D(2027, 1, 16))["events"]}
+    assert got == {"1": (False, True), "2": (True, True), "3": (True, False), "4": (False, False)}
