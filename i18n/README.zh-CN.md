@@ -53,7 +53,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 环境要求
 
 - Windows 10 或 11 上的**经典版 Outlook**（"Outlook (classic)"），或 macOS 上的**旧版 Outlook**（Outlook > 旧版 Outlook）。两个平台上的新版 Outlook 应用都无法通过脚本控制
-- **在 Mac 上不支持 Microsoft 365 邮箱：** 自 2026 年 10 月起，旧版 Outlook for Mac 不再能连接 Exchange Online。对于组织自建的 Exchange 服务器，它可以用到 2029 年 10 月 9 日（[Microsoft 的说明](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)）。个人 Outlook.com 邮箱在 2026 年 12 月仍可连接
+- **在 Mac 上，只有启用了 EWS 的组织才能使用 Microsoft 365 邮箱：** 自 2026 年 10 月起，Microsoft 正在逐步关闭旧版 Outlook for Mac 所用的连接（EWS）。只有组织管理员仍保持开启时才能使用，2027 年 4 月将对所有组织停用（[Microsoft 的时间表](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online)）。对于组织自建的 Exchange 服务器，它可以用到 2029 年 10 月 9 日（[Microsoft 的说明](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)）。个人 Outlook.com 邮箱在 2026 年 12 月仍可连接
 - Outlook 已打开并登录：服务器会连接到它，但从不启动它
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)（或 Python 3.10 及以上版本）
 

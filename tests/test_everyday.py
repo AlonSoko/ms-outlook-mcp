@@ -734,6 +734,15 @@ def test_a_mail_merge_passes_on_what_was_said_of_the_signature(fake):
     assert "notes" not in call("outlook_create_drafts", args)
 
 
+def test_a_mail_merge_says_once_that_another_account_knows_the_names(fake):
+    fake.writes_for = lambda who, account: {}
+    fake.create_draft = lambda p: {"id": "1", "to": p.to, **({"unresolved": p.to, "unresolved_note": f"{p.to[0]} is in 'Work'."} if p.to[0] != "Zoe" else {"unresolved": p.to})}
+    merge = lambda *names: call("outlook_create_drafts", {"subject": "s", "body": "b", "rows": [{"to": n} for n in names]}).get("unresolved_note")  # noqa: E731
+    first = merge("Zoe", "Ana", "Ben", "Chen")
+    assert "Ana is in 'Work'." in first and "Ben" not in first and first.count("Row") == 1 and first.endswith("rows too: 3, 4.") and first.startswith("Row 2: ")
+    assert merge("Zoe", "Ana") == "Row 2: Ana is in 'Work'." and merge("Zoe") is None
+
+
 # -- invitations -------------------------------------------------------------------
 
 class Editor:

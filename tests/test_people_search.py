@@ -557,7 +557,8 @@ def test_mac_contacts_by_words_in_any_order(monkeypatch):
     ref = NS(id=got([1, 2, 3]), display_name=got([p[0] for p in people]), company=got([p[1] for p in people]), business_phone_number=got([k.missing_value] * 3),
              mobile_number=got([k.missing_value] * 3), email_addresses=got([[{k.address: p[2]}] if p[2] else [] for p in people]))
     b = object.__new__(MacBackend)
-    b._account = lambda name: NS(name=got("Ben"))
+    b._account = lambda name: NS(name=got("Ben"), email_address=got("ben@example.com"))
+    b._accounts = lambda: [("exchange", b._account(None))]
     b._book = lambda path, acct=None: NS(contacts=ref, account=got(None))
     b._at = lambda acct, book: "Ben/Contacts"
     b.app = lambda: NS(resolve_names=lambda acct, for_name: [])

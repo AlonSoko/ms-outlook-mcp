@@ -1045,3 +1045,58 @@ tried with On My Computer alone.
 - An empty `location` is `k.missing_value`.
 - Free times of the user's own account are answered; those of someone in another
   organization are not, and neither is a name from that organization's address book.
+
+## The Mac with an organization's Microsoft 365 mailbox (2026-12-28)
+
+Legacy Outlook for Mac 16.118 with a mailbox of the test tenant beside a personal
+Outlook.com account, which is the default one, and classic Outlook on Windows on
+the other side.
+
+- **The account connects where EWS is on.** Microsoft turns it off per
+  organization since October 2026 and for all in April 2027; the tenant's
+  administrator had turned it on again, for Microsoft's own Office programs only.
+- **Check the connection before calling something a fault.** On an unsteady one,
+  answers to meetings seemed lost and events of new invitations missing after
+  100 s. On a steady one (a check every second on both computers, none failed)
+  events were there after 6 s, before the invitation itself, and all answers
+  arrived within seconds. The lost answer of the day before (above) may have been
+  the same.
+- **The organizer's Outlook counts answers only when it is left alone**: none of
+  six in 72 s while a script asked it every 3 s, five of them right after it
+  stopped. The sixth was given 5 s after an update: that Outlook saved the meeting
+  again 4 s after the answer had come in, and the answer was gone. The next answer
+  is counted.
+- **An all-day event is kept in UTC** once it was on the server: `timezone` becomes
+  `Etc/GMT` and `start_time` 02:00 here (east of Greenwich; west of it, the evening
+  before). The server has it right. A new start and end set then, midnight here,
+  go to the server as 02:00 to 02:00, and so does `all day flag` set to the true it
+  has already. With `timezone` set to `{name: "Asia/Jerusalem"}` first, the times
+  are right there too; the offset is not needed, and not enough. A name Outlook does
+  not know is refused (-1700); all 506 of the system's names with a "/" are taken.
+  Changes to other fields move nothing.
+- A timed event that another program keeps in UTC and that is made all-day here
+  goes the same way, and the same `timezone` first puts it right. Setting it moves
+  the times of a timed event, so they are set after it.
+- **An all-day series** keeps the zone it was made in, from Windows and from the Mac;
+  its text has `DTSTART;TZID="Israel Standard Time":…T000000`. Put in `Etc/GMT` by
+  hand it starts at 02:00 here, with `DTSTART;TZID=UTC:…T000000`.
+- `query freebusy` says `oof` for out of office. Working elsewhere comes as `free`.
+- An event without attendees has an `organizer` too in such an account: oneself.
+- `resolve names` asks one account's directory: with the personal account a
+  colleague is not found. The start of any word of a name works, in 0.3 s.
+- `attendees` of a whole calendar costs what `subject` does (20 events: 8 ms).
+- **Another sender** can be set on a draft (`sender`), which has the account's own
+  `email address` there from the start and after a sync. Without the right to send for
+  that mailbox `send` gives no error; the message is back in Drafts seconds later,
+  and Outlook's Sync Errors window says why.
+- **One date of a series** (`get occurrence of … at …`) can be moved and deleted,
+  and the server has it. `accept meeting` or `decline meeting` on it leaves the
+  answer in the Outbox for good ("An unknown error has occurred in Outlook"), all
+  four that were tried; those for the whole series and for changed dates go out.
+- An answer given while the calendar still has the meeting's old time is sent and
+  counted. Sometimes Outlook drops it instead and says so in Sync Errors only
+  (-19123, "was updated, so your response to the invitation was not sent").
+
+Windows: a room's name is added to `Location` when a recipient is resolved, any of
+them, also when it is there already ("Room Aurora; Room Aurora"). `Save` alone does
+not resolve anyone; `Send` does.

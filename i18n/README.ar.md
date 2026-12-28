@@ -55,7 +55,7 @@ https://github.com/user-attachments/assets/33fbd886-a3eb-4b64-9a5b-6bf866578608
 ## 📋 المتطلبات
 
 - ‏Windows 10 أو 11 مع **Outlook الكلاسيكي** ("Outlook (classic)")، أو macOS مع **Outlook القديم** (Outlook > Legacy Outlook). لا يمكن التحكم بتطبيق Outlook الجديد عبر السكربتات على أي من المنصتين
-- **على Mac، ليس مع صندوق بريد Microsoft 365:** منذ أكتوبر 2026 لم يعد Outlook القديم لنظام Mac يتصل بـ Exchange Online. ومع خادم Exchange الخاص بالمؤسسة يعمل حتى 9 أكتوبر 2029 ([صفحة Microsoft](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)). كان صندوق بريد Outlook.com الشخصي لا يزال يتصل في ديسمبر 2026
+- **على Mac، لا يعمل صندوق بريد Microsoft 365 إلا حيث يكون EWS مفعّلًا:** منذ أكتوبر 2026 توقف Microsoft تدريجيًا الاتصال الذي يستخدمه Outlook القديم لنظام Mac ‏(EWS). ولا يعمل إلا حيث أبقاه مسؤول المؤسسة مفعّلًا، وينتهي للجميع في أبريل 2027 ([الجدول الزمني من Microsoft](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-ews-exchange-online)). ومع خادم Exchange الخاص بالمؤسسة يعمل حتى 9 أكتوبر 2029 ([صفحة Microsoft](https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac)). كان صندوق بريد Outlook.com الشخصي لا يزال يتصل في ديسمبر 2026
 - ‏Outlook مفتوح ومسجَّل الدخول فيه: يتصل به الخادم ولا يشغّله أبدًا
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) (أو Python 3.10 أو أحدث)
 

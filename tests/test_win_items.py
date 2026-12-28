@@ -373,3 +373,75 @@ def test_the_signature_named_in_the_profile(profile):
     profile.accounts["3"] = {"Account Name": "DANA (WORK)", "New Signature": "\0"}
     assert profile._profile_signature(dana, False) is None and profile._profile_signature(dana, True) is None
     assert profile._profile_signature(None, False) is None
+
+
+class Meeting(NS):
+    """A new event as Outlook has it: resolving anyone adds the rooms to the
+    location, also those it says already (tried 2026-12-28)."""
+
+    def add(self, name, kind, known=True):
+        def resolve():
+            r.Resolved = known
+            self.Location = "; ".join(filter(None, [self.Location, *(x.Name for x in self.Recipients if x.Type == 3)]))
+            return known
+        r = NS(Name=name, Type=kind, Resolved=False, Resolve=resolve, email=None, kind="person")
+        self.Recipients.append(r)
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("Room Aurora", "Room Aurora"), ("room aurora", "room aurora"), ("HQ, 2nd floor", "HQ, 2nd floor; Room Aurora"), ("HQ; Room Aurora", "HQ; Room Aurora"), ("", "Room Aurora"),
+    ("HQ; HQ;Lobby", "HQ; HQ;Lobby; Room Aurora"), ("Ana; Ana", "Ana; Ana; Room Aurora"),  # the user's own words stay as they are
+])
+def test_a_room_is_in_the_location_once(cal, said, kept):
+    from ms_outlook_mcp.tools import CreateEvent
+    a, saved = Meeting(**vars(event(Location=said))), []
+    a.Recipients, a.Save = [], lambda: saved.append((a.Location, [r.Name for r in a.Recipients if not r.Resolved]))
+    cal.app = lambda: NS(CreateItem=lambda kind: a)
+    cal._apply_fields, cal._add_files, cal._event_folder = lambda a, p: None, lambda a, files: None, lambda a: a.Parent
+    cal._add_attendees = lambda a, people, kind: [a.add(name, kind, name != "Nobody") for name in people]
+    out = cal.create_event(CreateEvent(subject="x", start="2027-01-04T09:00", end="2027-01-04T10:00", rooms=["Room Aurora"], attendees=["Ana", "Nobody"]))
+    assert saved == [(kept, ["Nobody"])] and out["location"] == kept and out["unresolved"] == ["Nobody"]
+
+
+def test_a_new_meeting_without_a_room_is_saved_as_it_is(cal):
+    from ms_outlook_mcp.tools import CreateEvent
+    a, saved = Meeting(**vars(event(Location="HQ; HQ"))), []
+    a.Recipients, a.Save = [], lambda: saved.append((a.Location, [r.Resolved for r in a.Recipients]))
+    cal.app = lambda: NS(CreateItem=lambda kind: a)
+    cal._apply_fields, cal._add_files, cal._event_folder = lambda a, p: None, lambda a, files: None, lambda a: a.Parent
+    cal._add_attendees = lambda a, people, kind: [a.add(name, kind) for name in people]
+    assert cal.create_event(CreateEvent(subject="x", start="2027-01-04T09:00", end="2027-01-04T10:00", attendees=["Ana"]))["location"] == "HQ; HQ"
+    assert saved == [("HQ; HQ", [False])]
+
+
+@pytest.mark.parametrize("change, kept", [
+    ({"add_attendees": ["Chen"]}, "Room Aurora"), ({"add_attendees": ["Nobody"]}, "Room Aurora"), ({"remove_attendees": ["Ana"]}, "Room Aurora"),
+    ({"location": "HQ; Room Aurora"}, "HQ; Room Aurora"), ({"location": "HQ"}, "HQ; Room Aurora"),
+    ({"subject": "y"}, "Room Aurora; Room Aurora"),  # as it was: not what was asked for
+])
+def test_a_change_to_a_meeting_leaves_the_room_in_its_location_once(cal, change, kept):
+    """Someone new, or an address looked up, put the room there again."""
+    from ms_outlook_mcp.tools import UpdateEvent
+    a, saved = Meeting(**vars(event(Location="Room Aurora; Room Aurora" if "subject" in change else "Room Aurora", MeetingStatus=1))), []
+    a.Recipients, a.Save = Few([]), lambda: saved.append(a.Location)
+    a.Recipients.Remove = lambda i: a.Recipients.pop(i - 1)
+    for name, kind in (("Ana", 1), ("Room Aurora", 3)):
+        a.add(name, kind)
+        a.Recipients[-1].Resolved = name != "Ana" or "subject" in change
+    cal._appointment, cal._own, cal._event_folder, cal._was_sent = lambda id: a, lambda id, a: None, lambda a: a.Parent, lambda a: "location" not in change
+    cal._added, cal._removed, cal._set_added, cal._set_removed = lambda a: [], lambda a: [], lambda a, who: None, lambda a, who: None
+    cal._person, cal._attachment_indexes, cal._add_files = lambda r: {"name": r.Name, "email": r.email}, lambda a, names: [], lambda a, files: None
+    cal._apply_fields = lambda a, p: setattr(a, "Location", p.location or a.Location)
+    cal._add_attendees = lambda a, people, kind: [a.add(name, kind, name != "Nobody") for name in people]
+    out = cal.update_event(UpdateEvent(id="E", **change))
+    assert saved == [kept] and out["location"] == a.Location == kept
+
+
+def test_a_meeting_is_sent_with_the_room_in_its_location_once(cal):
+    """One made in Outlook's window, say, with a name that is looked up only now."""
+    a, sent = Meeting(**vars(event(Location="HQ; Room Aurora", MeetingStatus=1))), []
+    a.Recipients, a.Send = Few([]), lambda: sent.append(a.Location)
+    a.add("Ana", 1)
+    a.add("Room Aurora", 3)
+    cal._own, cal._removed, cal._last_sent = lambda id, a_=None: a, lambda a: [], lambda a: "never"
+    assert cal.send_meeting("E")["sent"] and sent == ["HQ; Room Aurora"]
