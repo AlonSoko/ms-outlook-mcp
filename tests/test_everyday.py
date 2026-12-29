@@ -675,7 +675,7 @@ def test_a_new_body_on_the_mac():
     m.content = Prop(plain[5:])
     b._message = lambda id: NS(account=Prop(None), reply_to=lambda **kw: m)
     b._into_drafts, b._add_recipients = lambda r, acct: r, lambda *a: []
-    b.respond(NS(id="1", body="New", body_format="text", signature=None, attachments=[]), "reply", [])
+    b.respond(NS(id="1", body="New", body_format="text", signature=None, attachments=[], from_mailbox=None), "reply", [])
     assert be._text_lines(m.content.value)[0] == ["New", "On 26/12/2026, 0:24, \"Ben\" <ben@example.com> wrote:", "Their words"]
     b._signature = lambda name: NS(content=Prop(doc(SIG)))
     assert b._signature_html("Ana").endswith(as_signature(SIG))

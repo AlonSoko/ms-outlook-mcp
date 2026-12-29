@@ -474,7 +474,7 @@ Sensitivity = Literal["normal", "personal", "private", "confidential"]
 FROM_HELP = ("Whom the message is from, when not the user: a shared mailbox, or a person or group the user may send for "
              "(an address, or a name in the address book), or another of the user's accounts. \"me\": the user, through the "
              "account the draft has. `from` in the answer says whom it is from. "
-             "Whether the user may send for someone, only Exchange knows, once it is sent. Windows only.")
+             "Whether the user may send for someone, only Exchange knows, once it is sent.")
 
 
 class SendOptions(Params):
@@ -696,7 +696,7 @@ class Respond(Params):
     body: str = Field("", description="Your text, placed above the original message.")
     body_format: BodyFormat = "text"
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files to attach.")
-    from_mailbox: str | None = Field(None, min_length=1, description="For a message in a shared mailbox, that mailbox if left out. " + FROM_HELP)
+    from_mailbox: str | None = Field(None, min_length=1, description="For a message in a shared mailbox, that mailbox if left out (on Windows). " + FROM_HELP)
 
 
 class Reply(Respond):
@@ -838,9 +838,9 @@ def list_events(p: ListEvents) -> dict[str, Any]:
     """Events between two times, each occurrence of a recurring event on its own,
     in order: subject, times, place, free/busy status, and where it is so `all_day`,
     `meeting` (with its organizer and your answer), `recurring`, `cancelled`. An
-    occurrence's id ("<series id>@<time>") reaches that occurrence alone, on the
-    Mac only to read it; the part before the "@" reaches the whole series. One
-    that was moved or changed may have an id of its own, with a `series_id`."""
+    occurrence's id ("<series id>@<time>") reaches that occurrence alone; the
+    part before the "@" reaches the whole series. One that was moved or changed
+    may have an id of its own, with a `series_id`."""
     from ..errors import OutlookError
     if p.start >= p.end:
         raise OutlookError("`start` must be before `end`.")
@@ -1058,7 +1058,7 @@ class CreateEvent(EventFields):
     attendees: People = Field(default_factory=list, description="Required attendees: addresses or names. Makes it a meeting. Windows only.")
     optional_attendees: People = Field(default_factory=list, description="Windows only.")
     rooms: list[str] = Field(default_factory=list, description="Rooms to book (names or addresses, see outlook_list_rooms). Windows only.")
-    recurrence: Recurrence | None = Field(None, description="Makes a series. Windows only.")
+    recurrence: Recurrence | None = Field(None, description="Makes a series.")
     address_book_only: bool = Field(False, description=ADDRESS_BOOK_ONLY)
     attachments: list[str] = Field(default_factory=list, description="Absolute paths of files on this computer to attach.")
 
@@ -1108,7 +1108,8 @@ class UpdateEvent(EventFields):
 def update_event(p: UpdateEvent) -> dict[str, Any]:
     """Change an event (the fields given; the rest stay, and `start` alone
     moves the event at its length). An occurrence's id
-    changes that occurrence only (Windows); the series' id, the part before the
+    changes that occurrence only (on the Mac not its categories, attachments and
+    `private`); the series' id, the part before the
     "@", changes every one, past ones too (give `start` and `end` on the date
     outlook_get_event gives for the series: only the time of day changes, and the
     occurrences then have new ids).
@@ -1176,7 +1177,7 @@ def delete_event(p: DeleteEvent) -> dict[str, Any]:
     were invited to needs `send_response`: false removes it from your
     calendar without a message (declined on your side; Exchange may still
     show the organizer that), true declines it and tells the organizer. An
-    occurrence's id deletes that occurrence only (Windows): it does not go
+    occurrence's id deletes that occurrence only: it does not go
     to Deleted Items and can't be restored, so confirm with the user first.
     The series' id, the part before its "@", deletes the whole series. On Windows, when the event went to
     Deleted Items, the answer gives the `calendar` it was in and its `id`

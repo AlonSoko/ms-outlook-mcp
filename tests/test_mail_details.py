@@ -222,7 +222,7 @@ def test_a_draft_that_fails_on_the_mac_is_taken_back(mac):
     class CommandError(Exception):
         errornumber = -1712
     new = NS(send_at=None, read_receipt=None, delivery_receipt=None, sensitivity=None, account="ben", body="Hi", body_format="text", signature=None,
-             subject="Plan", importance="normal", to=["x@example.com"], cc=[], bcc=[], attachments=["a.pdf"], id="1")
+             subject="Plan", importance="normal", to=["x@example.com"], cc=[], bcc=[], attachments=["a.pdf"], id="1", from_mailbox=None)
     makes = (lambda: mac.create_draft(new), lambda: mac.respond(new, "reply", []), lambda: mac.respond(new, "forward", ["x@example.com"]))
     for make in makes:
         assert make() == {"id": "1"} and mac.draft.deleted == 0

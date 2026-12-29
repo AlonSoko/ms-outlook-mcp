@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Iterator
 
 from ..errors import OutlookError, reason, unexpected
+from ..recurrence import WEEK, WHICH, begins as series_begins, rhythm as new_rhythm
 from . import DAYS_ONLY, DEFAULT_FOLDERS, default_name, descend, name_from_path, name_in_path, other_inbox, same_name, split_path, written
 
 OL_FOLDER_INBOX = 6
@@ -72,9 +73,7 @@ IMPORTANCE = {0: "low", 1: "normal", 2: "high"}
 TASK_STATUS = {0: "not_started", 1: "in_progress", 2: "completed", 3: "waiting", 4: "deferred"}
 RESPONSES = {0: "none", 1: "organizer", 2: "tentative", 3: "accepted", 4: "declined", 5: "not_responded"}
 SHOW_AS = {0: "free", 1: "tentative", 2: "busy", 3: "out_of_office", 4: "working_elsewhere"}
-WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DAY_MASK = {"sun": 1, "mon": 2, "tue": 4, "wed": 8, "thu": 16, "fri": 32, "sat": 64}
-WHICH = ("first", "second", "third", "fourth", "last")  # a pattern's Instance, from 1
 # PidLidFInvited: set once a meeting's invitations have gone out.
 PROP_FINVITED = "http://schemas.microsoft.com/mapi/id/{00062002-0000-0000-C000-000000000046}/8229000B"
 # Ours, on a meeting: who was taken off it since it was last sent, so that
@@ -2855,7 +2854,7 @@ class WinBackend:
         moves = bool(r and r.new_days and asked != was)
         begins = next(planned(was, **now)) if r else None  # a pattern may start on a day it doesn't have
         if r and r.new_days:
-            rhythm = self._new_rhythm(r, asked if p.start else begins, now, moves)
+            rhythm = new_rhythm(r, asked if p.start else begins, now, moves)
             first = next(planned(asked, **{**rhythm, "interval": 1}))
             if first == was and rhythm == now:  # the pattern it has, said again
                 rhythm = None
@@ -3185,40 +3184,6 @@ class WinBackend:
                 "changed_occurrences": changed}
 
     @staticmethod
-    def _new_rhythm(r, day: dt.date, now: dict[str, Any] | None = None, moves: bool = False) -> dict[str, Any]:
-        """The days asked for, for a series that starts on `day` or after it.
-        Without `every`, or with the one it has, the rest stays as `now`; but
-        `every` alone is every single one, and with `moves`, another first day,
-        it says the days anew."""
-        from ..tools import rhythm_fault
-        out = dict(now or {}) if r.every is None or now and r.every == now["every"] and not moves else {}
-        every = r.every or out["every"]
-        days, which = [d for d in WEEK if d in r.days] or out.get("days"), r.which or out.get("which")
-        fault = rhythm_fault(every, days, which)
-        if fault:
-            raise OutlookError(f"The series repeats every {every} now, and {fault}. Say it whole, with `every`; nothing was changed.")
-        new = {"every": every, "interval": r.interval or (1 if r.every else out["interval"])}
-        if every == "week":
-            new["days"] = days or [WEEK[day.weekday()]]
-        elif which:
-            new.update(days=days, which=which)
-        elif every != "day":
-            new["day_of_month"] = day.day if moves else out.get("day_of_month", day.day)
-        if every == "year":
-            new["month"] = day.month if moves else out.get("month", day.month)
-        return new
-
-    @classmethod
-    def _begins(cls, r, day: dt.date) -> tuple[dict[str, Any], dt.date]:
-        """A new series' days, and the first of them from `day` on."""
-        from ..recurrence import planned
-        rhythm = cls._new_rhythm(r, day)
-        first = next(planned(day, **{**rhythm, "interval": 1}))
-        if r.until and r.until < first:
-            raise OutlookError(f"The first day of that pattern is {first}, after `until`; nothing was changed.")
-        return rhythm, first
-
-    @staticmethod
     def _set_rhythm(rp, every, interval, days=(), which=None, day_of_month=None, month=None) -> None:
         # Outlook counts years in months. An interval set after the month of a
         # "last Thursday of November" makes it January.
@@ -3226,7 +3191,7 @@ class WinBackend:
         rp.RecurrenceType = kind
         if which:
             rp.Interval = interval * (12 if every == "year" else 1)
-            rp.Instance = WHICH.index(which) + 1
+            rp.Instance = WHICH.index(which) + 1  # from 1
         if days:
             rp.DayOfWeekMask = sum(DAY_MASK[d] for d in days)
         if day_of_month:
@@ -3250,8 +3215,8 @@ class WinBackend:
     def _recur(cls, a, r, start, begins=None) -> None:
         """Make an event a series, from the first day of the pattern on. `start`
         is local, without an offset: Params in tools makes every time so.
-        `begins`: what _begins said, if it was asked before."""
-        rhythm, first = begins or cls._begins(r, start.date())
+        `begins`: what recurrence.begins said, if it was asked before."""
+        rhythm, first = begins or series_begins(r, start.date())
         rp = a.GetRecurrencePattern()
         cls._set_rhythm(rp, **rhythm)
         if first != start.date():  # Outlook would keep a first date on which nothing happens
@@ -3306,7 +3271,7 @@ class WinBackend:
             if not p.recurrence.every:
                 raise OutlookError("This event doesn't repeat, so there is no pattern to change; nothing was changed. To make it "
                                    "a series, say `every` in `recurrence`.")
-            begins = self._begins(p.recurrence, self._clocks(a)[0](com_time(p.start) if p.start else a.Start).date())
+            begins = series_begins(p.recurrence, self._clocks(a)[0](com_time(p.start) if p.start else a.Start).date())
         if (p.start or p.end or p.all_day is not None or p.recurrence) and a.RecurrenceState == 1:  # a whole series
             plan = self._series_change(a, p)
             p = p.model_copy(update={"start": None, "end": None, "all_day": None, "recurrence": None})

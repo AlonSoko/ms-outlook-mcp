@@ -1089,8 +1089,8 @@ the other side.
   `email address` there from the start and after a sync. Without the right to send for
   that mailbox `send` gives no error; the message is back in Drafts seconds later,
   and Outlook's Sync Errors window says why.
-- **One date of a series** (`get occurrence of … at …`) can be moved and deleted,
-  and the server has it. `accept meeting` or `decline meeting` on it leaves the
+- **One date of a series** (`get occurrence of … at …`) can be moved, and the server
+  has it (see 2026-12-29 for what is lost). `accept meeting` or `decline meeting` on it leaves the
   answer in the Outbox for good ("An unknown error has occurred in Outlook"), all
   four that were tried; those for the whole series and for changed dates go out.
 - An answer given while the calendar still has the meeting's old time is sent and
@@ -1100,3 +1100,50 @@ the other side.
 Windows: a room's name is added to `Location` when a recipient is resolved, any of
 them, also when it is there already ("Room Aurora; Room Aurora"). `Save` alone does
 not resolve anyone; `Send` does.
+
+## Making series, and one date of them, on the Mac (2026-12-29, Outlook 16.118)
+
+In an Exchange calendar. What the server had was read from another user's Outlook
+(free/busy), since the Mac shows its own idea of it.
+
+- **`set recurrence`** takes a whole record in 0.06 s: `start date` (midnight),
+  `end date` {`end type`, `data`}, `recurrence type`, `occurrence interval`, and as
+  needed `day of month`, `month number`, `ordinal` (1 to 4, 5 is the last) and `days of
+  week` with all seven. The server has the series half a second later.
+- A start that is on no day of the pattern stays the event's start, and nothing
+  happens on it: the first date has to be worked out before.
+- Every second year is refused (-2710); every 24 months is the same. **996 months
+  reach the server and 1008 do not**, without an error, and as long as such a series
+  is there, no new event of that calendar reaches the server.
+- **`get occurrence of … at …`** makes an event of that date, also when it is only
+  looked at. It has an `exchange id` within a second, and sometimes another `id` then.
+  A time at which there is none gives -10008.
+- A date's times set in one `set properties` after it has its `exchange id` were on
+  the server 48 times of 48, with other events coming and going meanwhile. Set at
+  once, one in ten was undone. All its fields in one `set properties` are ignored,
+  without an error; one by one they stay, except `is private` and `category`, which
+  don't. An attachment stayed on the Mac in one test and went in another.
+- **Whole days of a series kept in another time zone**: asked for midnight here,
+  Outlook gives an event with that day, but notes the day before as the changed or
+  deleted one (`EXDATE`), and asked for the day's start there it gives -10008. Series
+  with hours are right in other zones too.
+- **The server takes a date only between its neighbours**, on another day than either
+  and without overlap, each where it is now; deleted ones don't count. The days are
+  those of the series' own time zone: with one kept in New York's, seen from UTC+3, it
+  took a date on the day here of the one before, and not one on the day there of the
+  next. The Mac shows it in its new place all the same.
+- **A series whose dates overlap** (5 days, every day) is taken by the Mac and never
+  gets to the server; other new events do. Dates that touch (whole days, every day)
+  get there. Outlook for Windows makes both.
+- `get occurrence of` finds a date that was moved by the time it was planned for, and
+  not by the one it has now. A date of whole days keeps its series' time zone, also in
+  a series with hours.
+- **`delete` of a date that has an `exchange id` stays on this Mac**: of 10 dates moved
+  before, the server kept all 10 where they were. A change to the series sends the
+  deletion too, also its own subject set again ("" for none: `missing value` is refused,
+  -1700): 20 of 20, and the series' other moved
+  and deleted dates stayed as they were.
+- **A sender** (`sender` {name, address}) is taken on drafts, replies and forwards, any
+  words as well as an address. `account` can be set on a draft too; it stays in the
+  Drafts it is in, and gets that account's own sender. `resolve names` finds a shared
+  mailbox by its name, the start of a word of it, or its address.

@@ -131,7 +131,7 @@ def test_windows_times_go_in_as_wall_clock():
 @pytest.mark.skipif(sys.platform != "darwin", reason="the Mac backend needs appscript")
 def test_mac_refuses_one_occurrence():
     from ms_outlook_mcp.backend.mac import MacBackend
-    with pytest.raises(OutlookError, match="can be read, not changed"):
+    with pytest.raises(OutlookError, match="one occurrence of a meeting can't be answered.*whole series with its id: '31'"):
         MacBackend()._event("31@2026-12-21T10:00")
 
 
@@ -273,7 +273,7 @@ def test_mac_invited_meeting_is_left_alone_when_a_category_is_refused():
     ev = type("Ev", (), {})()
     for prop in ("free_busy_status", "has_reminder", "reminder_time", "is_private", "category"):
         setattr(ev, prop, type("P", (), {"set": lambda _self, v, prop=prop: written.append(prop)})())
-    b._event = lambda id: ev
+    b._to_change = lambda id: (ev, None)
     b._invited = lambda e: True
     with pytest.raises(OutlookError, match="No such categories"):
         b.update_event(UpdateEvent(id="42", show_as="free", reminder_minutes=-1, private=True, categories=["Nope"]))
@@ -620,7 +620,7 @@ def test_mac_deleting_an_invited_meeting_declines_it_and_checks_it_left(still_th
             self.subject = type("P", (), {"get": staticmethod(lambda: "Planning" if still_there else (_ for _ in ()).throw(RuntimeError("gone")))})()
 
     b = object.__new__(MacBackend)
-    b._event = lambda id: Ev()
+    b._to_change = lambda id: (Ev(), None)
     b._invited = lambda ev: True
     b.respond_to_meeting = lambda id, r, c, s: {"subject": "Planning", "start": "x", "organizer_told": s}
     with pytest.raises(OutlookError, match="send_response false removes it quietly"):

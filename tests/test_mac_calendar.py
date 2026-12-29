@@ -179,7 +179,7 @@ def test_mac_lists_each_occurrence_of_a_series():
     assert [(e["id"], e["start"], e["end"][11:16], e["recurring"], e.get("series_id")) for e in out["events"]] == [
         ("5@2026-12-01T09:00", "2026-12-01T09:00:00", "10:00", True, "5"), ("7", "2026-12-08T12:00:00", "13:00", False, None),
         ("6", "2026-12-09T15:00:00", "16:00", True, "5"), ("5@2026-12-15T09:00", "2026-12-15T09:00:00", "10:00", True, "5")]
-    assert [e.get("changed_occurrence") for e in out["events"]] == [None, None, True, None] and 'the part of the id before the "@"' in out["note"]
+    assert [e.get("changed_occurrence") for e in out["events"]] == [None, None, True, None] and "note" not in out
     out = listed(b, D(2026, 12, 1), D(2026, 12, 20), limit=2)
     assert out["count"] == 2 and out["more"] and len(out["events"]) == 2
     assert "note" not in listed(b, D(2026, 12, 8, 11), D(2026, 12, 8, 14))
@@ -262,19 +262,13 @@ def test_mac_saves_a_file_of_one_occurrence(tmp_path):
 
 
 @mac_only
-def test_mac_reads_one_occurrence_and_changes_none():
-    from ms_outlook_mcp.tools import UpdateEvent
+def test_mac_reads_one_occurrence():
     weekly = series(5, D(2026, 6, 2, 9), "FREQ=WEEKLY;BYDAY=TU")
     b = backend(weekly)
     assert b._to_read("5@2026-12-15T09:00") == (weekly, (D(2026, 12, 15, 9), D(2026, 12, 15, 10))) and b._to_read("5") == (weekly, None)
     for gone in ("5@2026-12-16T09:00", "5@2026-12-15T10:00", "5@", "5@soon", "5@2026-12-15T09:00Z"):
         with pytest.raises(OutlookError, match="has no occurrence at"):
             b._to_read(gone)
-    for change in (lambda: b.delete_event("5@2026-12-15T09:00"), lambda: b.update_event(UpdateEvent(id="5@2026-12-15T09:00", subject="x")),
-                   lambda: b.respond_to_meeting("5@2026-12-15T09:00", "accept", "", False)):
-        with pytest.raises(OutlookError, match="can be read, not changed; nothing was changed.* the whole series with its id: '5'"):
-            change()
-    assert weekly.changes == []
 
 
 @mac_only
@@ -405,7 +399,7 @@ def test_mac_says_that_it_sends_no_meetings_rather_than_ask_for_the_setting(monk
 def test_mac_changes_no_pattern_and_says_so():
     from ms_outlook_mcp.tools import UpdateEvent
     b = backend()
-    b._event, b._invited = lambda id: None, lambda ev: False
+    b._to_change, b._invited = lambda id: (None, None), lambda ev: False
     with pytest.raises(OutlookError, match="can't be changed on the Mac yet.*Nothing was changed"):
         b.update_event(UpdateEvent(id="1", subject="x", recurrence={"until": "2027-06-30"}))
 

@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，原地修改
 
-`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（格式會保留），重寫你自己嗰段文字就用 `body`。兩種做法都會保留引用嘅原文同簽名。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。`from_mailbox` 可以代共用信箱，或者代俾咗權限你嘅人寫信；回覆共用信箱入面嘅郵件嗰陣，草稿嘅寄件人預設係嗰個信箱，除非你另有要求。
+`outlook_create_draft`、`outlook_reply` 同 `outlook_forward` 收純文字（段落之間留一行空行）或者 HTML。`signature` 會將你嘅簽名擺喺內文下面（"default"，或者 `outlook_list_signatures` 入面嘅一個名）。你要求改嘢嗰陣，`outlook_update_draft` 改返同一封草稿：改幾隻字用 `edits`（格式會保留），重寫你自己嗰段文字就用 `body`。兩種做法都會保留引用嘅原文同簽名。喺 Windows，草稿仲可以設定延遲傳送、讀取回條同送達回條，以及敏感度。`from_mailbox` 可以代共用信箱，或者代俾咗權限你嘅人寫信；喺 Windows，回覆共用信箱入面嘅郵件嗰陣，草稿嘅寄件人預設係嗰個信箱，除非你另有要求。
 
 ### 🧵 對話串
 
@@ -214,7 +214,7 @@ uv sync
 
 ### 🗓️ 日曆同排期
 
-某段時間入面嘅事件（每次重複會逐次列出）、共用郵箱或者同事嘅日曆、與會者嘅回覆。`outlook_find_time` 會建議個個都得閒嘅時間，可以分必要同選擇性與會者、揀會議室、設定辦公時間同工作日，暫定嘅時間可以當忙或者當得閒。喺 Windows，會議可以新增、寄出、更新同取消，一個系列入面嘅其中一次都可以單獨改。
+某段時間入面嘅事件（每次重複會逐次列出）、共用郵箱或者同事嘅日曆、與會者嘅回覆。`outlook_find_time` 會建議個個都得閒嘅時間，可以分必要同選擇性與會者、揀會議室、設定辦公時間同工作日，暫定嘅時間可以當忙或者當得閒。一個系列入面嘅其中一次可以單獨改或者刪。喺 Windows，會議可以新增、寄出、更新同取消。
 
 ### 🧹 安全咁批量修改
 
@@ -271,12 +271,11 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 工具、參數同傳返嚟嘅結果，兩個平台都一樣。Mac 嘅舊版 Outlook 開放俾 script 嘅功能比 Windows 嘅傳統版 Outlook 少，所以以下呢啲只限 Windows。喺 Mac，只限 Windows 嘅工具唔會列出嚟，只限 Windows 嘅參數會拒絕並且講明原因：
 
 - 新增、修改或者取消有與會者嘅會議（Mac 可以回覆邀請、管理自己嘅約會同讀取忙閒狀態）
-- 新增重複嘅事件，同埋單獨改或者刪一個系列入面嘅其中一次（Mac 可以逐次列出同讀取，但會改成個系列）
+- 改事件點樣重複，或者改一個系列幾時完（Mac 可以新增系列，亦可以改或者刪成個系列或者其中一次；淨係改其中一次嗰陣，唔會保留類別、附件同「私人」標記；人哋邀請你嘅會議，淨係改得成個系列）
 - 刪咗嘅事件：列出、放返入日曆，或者徹底移除
 - 用名或者地址讀其他人嘅日曆（`owner`），同埋狀態 `working_elsewhere`
 - 規則、會議室清單、Outlook 嘅最近收件人，同埋某人嘅職銜、電話、上司同下屬
 - 草稿嘅延遲傳送、回條同敏感度，同埋 `signature` 嘅 "default"（Mac 用個名嚟揀簽名）
-- 代共用信箱或者其他人寫信（`from_mailbox`）
 - 將郵件存做 .msg（Mac 存做 .eml），同埋讀夾附嘅 .msg 檔案
 - 工作嘅完成百分比（`percent_complete`；Mac 只分完成同未完成）
 - 認出喺獨立視窗打開咗嘅係邊個活動或者工作（Mac 只會俾到視窗標題）、讀取喺閱讀窗格寫緊嘅回覆，同埋打開系列入面嘅其中一次（Mac 會打開成個系列）
@@ -307,7 +306,7 @@ Outlook 會提防佢唔信任嘅程式用 script 操作佢。佢彈出嚟嘅提�
 - `outlook_discard_draft`：刪除未寄出嘅草稿（搬去「刪除的郵件」）
 - `outlook_list_events`、`outlook_get_event`：日曆喺某段時間入面嘅事件，同一個事件嘅完整內容，連與會者嘅回覆同網上會議嘅加入連結（Teams、Zoom、Google Meet、Webex、GoTo）
 - `outlook_list_calendars`、`outlook_search_events`：開咗嘅郵箱入面所有日曆，同埋按文字、主題、地點或者類別喺所有日曆搵到嘅事件（每個附所在日曆）
-- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會，喺 Windows 仲包括有與會者、會議室同重複設定嘅會議；會議只會儲存，唔會寄出。每次重複都有自己嘅 id（`<series_id>@<time>`）。喺 Windows，更改時用 `recurrence` 可以改重複活動幾時完或者邊日舉行（「延長到六月」、「每兩星期一次」、「每月最後一個星期四」），又或者令單次活動變成重複；移動過、改過或者刪除咗嘅日子會保持原狀，保持唔到就會先問。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
+- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：約會（單次或者重複），喺 Windows 仲包括有與會者同會議室嘅會議；會議只會儲存，唔會寄出。每次重複都有自己嘅 id（`<series_id>@<time>`）。喺 Windows，更改時用 `recurrence` 可以改重複活動幾時完或者邊日舉行（「延長到六月」、「每兩星期一次」、「每月最後一個星期四」），又或者令單次活動變成重複；移動過、改過或者刪除咗嘅日子會保持原狀，保持唔到就會先問。如果係人哋邀請你嘅會議，就只會改你自己嗰份嘅類別、提醒、顯示為同私人標記，唔會通知任何人。喺 Windows，每個參與者都會講明背後係乜：通訊錄入面嘅人、會議室或者群組（群組會附成員數目），定係外部地址；`address_book_only` 會拒絕通訊錄冇嘅參與者。事件都可以帶檔案：建立時用 `attachments`，修改時用 `add_attachments` 同 `remove_attachments`，讀取同儲存時喺 `outlook_read_attachment` 同 `outlook_save_attachment` 指定 `event`。受邀嘅會議可以用 `outlook_delete_event` 加 `send_response` 由日曆移除：false 唔會發任何嘢俾組織者（Exchange 仍然可能向組織者顯示你已拒絕），true 拒絕並話俾組織者知。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：「刪除的郵件」入面嘅事件（每個都附埋所在嘅資料夾），同埋將其中一個放返入日曆。設定咗 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 之後，`outlook_delete_event` 加 `permanent` 會將事件由「刪除的郵件」移除，但只限已經喺嗰度嘅事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：寄出邀請或者更新，或者取消會議；要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暫定或者拒絕；要通知召集人就要 `OUTLOOK_MCP_ALLOW_SEND=1`

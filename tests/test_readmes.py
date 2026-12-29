@@ -218,7 +218,7 @@ def test_each_lists_the_same_windows_only_features(lang):
 COVERED_BY = {
     "meetings with attendees": ["outlook_send_meeting", "outlook_cancel_meeting", "attendees", "optional_attendees", "rooms",
                                 "address_book_only", "add_attendees", "remove_attendees"],
-    "recurring event": ["recurrence"],
+    "how an event repeats": ["recurrence"],
     "Deleted events": ["outlook_list_deleted_events", "outlook_restore_event", "permanent"],
     "`owner`": ["owner"],
     "`working_elsewhere`": ["show_as"],
@@ -228,7 +228,6 @@ COVERED_BY = {
     "receipts": ["read_receipt", "delivery_receipt"],
     "sensitivity": ["sensitivity"],
     "`signature` \"default\"": ["signature"],
-    "`from_mailbox`": ["from_mailbox"],
     ".msg": ["format"],
     "`percent_complete`": ["percent_complete"],
 }
