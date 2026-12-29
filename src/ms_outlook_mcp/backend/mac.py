@@ -68,6 +68,11 @@ def _priority(value) -> str:
     return {k.priority_high: "high", k.priority_low: "low"}.get(value, "normal")
 
 
+def title_of(subject) -> str:
+    """An event's title, "" for one without: Outlook gives its "missing value"."""
+    return subject if isinstance(subject, str) else ""
+
+
 def iso(value: Any) -> str | None:
     if isinstance(value, dt.datetime):
         return value.replace(tzinfo=None).isoformat(timespec="seconds")
@@ -242,6 +247,8 @@ class MacBackend:
     def __init__(self) -> None:
         self._app = None
         self._inboxes: dict[Any, tuple[float, bool]] = {}  # what _own_inbox found, and when
+        # The events made here or waited for by _settled: when, and whether the server was done (None: not waited for yet).
+        self._fresh: dict[int, tuple[float, bool | None]] = {}
 
     def setup_thread(self) -> None:
         pass
@@ -1957,12 +1964,10 @@ class MacBackend:
         events = []
         for i, eid in enumerate(ids):
             subject, s, e, allday, loc, org, fbs, rec, zone, invited = (c[i] for c in cols)
-            if subject == k.missing_value:
-                continue  # Outlook's leftovers without a subject (seen after failed sends)
             organizer = org if isinstance(org, str) and org else None
             mine = organizer is not None and me in organizer.casefold()
             s, e = whole_days(s, e, allday, zone)
-            events.append({"id": str(eid), "subject": subject, "start": iso(s), "end": iso(e),
+            events.append({"id": str(eid), "subject": title_of(subject), "start": iso(s), "end": iso(e),
                            "all_day": bool(allday), "location": loc if isinstance(loc, str) and loc else None,
                            # In an Exchange account every event has an organizer, those without anyone invited too.
                            "meeting": organizer is not None and (not mine or bool(isinstance(invited, list) and invited)),
@@ -2089,7 +2094,7 @@ class MacBackend:
         org = p.get(k.organizer)
         start, end = when or _times_of(ev, p)
         out: dict[str, Any] = {
-            "id": id if when else own_id(ev), "subject": p.get(k.subject) or "", "start": iso(start), "end": iso(end),
+            "id": id if when else own_id(ev), "subject": title_of(p.get(k.subject)), "start": iso(start), "end": iso(end),
             "all_day": bool(p.get(k.all_day_flag)), "location": p.get(k.location) or None,  # k.missing_value counts as false
             "organizer": org if isinstance(org, str) and org else None,
             "show_as": self._show_as(p.get(k.free_busy_status)),
@@ -2245,13 +2250,21 @@ class MacBackend:
         ev = self.app().make(new=k.calendar_event, at=cal, with_properties={
             k.subject: p.subject, k.start_time: start, k.end_time: start + (p.end - p.start)})
         try:
+            self._fresh[ev.id.get()] = time.monotonic(), None
             if series:
                 self._repeat(ev, series)
             self._add_files(ev, p.attachments)
             self._set_fields(ev, p.model_copy(update={"subject": None, "start": None, "end": None}), cats)
         except Exception as exc:
             if not no_answer(exc):  # then Outlook may still be at it
-                ev.delete()  # no half-made event left behind
+                try:
+                    settled = self._settled(ev, 0)
+                    ev.delete()
+                except Exception as then:  # noqa: BLE001 - what went wrong first is told first
+                    raise OutlookError(f"{reason(exc).rstrip('.')}. But the unfinished event may still be there ({reason(then).rstrip('.')}): "
+                                       "look for it with outlook_list_events and delete it.") from exc
+                if not settled:
+                    raise OutlookError(f"{reason(exc).rstrip('.')}. {self.NOT_SETTLED.format(what='what was made of it may come back')}") from exc
             raise
         out = self.get_event(str(ev.id.get()), "none", 0)
         if p.reminder_minutes is None and out["reminder_minutes"] >= 0:
@@ -2445,6 +2458,50 @@ class MacBackend:
         acct = ev.account.get()
         return any(kind == "exchange" and a == acct for kind, a in self._accounts())
 
+    NOT_SETTLED = ("Outlook's server may still have been busy with this event, so {what}. "
+                   "See with outlook_list_events how it is in a minute.")
+
+    def _settled(self, ev, quiet: float = 2) -> bool:
+        """Wait until the server is done with an event that was made or changed
+        in the last minute, and say whether it surely is. It answers for about a
+        second after it has the event, and each answer undoes what was changed
+        meanwhile. One that is deleted before the server has it comes back.
+        Neither gives an error. What is changed after that stays, so an event is
+        waited for once (all tried 2026-12-30). One the server didn't get in
+        time is only looked at again, and the others are given less time."""
+        import appscript
+        began = time.monotonic()
+        self._fresh = {i: v for i, v in self._fresh.items() if began - v[0] < 60}
+        try:
+            if not self._syncs(ev):
+                return True
+            number = ev.id.get()
+            made_here, done = number in self._fresh, self._fresh.get(number, (0, None))[1]
+            if done:
+                return True
+            to_get_there = 0 if done is False else 3 if any(d is False for _, d in self._fresh.values()) else 10
+            was = None
+            while True:
+                now = there, at = ev.exchange_id.get(), ev.modification_date.get()
+                # Only at first, and not for one made here: with an answer comes the date of the server's clock.
+                if was is None and not made_here and isinstance(at, dt.datetime) and dt.datetime.now() - at > dt.timedelta(minutes=1):
+                    return True
+                if now != was:
+                    was, since = now, time.monotonic()
+                has_it = there not in (None, "", appscript.k.missing_value)
+                if has_it and time.monotonic() - since >= quiet:
+                    if quiet:
+                        self._fresh[number] = time.monotonic(), True
+                    return True
+                if time.monotonic() - began >= (10 if has_it else to_get_there):
+                    break
+                time.sleep(0.1)
+            self._fresh[number] = time.monotonic(), False  # offline, say
+        except Exception as exc:  # noqa: BLE001 - what it doesn't tell is no reason not to go on
+            if no_answer(exc):
+                raise
+        return False
+
     @staticmethod
     def _sent_up(ev, seconds: float = 4) -> None:
         """Wait until Exchange has an event, or for as long as that takes when
@@ -2555,7 +2612,7 @@ class MacBackend:
         server doesn't know it: it would be gone here alone, and for everyone
         else be where it was (tried 2026-12-29). So the series gets its own
         subject again, which leaves its other occurrences as they are."""
-        ev, subject = date.event, (date.event or series).subject.get() or ""
+        ev, subject = date.event, title_of((date.event or series).subject.get())
         out = {"deleted": True, "subject": subject, "occurrence": iso(date.times[0]),
                "note": "Only this occurrence; the rest of the series stays. It can't be brought back from here."}
         if not date.planned:
@@ -2585,8 +2642,7 @@ class MacBackend:
             ev = None
             time.sleep(0.3)
             try:
-                title = series.subject.get()
-                series.subject.set(title if isinstance(title, str) else "")  # it doesn't take back the value it gives for none
+                series.subject.set(title_of(series.subject.get()))  # it doesn't take back the value it gives for none
             except Exception as exc:  # noqa: BLE001
                 if no_answer(exc):
                     raise
@@ -2601,9 +2657,11 @@ class MacBackend:
         ev, date = self._to_change(p.id)
         if date is None and self._invited(ev):
             not_organizer(p)
-            self._set_fields(ev, p)
+            cats = self._precheck(p)
+            settled = self._settled(ev)
+            self._set_fields(ev, p, cats)
             out = self.get_event(str(ev.id.get()), "none", 0)
-            out["note"] = INVITED_NOTE
+            out["note"] = INVITED_NOTE if settled else f"{INVITED_NOTE} {self.NOT_SETTLED.format(what='this change may not stay')}"
             return out
         if p.add_attendees or p.remove_attendees:
             raise OutlookError(self.WINDOWS_ONLY.format(what="Changing attendees"))
@@ -2612,9 +2670,12 @@ class MacBackend:
         if p.recurrence:
             raise OutlookError("How an event repeats can't be changed on the Mac yet; change it in Outlook. Nothing was changed.")
         self._own(p.id, ev)
-        p = self._with_end(ev, p)
-        cats = self._precheck(p)  # everything that can be refused, before the first change
-        detach = self._attachment_picks(ev, p.remove_attachments)
+        # Everything that can be refused, before the wait and the first change.
+        cats, asked = self._precheck(p), p
+        p, detach = self._with_end(ev, asked), self._attachment_picks(ev, asked.remove_attachments)
+        settled = self._settled(ev)
+        if ev.id.get() in self._fresh:  # its times and files are now the ones that stay
+            p, detach = self._with_end(ev, asked), self._attachment_picks(ev, asked.remove_attachments)
         self._add_files(ev, p.add_attachments)  # what can still fail, undone if it does
         # From here on nothing is refused: only an unexpected Outlook error can stop it.
         for _, a in reversed(detach):  # from the end: Outlook's references are by position
@@ -2623,6 +2684,8 @@ class MacBackend:
         out = self.get_event(str(ev.id.get()), "none", 0)
         if detach:
             out["removed_attachments"] = [n for n, _ in detach]
+        if not settled:
+            out["note"] = self.NOT_SETTLED.format(what="this change may not stay")
         return out
 
     def send_meeting(self, id: str) -> dict[str, Any]:
@@ -2664,13 +2727,15 @@ class MacBackend:
                                    "Outlook so the attendees are told.")
         if date:
             return self._delete_date(ev, date)
-        subject = ev.subject.get() or ""  # Outlook's "missing value" counts as nothing
+        subject = title_of(ev.subject.get())
+        settled = self._settled(ev, 0)
         ev.delete()
-        return {"deleted": True, "subject": subject, "where": "Deleted Items"}
+        return {"deleted": True, "subject": subject, "where": "Deleted Items",
+                **({} if settled else {"note": self.NOT_SETTLED.format(what="it may come back")})}
 
     def respond_to_meeting(self, id: str, response: str, comment: str, send: bool) -> dict[str, Any]:
         ev = self._event(id)
-        subject, start = ev.subject.get() or "", iso(_times_of(ev)[0])
+        subject, start = title_of(ev.subject.get()), iso(_times_of(ev)[0])
         command = {"accept": ev.accept_meeting, "tentative": ev.accept_tentatively_meeting,
                    "decline": ev.decline_meeting}[response]
         kwargs = {"sending_response": send}

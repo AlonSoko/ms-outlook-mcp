@@ -275,6 +275,7 @@ def test_mac_invited_meeting_is_left_alone_when_a_category_is_refused():
         setattr(ev, prop, type("P", (), {"set": lambda _self, v, prop=prop: written.append(prop)})())
     b._to_change = lambda id: (ev, None)
     b._invited = lambda e: True
+    b._settled = lambda e: pytest.fail("waited for what is refused")
     with pytest.raises(OutlookError, match="No such categories"):
         b.update_event(UpdateEvent(id="42", show_as="free", reminder_minutes=-1, private=True, categories=["Nope"]))
     assert written == []

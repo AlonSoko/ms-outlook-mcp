@@ -121,6 +121,51 @@ def test_a_pattern_outlook_refuses_leaves_no_event():
 
 
 @mac_only
+def test_an_event_made_here_is_known_as_new():
+    b = backend()
+    app = b.app()
+    app.make = lambda new, at, with_properties: Made(with_properties)
+    b.app = lambda: app
+    b.get_event = lambda id, body, n: {"id": id, "reminder_minutes": -1}
+    out = b.create_event(CreateEvent(subject="Gym", start="2026-12-28T18:00", end="2026-12-28T19:30"))
+    (id, (_, done)), = b._fresh.items()
+    assert str(id) == out["id"] and done is None
+
+
+@mac_only
+def test_a_new_event_that_gives_no_id_is_not_left_there(monkeypatch):
+    get, gone = Made.__getattr__, []
+
+    def fails():
+        raise RuntimeError("Can't get reference. (-1728)")
+    monkeypatch.setattr(Made, "__getattr__", lambda ev, name: Prop(fails) if name == "id" else get(ev, name))
+    monkeypatch.setattr(Made, "delete", lambda ev: gone.append(ev))
+    with pytest.raises(Exception, match="-1728"):
+        create()
+    assert len(gone) == 1
+
+
+@mac_only
+def test_what_was_not_made_whole_does_not_come_back(monkeypatch):
+    """It would, deleted before the server has it."""
+    from ms_outlook_mcp.backend.mac import MacBackend
+    done = []
+    answers = [True, False]
+    monkeypatch.setattr(MacBackend, "_settled", lambda b, ev, quiet=2: done.append(("waited", quiet)) or answers.pop(0))
+    monkeypatch.setattr(Made, "delete", lambda ev: done.append("deleted"))
+    _, refused = create(refuses=True, recurrence={"every": "week"})
+    assert done == [("waited", 0), "deleted"] and "come back" not in refused
+    _, refused = create(refuses=True, recurrence={"every": "week"})
+    assert done[2:] == done[:2] and "nothing was made. Outlook's server" in refused and "may come back" in refused
+
+    def fails(b, ev, quiet):
+        raise OutlookSays(-1712)
+    monkeypatch.setattr(MacBackend, "_settled", fails)
+    _, refused = create(refuses=True, recurrence={"every": "week"})
+    assert len(done) == 4 and "did not take that pattern" in refused and "the unfinished event may still be there" in refused
+
+
+@mac_only
 @pytest.mark.parametrize("number, deleted", [(-50, True), (-1712, False)])
 def test_a_field_outlook_refuses_leaves_no_event(monkeypatch, number, deleted):
     """Trying again would make a second one. Without an answer it may still be at it."""
