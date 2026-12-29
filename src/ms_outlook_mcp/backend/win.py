@@ -3907,18 +3907,25 @@ class WinBackend:
 
     @staticmethod
     def _busy_spans(r, start, end) -> list[tuple]:
-        """When a person is not free from `start` to `end`. Outlook answers for
-        29 days from the midnight it is given, so a longer time takes several
-        questions; what it gives no answer for is unknown, not free."""
+        """When a person is not free from `start` to `end`; what Outlook gives no
+        answer for is unknown, not free. It answers for 29 days from the midnight
+        it is given, and leaves out, as if it were free, what is over by midnight
+        UTC of the first day and what begins on the last one (measured at UTC+3,
+        2026-12-29). So each question starts a day early, and days 2 to 27 of its
+        answer count. Day 28 was complete too: it is the margin for other time
+        zones, which were not tried; none is more than 14 hours from UTC. Of a
+        shorter answer, which was never seen, all but the last day counts."""
         from . import busy_spans, clock_after
         # Fine enough to show where a meeting starts. In a longer step Outlook
         # gives one digit for all that is in it.
         step = 1 if (start.minute % 5 or end.minute % 5) else 5
         day, spans = dt.datetime.combine(start.date(), dt.time()), []
         while day < end:
-            codes = r.FreeBusy(com_time(day), step, True)
-            spans += busy_spans(codes, day, step)
-            until = dt.datetime.combine(clock_after(day, len(codes) * step).date(), dt.time())
+            first = day - dt.timedelta(days=1)
+            codes = r.FreeBusy(com_time(first), step, True)
+            until = dt.datetime.combine(clock_after(first, len(codes) * step).date(), dt.time())
+            until -= dt.timedelta(days=2 if until - first > dt.timedelta(days=27) else 1)
+            spans += busy_spans(codes, first, step)
             if until <= day:
                 return [*spans, (max(day, start), end, "?")]
             day = until

@@ -20,7 +20,9 @@ UTC = dt.timezone.utc
 
 class Person:
     """Recipient.FreeBusy: 29 days from a midnight, a digit for each `step` of
-    real time, the highest digit when several things are in it."""
+    real time, the highest digit when several things are in it. Nothing that is
+    over by midnight UTC of the first date, or begins on the last one: measured
+    at UTC+3, and taken to be the same rule elsewhere."""
 
     Name = "Ana"
 
@@ -36,6 +38,8 @@ class Person:
         self.asked.append(day.date())
         zero, out = day.astimezone(UTC), ["0"] * (self.days * 1440 // step)
         for s, e, digit in self.busy:
+            if e.astimezone(UTC) <= day.replace(tzinfo=UTC) or s >= day + dt.timedelta(days=self.days - 1):
+                continue
             first = (s.astimezone(UTC) - zero).total_seconds() / 60 / step
             last = (e.astimezone(UTC) - zero).total_seconds() / 60 / step
             for i in range(max(0, int(first)), min(len(out), int(-(-last // 1)))):
@@ -48,6 +52,18 @@ def free_busy(person, start, end, interval=30):
     b.session = lambda: type("NS", (), {"CreateRecipient": lambda _s, who: person})()
     out = b.get_free_busy(["ana"], start, end, interval)
     return [(x["start"], x["end"], x["status"]) for x in out["people"][0]["busy"]], out["all_free"]
+
+
+@pytest.fixture
+def zone(request, monkeypatch):
+    """This computer in another time zone, the test's parameter."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows takes its time zone from the system")
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture
@@ -83,8 +99,40 @@ def test_what_outlook_gives_no_answer_for_is_unknown():
         def FreeBusy(self, start, step, complete):
             return "" if self.asked else super().FreeBusy(start, step, complete)
     busy, free = free_busy(Short([]), D(2027, 4, 5), D(2027, 5, 5))
-    assert busy == [("2027-05-04T00:00", "2027-05-05T00:00", "unknown")]
-    assert free == [{"start": "2027-04-05T00:00", "end": "2027-05-04T00:00"}]
+    assert busy == [("2027-05-01T00:00", "2027-05-05T00:00", "unknown")]
+    assert free == [{"start": "2027-04-05T00:00", "end": "2027-05-01T00:00"}]
+
+
+@pytest.mark.parametrize("hour", [0, 1, 9, 23])
+@pytest.mark.parametrize("zone", ["Asia/Jerusalem", "UTC", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland"], indirect=True)
+def test_every_day_of_a_long_time_is_seen(zone, hour):
+    """Outlook's answers lack what begins on their last day, and at UTC+3 what
+    is over by 3:00 on the first. The clocks change on the way in three of these
+    zones; only the first was tried in Outlook."""
+    days = [D(2027, 3, 8) + dt.timedelta(days=i) for i in range(103)]
+    ana = Person([(d.replace(hour=hour), d.replace(hour=hour, minute=30), "2") for d in days])
+    for first in (0, 1, 13):
+        busy, _ = free_busy(ana, days[first], D(2027, 6, 19))
+        assert [b[0] for b in busy] == [f"{d:%Y-%m-%d}T{hour:02}:00" for d in days[first:]]
+
+
+def test_a_long_absence_over_several_answers_is_one(jerusalem):
+    ana = Person([(D(2027, 4, 1), D(2027, 6, 15), "3")])
+    assert free_busy(ana, D(2027, 4, 5), D(2027, 6, 20)) == ([("2027-04-05T00:00", "2027-06-15T00:00", "out_of_office")],
+                                                            [{"start": "2027-06-15T00:00", "end": "2027-06-20T00:00"}])
+
+
+def test_the_last_day_of_a_short_answer_is_not_called_free(jerusalem):
+    """What begins on it may be missing; a meeting that is there is told."""
+    class Until(Person):  # as if nothing were known from 8 April on
+        def FreeBusy(self, start, step, complete):
+            days = (D(2027, 4, 8) - start.replace(tzinfo=None)).days
+            return super().FreeBusy(start, step, complete)[:max(0, days) * 1440 // step]
+    ana = Until([(D(2027, 4, 5, 9), D(2027, 4, 5, 10), "2"), (D(2027, 4, 7, 9), D(2027, 4, 7, 10), "2")])
+    busy, free = free_busy(ana, D(2027, 4, 5), D(2027, 4, 20))
+    assert busy == [("2027-04-05T09:00", "2027-04-05T10:00", "busy"), ("2027-04-07T00:00", "2027-04-07T09:00", "unknown"), ("2027-04-07T09:00", "2027-04-07T10:00", "busy"),
+                    ("2027-04-07T10:00", "2027-04-20T00:00", "unknown")] and len(ana.asked) == 2
+    assert free[-1] == {"start": "2027-04-05T10:00", "end": "2027-04-07T00:00"}
 
 
 def test_no_answer_at_all_is_an_error_and_working_elsewhere_is_not():
