@@ -113,7 +113,7 @@ class Event:
         self.values = {"id": id, "subject": f"e{id}", "start_time": start, "end_time": end, "all_day_flag": False, "location": k.missing_value,
                        "organizer": k.missing_value, "free_busy_status": k.busy, "is_recurring": False, "is_occurrence": False,
                        "master": k.missing_value, "icalendar_data": "", "attendees": [], "attachments": [],
-                       "timezone": k.missing_value, **values}
+                       "timezone": k.missing_value, "account": k.missing_value, **values}
 
     def __getattr__(self, name):
         p = Prop(lambda: self.values[name])
@@ -152,6 +152,8 @@ def backend(*events):
     from ms_outlook_mcp.backend.mac import MacBackend
     b, calendar = object.__new__(MacBackend), Events(list(events))
     b.app = lambda: type("App", (), {"calendar_events": calendar, "messages": Events([])})()
+    b._accounts = lambda: []
+    b._fresh = {}
     b._calendar = lambda path, owner: (type("A", (), {"email_address": Prop("ben@example.com"), "name": Prop("Ben")})(),
                                        type("C", (), {"calendar_events": calendar, "name": Prop("Calendar")})())
     return b
@@ -666,3 +668,279 @@ def test_mac_an_event_without_anyone_invited_is_no_meeting():
                 Event(3, *day, organizer="ana@example.com"), Event(4, *day))
     got = {e["id"]: (e["meeting"], e["i_organize"]) for e in listed(b, D(2027, 1, 15), D(2027, 1, 16))["events"]}
     assert got == {"1": (False, True), "2": (True, True), "3": (True, False), "4": (False, False)}
+
+
+# -- events made or changed a moment ago (tried 2026-12-30) -------------------
+class Fresh(Event):
+    """An event the server gets `there` seconds after it was made, and answers
+    at the times of `answers`: each undoes what was changed before it."""
+
+    def __init__(self, clock, there=0.5, answers=(0.9, 1.7), made=0, **values):
+        from appscript import k
+        super().__init__(7, D(2027, 6, 1, 9), D(2027, 6, 1, 10), **{"account": "exchange account", "plain_text_content": k.missing_value, **values})
+        self.clock, self.there, self.answers, self.now = clock, there, list(answers), D.now() - dt.timedelta(seconds=made)
+        self.first, self.deleted_at = dict(self.values), None
+
+    def pass_time(self):
+        while self.answers and self.answers[0] <= self.clock[0]:
+            self.now += dt.timedelta(seconds=1)
+            self.answers.pop(0)
+            self.values = dict(self.first)
+
+    def __getattr__(self, name):
+        from appscript import k
+        if name == "exchange_id":
+            return Prop("AAMk" if self.there is not None and self.clock[0] >= self.there else k.missing_value)
+        if name == "modification_date":
+            return Prop(self.now)
+        return super().__getattr__(name)
+
+    def delete(self):
+        self.deleted_at = self.clock[0]
+
+
+@pytest.fixture
+def fresh(monkeypatch):
+    """fresh(**how) -> (backend, event), on a clock that only waiting moves."""
+    pytest.importorskip("appscript")
+    from ms_outlook_mcp.backend import mac
+    clock = [0.0]
+
+    def make(**how):
+        ev = Fresh(clock, **how)
+
+        def sleep(seconds):
+            clock[0] += seconds
+            ev.pass_time()
+        monkeypatch.setattr(mac.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(mac.time, "sleep", sleep)
+        b = backend(ev)
+        b._accounts = lambda: [("exchange", "exchange account"), ("imap", "another")]
+        b._invited = lambda ev: False
+        b.get_event = lambda id, body, n: {"id": id, "start": ev.values["start_time"]}
+        return b, ev
+    make.clock = clock
+    return make
+
+
+def move(b, hour=15):
+    from ms_outlook_mcp.tools import UpdateEvent
+    return b.update_event(UpdateEvent(id="7", start=f"2027-06-01T{hour}:00"))
+
+
+def test_mac_a_title_is_a_text_also_when_there_is_none():
+    k = pytest.importorskip("appscript").k
+    from ms_outlook_mcp.backend.mac import title_of
+    assert [title_of(x) for x in ("Lunch", "", None, k.missing_value)] == ["Lunch", "", "", ""]
+
+
+def test_mac_an_event_without_a_title_is_deleted_as_one(fresh):
+    from appscript import k
+    b, ev = fresh(subject=k.missing_value)
+    assert b.delete_event("7") == {"deleted": True, "subject": "", "where": "Deleted Items"}
+
+
+@pytest.mark.parametrize("there, answers", [(0.5, (0.9, 1.7)), (1.9, (2.1,)), (0, ()), (3, (3.2, 4.4))])
+def test_mac_a_change_to_a_new_event_waits_for_the_servers_answers(fresh, there, answers):
+    b, ev = fresh(there=there, answers=answers)
+    move(b)
+    waited = fresh.clock[0]
+    assert not ev.answers and max((there, *answers)) + 2 <= waited + 0.01 and waited < max((there, *answers)) + 2.4
+    assert (ev.values["start_time"], ev.values["end_time"]) == (D(2027, 6, 1, 15), D(2027, 6, 1, 16))
+
+
+def test_mac_an_event_changed_by_an_invited_user_waits_too(fresh):
+    from ms_outlook_mcp.tools import UpdateEvent
+    b, ev = fresh()
+    b._invited = lambda ev: True
+    out = b.update_event(UpdateEvent(id="7", show_as="free"))
+    assert ev.changes == ["free_busy_status"] and not ev.answers and fresh.clock[0] > 3 and "server" not in out["note"]
+
+
+@pytest.mark.parametrize("how", [{"made": 90}, {"made": 90, "there": None}, {"account": "another"}])
+def test_mac_an_older_event_or_one_no_server_has_is_changed_at_once(fresh, how):
+    """Also one of an hour ago that Outlook, offline, has not sent yet."""
+    b, ev = fresh(**{"there": 0, "answers": (), **how})
+    move(b)
+    b.delete_event("7")
+    assert fresh.clock[0] == 0 and ev.deleted_at == 0 and ev.values["start_time"].hour == 15
+
+
+def test_mac_a_deletion_waits_only_until_the_server_has_the_event(fresh):
+    """It comes back when it is deleted before that."""
+    b, ev = fresh(there=1.5, answers=(1.8, 2.5))
+    assert b.delete_event("7") == {"deleted": True, "subject": "e7", "where": "Deleted Items"} and 1.5 <= ev.deleted_at < 1.7
+
+
+@pytest.mark.parametrize("how", [{"there": None, "answers": ()}, {"answers": [n + 0.5 for n in range(30)]}])
+@pytest.mark.parametrize("invited", [False, True])
+def test_mac_when_the_server_is_not_done_in_time_the_answer_says_so(fresh, how, invited):
+    """Offline, or with answer after answer."""
+    from ms_outlook_mcp.tools import INVITED_NOTE, UpdateEvent
+    b, ev = fresh(**how)
+    b._invited = lambda ev: invited
+    out = b.update_event(UpdateEvent(id="7", show_as="free"))
+    assert 10 <= fresh.clock[0] < 10.3 and ev.changes == ["free_busy_status"]
+    assert "may still have been busy with this event, so this change may not stay" in out["note"] and (INVITED_NOTE in out["note"]) is invited
+
+
+def test_mac_offline_only_the_first_change_waits(fresh):
+    b, ev = fresh(there=None, answers=())
+    first = move(b)["note"]
+    waited = fresh.clock[0]
+    assert move(b, 17)["note"] == first == b.delete_event("7")["note"].replace("it may come back", "this change may not stay")
+    assert fresh.clock[0] == waited < 10.3
+
+
+def test_mac_offline_other_new_events_wait_less(fresh):
+    """Twenty new ones to delete would take over three minutes."""
+    b, ev = fresh(there=None, answers=())
+    b._fresh[8] = 0.0, False
+    assert "may come back" in b.delete_event("7")["note"] and 3 <= ev.deleted_at < 3.3
+
+
+def test_mac_offline_for_one_does_not_cut_short_another_the_server_has(fresh):
+    b, ev = fresh(there=2.9, answers=(3.6, 4.4))
+    b._fresh[8] = 0.0, False
+    assert "note" not in move(b) and fresh.clock[0] > 6 and ev.values["start_time"].hour == 15
+
+
+def test_mac_an_event_the_server_gets_late_is_looked_at_again(fresh):
+    b, ev = fresh(there=11, answers=())
+    assert "may not stay" in move(b)["note"]
+    fresh.clock[0] = 11.5
+    ev.answers, ev.first = [12.0], dict(ev.values)
+    assert "note" not in move(b, 17) and 14 <= fresh.clock[0] < 14.3 and ev.values["start_time"].hour == 17
+
+
+@pytest.mark.parametrize("invited, change, why", [
+    (False, {"show_as": "working_elsewhere"}, "isn't available on the Mac"), (True, {"show_as": "working_elsewhere"}, "isn't available on the Mac"),
+    (False, {"end": "2027-06-01T08:00"}, "end"), (False, {"remove_attachments": ["nope.txt"]}, "nope.txt")])
+def test_mac_what_is_refused_does_not_wait(fresh, invited, change, why):
+    from ms_outlook_mcp.tools import UpdateEvent
+    b, ev = fresh()
+    b._invited = lambda ev: invited
+    with pytest.raises(OutlookError, match=why):
+        b.update_event(UpdateEvent(id="7", **change))
+    assert fresh.clock[0] == 0 and ev.changes == []
+
+
+def test_mac_the_files_of_a_new_event_are_picked_after_the_servers_answers(fresh):
+    """Outlook's references to them are by position."""
+    from ms_outlook_mcp.tools import UpdateEvent
+    b, ev = fresh()
+    gone = []
+
+    def file(name, when):
+        return type("File", (), {"name": Prop(name), "delete": lambda self: gone.append((name, when))})()
+    ev.first["attachments"] = [file("a.txt", "after")]
+    ev.values["attachments"] = [file("b.txt", "before"), file("a.txt", "before")]
+    b.update_event(UpdateEvent(id="7", remove_attachments=["a.txt"]))
+    assert gone == [("a.txt", "after")]
+
+
+def test_mac_a_deletion_the_server_may_not_have_says_so(fresh):
+    b, ev = fresh(there=None, answers=())
+    b._fresh = {8: (0.0, None), 9: (0.0, True)}  # others, made here or done: no reason to wait less
+    out = b.delete_event("7")
+    assert 10 <= ev.deleted_at < 10.3 and out["deleted"] and "so it may come back" in out["note"]
+
+
+def test_mac_a_new_event_is_waited_for_once(fresh):
+    b, ev = fresh()
+    assert "note" not in move(b)
+    waited = fresh.clock[0]
+    move(b, 17)
+    b.delete_event("7")
+    assert waited > 3 and fresh.clock[0] == waited == ev.deleted_at and ev.values["end_time"].hour == 18
+
+
+def test_mac_an_event_changed_again_much_later_is_waited_for_again(fresh):
+    """Its server may have answers again, to a change from elsewhere."""
+    b, ev = fresh()
+    move(b)
+    fresh.clock[0] += 61
+    ev.answers, ev.first = [fresh.clock[0] + 0.5], dict(ev.values)
+    move(b, 17)
+    assert not ev.answers and ev.values["start_time"].hour == 17 and len(b._fresh) == 1
+
+
+def test_mac_a_new_event_whose_date_is_not_there_yet_is_waited_for(fresh):
+    from appscript import k
+    b, ev = fresh()
+    ev.now, ev.pass_time = k.missing_value, lambda: None
+    assert b._settled(ev) and 2.5 <= fresh.clock[0] < 2.7
+
+
+@pytest.mark.parametrize("hours", [-2, 2])
+@pytest.mark.parametrize("answered", [False, True])
+def test_mac_a_server_with_another_clock_is_waited_for(fresh, hours, answered):
+    """The date an event gets with an answer is the server's; `answered`: it
+    has one before anything is asked, of an event made here."""
+    b, ev = fresh()
+    if answered:
+        b._fresh[7] = 0.0, None
+        ev.now += dt.timedelta(hours=hours)
+    passes = ev.pass_time
+
+    def pass_time():
+        before = len(ev.answers)
+        passes()
+        if len(ev.answers) < before:
+            ev.now += dt.timedelta(hours=0 if answered else hours)
+    ev.pass_time = pass_time
+    move(b)
+    assert not ev.answers and ev.values["start_time"].hour == 15
+
+
+def test_mac_a_date_that_is_still_to_come_does_not_make_an_event_old(fresh):
+    b, ev = fresh(made=-7200)
+    move(b)
+    assert not ev.answers and ev.values["start_time"].hour == 15
+
+
+@pytest.mark.parametrize("prop", ["account", "exchange_id", "modification_date"])
+def test_mac_what_outlook_does_not_tell_of_an_event_stops_no_change(fresh, prop, monkeypatch):
+    b, ev = fresh()
+    get = Fresh.__getattr__
+
+    def fails():
+        raise RuntimeError("Can't get reference. (-1728)")
+    monkeypatch.setattr(Fresh, "__getattr__", lambda self, name: Prop(fails) if name == prop else get(self, name))
+    out = move(b)
+    assert ev.values["start_time"].hour == 15 and "may not stay" in out["note"]
+    assert "may come back" in b.delete_event("7")["note"] and ev.deleted_at == 0
+
+
+def test_mac_outlook_not_answering_stops_the_change(fresh, monkeypatch):
+    from ms_outlook_mcp.backend import mac
+    b, ev = fresh()
+    monkeypatch.setattr(mac, "no_answer", lambda exc: True)
+    b._syncs = lambda ev: 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        move(b)
+    assert ev.changes == []
+
+
+def test_mac_what_waits_only_for_the_server_to_have_it_is_no_full_wait(fresh):
+    b, ev = fresh()
+    assert b._settled(ev, 0) and ev.answers
+    move(b)
+    assert not ev.answers and ev.values["start_time"].hour == 15
+
+
+def test_mac_a_new_event_is_read_after_the_servers_answers(fresh):
+    """Its length was three hours for a moment, which the server undoes."""
+    b, ev = fresh()
+    ev.values["end_time"] = D(2027, 6, 1, 12)
+    move(b)
+    assert (ev.values["start_time"], ev.values["end_time"]) == (D(2027, 6, 1, 15), D(2027, 6, 1, 16))
+
+
+@mac_only
+def test_mac_an_event_without_a_title_is_listed():
+    """The time is taken all the same."""
+    from appscript import k
+    ev = Event(3, D(2026, 12, 8, 9), D(2026, 12, 8, 10), subject=k.missing_value)
+    b = backend(ev, Event(4, D(2026, 12, 8, 11), D(2026, 12, 8, 12)))
+    assert [(e["id"], e["subject"]) for e in listed(b, D(2026, 12, 8), D(2026, 12, 9))["events"]] == [("3", ""), ("4", "e4")]

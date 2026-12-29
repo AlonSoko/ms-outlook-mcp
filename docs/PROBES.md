@@ -212,8 +212,10 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
   expansion in the dictionary); see "Series on the Mac" below.
 - **Mac `accept meeting`** with `sending response` sent "Accepted:" from Ben
   (in his Sent Items) to Ana.
-- **Mac empty events**: a few calendar events with no subject (left by the
-  failed Phase 0 meeting sends) are skipped in lists.
+- **Mac empty events**: adding an attendee to an event the server doesn't have yet
+  leaves one without a subject, of the half hour it is, busy, on the server too
+  (seen again 2026-12-30). It is an event like any other one without a title, and
+  lists show both; they used to leave them out.
 
 ## Found while building phase 5 (2026-12-17)
 
@@ -1158,3 +1160,25 @@ In an Exchange calendar. What the server had was read from another user's Outloo
   words as well as an address. `account` can be set on a draft too; it stays in the
   Drafts it is in, and gets that account's own sender. `resolve names` finds a shared
   mailbox by its name, the start of a word of it, or its address.
+
+## Events made or changed a moment ago, on the Mac (2026-12-30, 16.118, Microsoft 365)
+
+Tried with many changes in a row, which keep Outlook busy with the server.
+
+- A new event has an `exchange id` after 0.4 to 1.9 s. The server's answers go on for
+  up to 1.2 s after that; the only trace of one is a new `modification date`, in whole
+  seconds, and not always.
+- **Each answer undoes what was changed meanwhile**, without an error. 10 of 26 events
+  moved right after they were made were back at their old time, here and for others. With
+  a wait for the `exchange id` alone 4 of 14 were still wrong, one from 9:00 to 16:00. With
+  two seconds in which neither property changes none of 94 was.
+- An event the server is done with keeps every change: 20 of 20 changed twice, 0 to 1.2 s
+  apart and without a wait, were as they should be. So an event is waited for once a minute at most.
+- **An event deleted before it has an `exchange id` comes back** under another id: 28 of
+  79. With one, none of 158.
+- One date of a series made a moment before needs no such wait, since that path looks at
+  what it did and tries again: 12 of 12 were right (6 moved, 6 deleted), and what of it
+  shows in another user's Outlook was right there.
+- What `outlook_create_event` sets right after `make` is safe: 52 of 52 events kept their
+  place, text, reminder, pattern and whole days.
+- Drafts (24), contacts (24) and tasks (35, deleted only) lost nothing and none came back.
