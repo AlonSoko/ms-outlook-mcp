@@ -484,6 +484,14 @@ Items) and Ben's "[omcp-probe] plain" event with Ana as attendee, never sent.
 - `Recipient.FreeBusy` answers for 29 days from the midnight it is given,
   whatever the month and the minutes per character (1 to 1440 tried); 42 days
   of one person take 0.6 s in two questions.
+- **Only days 2 to 28 of those 29 can be relied on** (2026-12-29, at UTC+3; other
+  zones not tried). What is over by midnight **UTC** of the first day is missing, and
+  so is all that begins on the last day, as if it were free. With meetings at every
+  hour of one day, those of 0:00 to 2:00 were missing when it was the first day, and
+  all 24 when it was the 29th; what began before the 29th is there on it. So the
+  server asks from a day earlier and uses days 2 to 27, one less than was complete
+  here. That leaves a whole day at each end, and no time zone is more than 14 hours
+  from UTC.
 - Its characters count real time: after the clocks change, a 09:00 meeting is
   at the place of 08:00. Python's and Outlook's local time agree on every day
   from 2026-12 to 2029-12 (Jerusalem).
