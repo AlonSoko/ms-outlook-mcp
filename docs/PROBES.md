@@ -852,8 +852,11 @@ classic Outlook with Exchange Online.
 - `Resolve` prefers the address book to a contact of the same name. A contact by
   another name comes as `SMTP` with the mailbox's address, which resolves to the
   mailbox. A name that only begins like an entry's resolves to it ("team sup").
-- Not tried: legacy Outlook for Mac, whose dictionary has a `sender` of a message
-  that isn't marked read-only. It takes an account that can connect.
+- **Legacy Outlook for Mac, with "Send as" given** (2026-12-29): a new draft, one
+  changed to be for the shared mailbox, a reply, a forward and a list of drafts
+  arrived with "From: Team Support" and its address, and nothing of the person who
+  sent them; one set back to "me" came from that person. The copies are in that
+  person's own Sent Items.
 
 ## Changing a draft, and undoing a delete (2026-12-26)
 
