@@ -14,7 +14,9 @@ import calendar
 import datetime as dt
 import itertools
 import re
-from typing import Iterator
+from typing import Any, Callable, Iterator
+
+from .errors import OutlookError
 
 DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 KNOWN = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST"}
@@ -27,6 +29,7 @@ class Unclear(Exception):
 
 
 Line = tuple[str, dict, str]  # name, parameters, value
+Times = tuple[dt.datetime, dt.datetime]
 
 
 def _components(text: str) -> tuple[list[list[Line]], dict[str, str]]:
@@ -192,6 +195,51 @@ def planned(first: dt.date, every: str, interval: int = 1, days=(), which: str |
     return _days(first, rule)
 
 
+WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+WHICH = ("first", "second", "third", "fourth", "last")
+
+
+def rhythm(r, day: dt.date, now: dict[str, Any] | None = None, moves: bool = False) -> dict[str, Any]:
+    """The days asked for, for a series that starts on `day` or after it.
+    Without `every`, or with the one it has, the rest stays as `now`; but
+    `every` alone is every single one, and with `moves`, another first day,
+    it says the days anew."""
+    from .tools import rhythm_fault
+    out = dict(now or {}) if r.every is None or now and r.every == now["every"] and not moves else {}
+    every = r.every or out["every"]
+    days, which = [d for d in WEEK if d in r.days] or out.get("days"), r.which or out.get("which")
+    fault = rhythm_fault(every, days, which)
+    if fault:
+        raise OutlookError(f"The series repeats every {every} now, and {fault}. Say it whole, with `every`; nothing was changed.")
+    new = {"every": every, "interval": r.interval or (1 if r.every else out["interval"])}
+    if every == "week":
+        new["days"] = days or [WEEK[day.weekday()]]
+    elif which:
+        new.update(days=days, which=which)
+    elif every != "day":
+        new["day_of_month"] = day.day if moves else out.get("day_of_month", day.day)
+    if every == "year":
+        new["month"] = day.month if moves else out.get("month", day.month)
+    return new
+
+
+def begins(r, day: dt.date) -> tuple[dict[str, Any], dt.date]:
+    """A new series' days, and the first of them from `day` on: Outlook would
+    keep a first date on which nothing happens."""
+    new = rhythm(r, day)
+    first = next(planned(day, **{**new, "interval": 1}))
+    if r.until and r.until < first:
+        raise OutlookError(f"The first day of that pattern is {first}, after `until`; nothing was done.")
+    return new, first
+
+
+def closest(r, rhythm: dict[str, Any], first: dt.date) -> int | None:
+    """The fewest days from one date of a new series to the next."""
+    days = itertools.takewhile(lambda day: not r.until or day <= r.until, planned(first, **rhythm))
+    days = list(itertools.islice(days, min(r.count or 60, 60)))
+    return min(((b - a).days for a, b in zip(days, days[1:])), default=None)
+
+
 # Of an occurrence's own lines, what says nothing of a change: Outlook writes them all for one that was only looked at.
 _NO_CHANGE = {"UID", "X-ENTOURAGE_UUID", "DTSTAMP", "LAST-MODIFIED", "CREATED", "SEQUENCE", "X-MICROSOFT-CDO-INSTTYPE", "RECURRENCE-ID", "RRULE",
               "EXDATE", "DTSTART", "DTEND", *(f"X-MICROSOFT-CDO-{x}" for x in ("APPT-SEQUENCE", "OWNERAPPTID", "REPLYTIME",
@@ -254,13 +302,14 @@ class _Series:
 
     def __init__(self, text: str):
         events, zones = _components(text)
-        masters, gone = [], set()
+        masters, gone, own = [], set(), []
         for lines in events:
             found: dict[str, list[Line]] = {}
             for line in lines:
                 found.setdefault(line[0], []).append(line)
             if "RECURRENCE-ID" in found:
                 gone.add(_time(found["RECURRENCE-ID"][0], zones))
+                own.append([_time(found[x][0], zones) if x in found else None for x in ("RECURRENCE-ID", "DTSTART", "DTEND")])
             else:
                 masters.append(found)
         if len(masters) != 1:
@@ -281,6 +330,29 @@ class _Series:
             until = _in_zone(*_time(("UNTIL", {}, rule["UNTIL"]), zones), zone).date() if rule["UNTIL"].upper().endswith("Z") \
                 else _time(("UNTIL", {}, rule["UNTIL"]), zones)[0].date()
         self.first, self.zone, self.length, self.rule, self.count, self.until, self.gone = first, zone, length, rule, count, until, gone
+        self.own = own
+
+    def changed_ones(self) -> Iterator[tuple[dt.datetime, Times]]:
+        """(when it was planned to begin, its times now), here, of each
+        occurrence with an event of its own. One that was only looked at has
+        one too, at its planned time."""
+        for when, starts, ends in self.own:
+            start = _in_zone(*(starts or when), None)
+            yield _in_zone(*when, None), (start, _in_zone(*ends, None) if ends else start + self.length)
+
+    def kept(self) -> Iterator[Times]:
+        """(start, end) here of each occurrence that is as planned, in order."""
+        skip = {_in_zone(when, z, self.zone).date() for when, z in self.gone}
+        # The days are the series' own time zone's, which can be a day off from here.
+        try:
+            for n, day in enumerate(_days(self.first.date(), self.rule)):
+                if (self.count is not None and n >= self.count) or (self.until and day > self.until):
+                    return
+                if day not in skip:
+                    clock = dt.datetime.combine(day, self.first.time())
+                    yield _in_zone(clock, self.zone, None), _in_zone(clock + self.length, self.zone, None)
+        except OverflowError:  # past the year 9999
+            return
 
 
 def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.datetime | None = None) -> list[tuple[dt.datetime, dt.datetime]]:
@@ -290,26 +362,42 @@ def occurrences(text: str, start: dt.datetime, end: dt.datetime, begins: dt.date
     `begins` is the start Outlook gives for the series, which its text has to
     agree with."""
     s = _Series(text)
-    first, zone, length, rule, count, until = s.first, s.zone, s.length, s.rule, s.count, s.until
-    if begins is not None and _in_zone(first, zone, None) != begins:
-        raise Unclear(f"its text has it start at {_in_zone(first, zone, None):%Y-%m-%d %H:%M}")
-    skip = {_in_zone(when, z, zone).date() for when, z in s.gone}
-    # The days are the series' own time zone's, which can be a day off from here.
+    if begins is not None and _in_zone(s.first, s.zone, None) != begins:
+        raise Unclear(f"its text has it start at {_in_zone(s.first, s.zone, None):%Y-%m-%d %H:%M}")
     out = []
-    try:
-        beyond = end + dt.timedelta(days=2)
-        for n, day in enumerate(_days(first.date(), rule)):
-            if (count is not None and n >= count) or (until and day > until) or day > beyond.date():
-                break
-            if day in skip:
-                continue
-            clock = dt.datetime.combine(day, first.time())
-            here = _in_zone(clock, zone, None), _in_zone(clock + length, zone, None)
-            if here[0] < end and here[1] > start:
-                out.append(here)
-    except OverflowError:  # past the year 9999
-        pass
+    for times in s.kept():
+        if times[0] >= end:
+            break
+        if times[1] > start:
+            out.append(times)
     return out
+
+
+def around(text: str, at: dt.datetime, days: Callable[..., Times] = lambda start, end: (start, end)) -> tuple[Times | None, Times | None]:
+    """The occurrences before and after the one that begins at `at` now, each
+    where it is now; the deleted ones don't count. `days` makes an all-day
+    event's times its days."""
+    s = _Series(text)
+    own = [days(*times) for _, times in s.changed_ones()]
+    before = max((t for t in own if t[0] < at), default=None)
+    after = min((t for t in own if t[0] > at), default=None)
+    for times in s.kept():
+        times = days(*times)
+        if times[0] > at:
+            after = min(after or times, times)
+            break
+        if times[0] < at:
+            before = max(before or times, times)
+    return before, after
+
+
+def planned_at(text: str, start: dt.datetime, days: Callable[..., Times] = lambda start, end: (start, end)) -> dt.datetime | None:
+    """When the occurrence that has an event of its own, now at `start`, was
+    planned to begin."""
+    for when, times in _Series(text).changed_ones():
+        if days(*times)[0] == start:
+            return days(when, when)[0]
+    return None
 
 
 def pattern(text: str) -> dict[str, object]:
@@ -323,7 +411,7 @@ def pattern(text: str) -> dict[str, object]:
     out: dict[str, object] = {"every": {"DAILY": "day", "WEEKLY": "week", "MONTHLY": "month", "YEARLY": "year"}[freq], "interval": step}
     if "BYDAY" in rule or freq == "WEEKLY":
         days, place = _weekdays(rule, s.first.weekday())
-        out["days"] = [("mon", "tue", "wed", "thu", "fri", "sat", "sun")[d] for d in sorted(days)]
+        out["days"] = [WEEK[d] for d in sorted(days)]
         if freq != "WEEKLY":
             out["which"] = {1: "first", 2: "second", 3: "third", 4: "fourth"}.get(place, "last")
     elif freq != "DAILY":

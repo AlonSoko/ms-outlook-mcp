@@ -198,7 +198,7 @@ uv sync
 
 ### ✍️ 草稿，就地修改
 
-`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（格式保持不变），`body` 用于重写你自己的文字。两种方式都会保留引用的原文和签名。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。`from_mailbox` 可以代表共享邮箱，或代表授权给你的人写邮件；回复共享邮箱里的邮件时，草稿的发件人默认是该邮箱，除非你另有要求。
+`outlook_create_draft`、`outlook_reply` 和 `outlook_forward` 接受纯文本（段落之间空一行）或 HTML。`signature` 会把你的签名放在正文下方（"default"，或 `outlook_list_signatures` 中的某个名称）。当你要求修改时，`outlook_update_draft` 修改的是同一封草稿：`edits` 用于改几个词（格式保持不变），`body` 用于重写你自己的文字。两种方式都会保留引用的原文和签名。在 Windows 上，草稿还可以设置延迟传递、已读回执和送达回执以及敏感度。`from_mailbox` 可以代表共享邮箱，或代表授权给你的人写邮件；在 Windows 上，回复共享邮箱里的邮件时，草稿的发件人默认是该邮箱，除非你另有要求。
 
 ### 🧵 会话
 
@@ -214,7 +214,7 @@ uv sync
 
 ### 🗓️ 日历和排期
 
-某个时间范围内的事件（每次重复各自列出）、共享邮箱或同事的日历，以及与会者的答复。`outlook_find_time` 建议人人都有空的时间，可区分必需和可选的与会者，可选择会议室，可设定工作时间和工作日，暂定的时间可算作忙或闲。在 Windows 上，可以创建、发送、更新和取消会议，还可以单独修改系列中的某一次。
+某个时间范围内的事件（每次重复各自列出）、共享邮箱或同事的日历，以及与会者的答复。`outlook_find_time` 建议人人都有空的时间，可区分必需和可选的与会者，可选择会议室，可设定工作时间和工作日，暂定的时间可算作忙或闲。系列中的某一次可以单独修改或删除。在 Windows 上，可以创建、发送、更新和取消会议。
 
 ### 🧹 安全的批量操作
 
@@ -271,12 +271,11 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 工具、参数和返回结果在两个平台上都相同。Mac 版旧版 Outlook 提供给脚本的功能比 Windows 上的经典版 Outlook 少，所以以下功能仅限 Windows。在 Mac 上，仅限 Windows 的工具不会列出，仅限 Windows 的参数会被拒绝并说明原因：
 
 - 创建、修改或取消有与会者的会议（Mac 可以答复邀请、管理自己的约会和读取忙闲状态）
-- 创建重复事件，以及单独修改或删除系列中的某一次（Mac 可以逐次列出和读取，但会修改整个系列）
+- 更改事件的重复方式或系列的结束时间（Mac 可以创建系列，也可以修改或删除整个系列或其中一次；对其中一次，不会保存类别、附件和“私密”标记；对受邀参加的会议，只能修改整个系列）
 - 已删除的事件：列出、放回日历或彻底移除
 - 按姓名或地址读取他人的日历（`owner`），以及状态 `working_elsewhere`
 - 规则、会议室列表、Outlook 的最近收件人，以及某人的职务、电话、经理和下属
 - 草稿的延迟传递、回执和敏感度，以及 `signature` 的 "default"（Mac 按名称使用签名）
-- 代表共享邮箱或其他人写邮件（`from_mailbox`）
 - 把邮件保存为 .msg（Mac 保存为 .eml），以及读取附带的 .msg 文件
 - 任务的完成百分比（`percent_complete`；Mac 只区分已完成和未完成）
 - 识别在单独窗口中打开的是哪个日程或任务（Mac 只给出窗口标题）、读取阅读窗格中正在撰写的答复，以及打开系列中的某一次（Mac 会打开整个系列）
@@ -307,7 +306,7 @@ Outlook 会防范它不信任的程序通过脚本操作它。它弹出的提示
 - `outlook_discard_draft`：删除未发送的草稿（移到“已删除邮件”）
 - `outlook_list_events`、`outlook_get_event`：日历在某个时间范围内的事件，以及单个事件的完整内容，包括与会者的答复和在线会议的加入链接（Teams、Zoom、Google Meet、Webex、GoTo）
 - `outlook_list_calendars`、`outlook_search_events`：打开的邮箱中的所有日历，以及按文字、主题、地点或类别在所有日历中搜索到的事件（各附所在日历）
-- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会，在 Windows 上还包括带与会者、会议室和重复的会议；会议只保存，不发送。每次重复都有自己的 id（`<series_id>@<time>`）。在 Windows 上，更改时用 `recurrence` 可以改变系列何时结束或在哪些日子举行（“延长到六月”“每两周一次”“每月最后一个星期四”），或让单次事件变为重复；移动、更改或删除过的日期保持不变，无法保持时会先询问。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人。在 Windows 上，每个参与者都会说明背后是什么：通讯簿中的人员、会议室或组（组附带成员数），或者外部地址；`address_book_only` 会拒绝通讯簿中没有的参与者。事件也可以带文件：创建时用 `attachments`，修改时用 `add_attachments` 和 `remove_attachments`，读取和保存时在 `outlook_read_attachment` 和 `outlook_save_attachment` 中指定 `event`。受邀的会议可用 `outlook_delete_event` 加 `send_response` 从日历中移除：false 不向组织者发送任何内容（Exchange 仍可能向组织者显示你已拒绝），true 拒绝并告知组织者。
+- `outlook_create_event`、`outlook_update_event`、`outlook_delete_event`：约会（单次或重复），在 Windows 上还包括带与会者和会议室的会议；会议只保存，不发送。每次重复都有自己的 id（`<series_id>@<time>`）。在 Windows 上，更改时用 `recurrence` 可以改变系列何时结束或在哪些日子举行（“延长到六月”“每两周一次”“每月最后一个星期四”），或让单次事件变为重复；移动、更改或删除过的日期保持不变，无法保持时会先询问。对于受邀参加的会议，只会更改你自己副本的类别、提醒、显示为和私密标记，不会通知任何人。在 Windows 上，每个参与者都会说明背后是什么：通讯簿中的人员、会议室或组（组附带成员数），或者外部地址；`address_book_only` 会拒绝通讯簿中没有的参与者。事件也可以带文件：创建时用 `attachments`，修改时用 `add_attachments` 和 `remove_attachments`，读取和保存时在 `outlook_read_attachment` 和 `outlook_save_attachment` 中指定 `event`。受邀的会议可用 `outlook_delete_event` 加 `send_response` 从日历中移除：false 不向组织者发送任何内容（Exchange 仍可能向组织者显示你已拒绝），true 拒绝并告知组织者。
 - `outlook_list_deleted_events`、`outlook_restore_event`（Windows）：“已删除邮件”里的事件（每个都带所在文件夹），以及把其中一个放回日历。设置 `OUTLOOK_MCP_ALLOW_PERMANENT_DELETE=1` 后，`outlook_delete_event` 加 `permanent` 会把事件从“已删除邮件”中移除，但只限已在那里的事件
 - `outlook_send_meeting`、`outlook_cancel_meeting`（Windows）：发送邀请或更新，或取消会议；需要 `OUTLOOK_MCP_ALLOW_SEND=1`
 - `outlook_respond_to_meeting`：接受、暂定或拒绝；通知组织者需要 `OUTLOOK_MCP_ALLOW_SEND=1`

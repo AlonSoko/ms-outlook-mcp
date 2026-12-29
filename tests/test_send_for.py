@@ -354,3 +354,202 @@ def test_a_mailbox_whose_owner_cant_be_read_has_none(outlook):
     assert outlook._owner(NS()) == set()
     outlook._mailbox_of = lambda store: None
     assert outlook._owner(NS()) == set()
+
+
+# -- the Mac ------------------------------------------------------------------
+class Value:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class MacDraft:
+    """A draft in Outlook for Mac: another account brings its own sender with it."""
+
+    def __init__(self, acct, takes=lambda record: record):
+        self.acct, self.takes, self.made, self.deleted, self.touched = acct, takes, {}, False, []
+        self.id, self.subject, self.folder, self.content = Value(7), Value("Hours"), Value("Drafts"), Value("")
+        self.attachments, self.sender, self.account = Value([]), Value(self.own()), Value(acct)
+        self.account.set = self.move
+        self.sender.set = lambda record: (self.touched.append("sender"), setattr(self.sender, "value", self.takes(record)))
+        self.to_recipients, self.cc_recipients, self.bcc_recipients = ("to", []), ("cc", []), ("bcc", [])
+
+    def own(self):
+        from appscript import k
+        return {k.name: self.acct.name.get(), k.address: self.acct.email_address.get()}
+
+    def move(self, acct):
+        self.touched.append("account")
+        self.acct = self.account.value = acct
+        self.sender.value = self.own()
+
+    def delete(self):
+        self.deleted = True
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    """The Mac backend, with the user's own account (the default one) and the one at work."""
+    pytest.importorskip("appscript")
+    from appscript import k
+
+    from ms_outlook_mcp.backend.mac import MacBackend
+    b = object.__new__(MacBackend)
+    account = lambda name, email: NS(name=Value(name), email_address=Value(email), drafts=Value("Drafts"))  # noqa: E731
+    b.home, b.work, b.other = account("Home", "ana@home.example"), account("Work", "ana@example.com"), account("Old", "old@example.com")
+    b._accounts = lambda: [("exchange", b.home), ("exchange", b.work), ("imap", b.other)]
+    book = {"team support": [("Team Support", "support@example.com")], "support": [("Team Support", "support@example.com")],
+            "support@example.com": [("Team Support", "support@example.com")], "desk": [("Desk", "desk@example.com"), ("Desk North", "north@example.com")],
+            "team": [("Team A", "a@example.com"), ("Team B", "b@example.com")], "ana ruiz": [("Ana Ruiz", "ana@example.com")]}
+    b.asked = []
+
+    def entries(acct, who, needed=False):
+        b.asked.append((acct.name.get(), who))
+        return [{k.name: name, k.address: address} for name, address in book.get(who.casefold(), [])] if acct is b.work else []
+    b._entries = entries
+    b._folder_path = lambda f: f
+    b._account = lambda name: next((a for _, a in b._accounts() if name in (a.name.get(), a.email_address.get())), b.home)
+    b.made, b.takes = [], lambda record: record
+
+    def make(new, at, with_properties):
+        b.made.append(MacDraft(with_properties[k.account], b.takes))
+        return b.made[-1]
+    b.app = lambda: NS(make=make, default_account=Value(b.home))
+    b._add_recipients = lambda m, acct, people, kind, *more: ([m.made.setdefault(kind, []).append(p) for p in people], [])[1]
+    b._people_in = lambda ref: ref[1]
+    b._attach = lambda m, paths: None
+    b._draft = lambda id: b.made[-1]
+    monkeypatch.setattr(be, "_backend", b)
+    monkeypatch.setattr(be, "_worker", Worker(budget=2, queue_wait=2))
+    return b
+
+
+@pytest.mark.parametrize("who, account, note", [
+    ("Team Support", None, None), ("team support", "Work", None), ("support@example.com", None, None), ("Team <support@example.com>", None, None),
+    ("Support", None, "Outlook took 'Support' as Team Support <support@example.com>: make sure that is the mailbox the user means.")])
+def test_mac_a_draft_from_a_shared_mailbox_goes_through_the_account_that_knows_it(mac, who, account, note):
+    """The default account can be the user's own mailbox at home."""
+    out = draft(from_mailbox=who, **({"account": account} if account else {}))
+    assert out["from"] == TEAM and out.get("notes", [None]) == [note] and mac.made[-1].acct is mac.work
+    preview = call("outlook_create_drafts", {"subject": "x", "body": "x", "rows": [{"to": "ben@example.com"}], "preview": True, "from_mailbox": who})
+    assert preview["from"] == TEAM
+
+
+@pytest.mark.parametrize("who, sent_from, through", [("me", "Home <ana@home.example>", "home"), ("ana@example.com", "Work <ana@example.com>", "work"), ("Ana Ruiz", "Work <ana@example.com>", "work"),
+                                                     ("Old", OTHER, "other")])
+def test_mac_another_account_of_the_users_writes_it_itself(mac, who, sent_from, through):
+    assert draft(from_mailbox=who)["from"] == sent_from and mac.made[-1].acct is getattr(mac, through) and mac.made[-1].touched == []
+
+
+@pytest.mark.parametrize("who", ["Nobody", "Team", "someone@host"])
+def test_mac_who_is_no_one_mailbox_is_refused_before_anything_is_made(mac, who):
+    mac.made.append(MacDraft(mac.work))
+    for do in (lambda: draft(from_mailbox=who), lambda: call("outlook_update_draft", {"id": "7", "subject": "New", "from_mailbox": who}),
+               lambda: call("outlook_create_drafts", {"subject": "x", "body": "x", "rows": [{"to": "ben@example.com"}], "from_mailbox": who})):
+        with pytest.raises(OutlookError, match="knows (no Exchange|more than one) mailbox.*Nothing was made"):
+            do()
+    assert len(mac.made) == 1 and mac.made[0].subject.get() == "Hours" and mac.made[0].touched == []
+
+
+def test_mac_one_name_among_several_that_begin_so(mac):
+    assert draft(from_mailbox="Desk")["from"] == "Desk <desk@example.com>"
+
+
+def test_mac_an_address_the_directory_does_not_have_is_taken_and_pointed_out(mac):
+    out = draft(from_mailbox="hidden@example.com")
+    assert out["from"] == "hidden@example.com" and "does not know hidden@example.com" in out["notes"][0] and mac.made[-1].acct is mac.work
+    out = draft(from_mailbox="hidden@elsewhere.example")
+    assert out["from"] == "hidden@elsewhere.example" and mac.made[-1].acct is mac.home
+
+
+def test_mac_a_draft_changes_hands(mac):
+    draft(account="Work")
+    m = mac.made[-1]
+    for who, sent_from, touched in (("Team Support", TEAM, ["sender"]), ("me", "Work <ana@example.com>", ["sender"]), ("old@example.com", OTHER, ["account", "sender"]),
+                                    ("Team Support", TEAM, ["account", "sender"])):
+        m.touched.clear()
+        out = call("outlook_update_draft", {"id": "7", "from_mailbox": who})
+        assert (out["from"], out["changed"], m.touched) == (sent_from, ["from"], touched)
+
+
+def test_mac_a_sender_outlook_does_not_take_leaves_no_draft(mac):
+    mac.takes = lambda record: {}
+    with pytest.raises(OutlookError, match="did not take 'support@example.com'"):
+        draft(from_mailbox="Team Support")
+    assert mac.made[-1].deleted
+
+
+def test_mac_a_reply_for_a_shared_mailbox(mac):
+    reply = MacDraft(mac.work)
+    mac._message = lambda id: NS(account=Value(mac.work), forward=lambda **k: reply, reply_to=lambda **k: reply)
+    mac._into_drafts = lambda r, acct: r
+    reply.to_recipients = ("to", [{"name": "Ben", "email": "ben@example.com"}])
+    out = call("outlook_reply", {"id": "m", "reply_all": True, "from_mailbox": "Team Support"})
+    assert out["from"] == TEAM and "notes" not in out
+    reply.cc_recipients = ("cc", [{"name": "Support", "email": "SUPPORT@example.com"}])
+    out = call("outlook_reply", {"id": "m", "reply_all": True, "from_mailbox": "Team Support"})
+    assert "Team Support is among the recipients too" in out["notes"][0]
+    assert "notes" not in call("outlook_reply", {"id": "m", "from_mailbox": "Team Support"})
+    assert call("outlook_reply", {"id": "m", "from_mailbox": "me"})["from"] == "Work <ana@example.com>"
+    reply.touched.clear()
+    with pytest.raises(OutlookError, match="knows no Exchange mailbox"):
+        call("outlook_forward", {"id": "m", "to": ["ben@example.com"], "from_mailbox": "Nobody"})
+    assert reply.touched == [] and not reply.deleted
+
+
+def test_mac_several_in_the_drafts_own_account_are_not_passed_over_for_another_account(mac):
+    """One of these is meant, not the one that the other organization has."""
+    known = mac._entries
+    from appscript import k
+    mac._entries = lambda acct, who, needed=False: [{k.name: "Desk", k.address: "desk@home.example"}] if acct is mac.home else known(acct, who)
+    mac.made.append(MacDraft(mac.work))
+    for do in (lambda: draft(from_mailbox="Team", account="Work"), lambda: call("outlook_update_draft", {"id": "7", "from_mailbox": "Team"})):
+        with pytest.raises(OutlookError, match="more than one mailbox 'Team': Team A <a@example.com>, Team B <b@example.com>. Give the address"):
+            do()
+    assert len(mac.made) == 1 and mac.made[0].touched == []
+
+
+def test_mac_people_are_looked_up_in_the_account_that_the_draft_goes_through(mac):
+    asked = []
+    mac._add_recipients = lambda m, acct, people, kind, *more: (asked.append((acct.name.get(), *people)), [])[1]
+    reply = MacDraft(mac.home)
+    mac._message = lambda id: NS(account=Value(mac.home), forward=lambda **k: reply)
+    mac._into_drafts = lambda r, acct: r
+    call("outlook_forward", {"id": "m", "to": ["Dana Levi"], "from_mailbox": "Team Support"})
+    mac.made.append(MacDraft(mac.home))
+    call("outlook_update_draft", {"id": "7", "add_to": ["Dana Levi"], "from_mailbox": "Team Support"})
+    call("outlook_forward", {"id": "m", "to": ["Dana Levi"], "from_mailbox": "me"})
+    assert asked == [("Work", "Dana Levi")] * 2 + [("Home", "Dana Levi")] and reply.acct is mac.work
+
+
+def test_mac_a_list_of_drafts_looks_its_sender_up_once(mac):
+    rows = [{"to": f"p{i}@example.com"} for i in range(20)]
+    call("outlook_create_drafts", {"subject": "x", "body": "x", "rows": rows, "from_mailbox": "Team Support"})
+    assert len(mac.made) == 20 and all(m.sender.get() == mac.made[0].sender.get() for m in mac.made) and len(mac.asked) <= 4
+
+
+def test_mac_a_directory_that_does_not_answer_is_not_said_to_know_no_one(mac):
+    """Only "no answer" (-1712): another error is an account without a directory."""
+    CommandError = type("CommandError", (Exception,), {})
+    app = mac.app()
+
+    def fail(number):
+        def ask(acct, for_name):
+            exc = CommandError(f"Outlook got an error ({number})")
+            exc.errornumber = number
+            raise exc
+        app.resolve_names = ask
+    mac.app, mac._entries = lambda: app, type(mac)._entries.__get__(mac)
+    fail(-1712)
+    with pytest.raises(Exception) as said:
+        draft(from_mailbox="Team Support")
+    assert "knows no Exchange mailbox" not in str(said.value) and mac.made == []
+    assert mac._entries(mac.work, "Ben") == []
+    fail(-1728)
+    with pytest.raises(OutlookError, match="knows no Exchange mailbox"):
+        draft(from_mailbox="Support")
