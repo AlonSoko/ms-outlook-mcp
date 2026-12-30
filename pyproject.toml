@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ms-outlook-mcp"
-version = "0.11.0"
+version = "1.0.0"
 description = "Drive the Outlook program on your computer (classic Outlook on Windows, legacy Outlook on macOS) from an MCP client"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["mcp", "outlook", "microsoft-outlook", "email", "calendar", "com", "applescript", "automation", "ai-agent", "llm"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: Microsoft :: Windows",
